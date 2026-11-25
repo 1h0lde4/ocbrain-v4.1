@@ -506,7 +506,10 @@ class TestPhase2HiddenIssueFTS5TriggerBug:
         """Static confirmation of the actual fix, independent of runtime
         behavior: the trigger source must use the FTS5 special 'delete'
         command, not a raw UPDATE against the shadow table."""
-        src = inspect.getsource(SQLiteStorageBackend._init_sync)
+        # G4: the trigger DDL now lives in module-level constants rather than
+        # in _init_sync's body; the assertions below are unchanged.
+        import sys
+        src = inspect.getsource(sys.modules[SQLiteStorageBackend.__module__])
         assert "UPDATE knowledge_entries_fts\n" not in src.replace(" " * 20, "")
         assert "'delete'" in src
         assert src.count("INSERT INTO knowledge_entries_fts") >= 3  # ai trigger + au's 2 inserts
@@ -650,7 +653,9 @@ class TestDeferredIssuesRationale:
         src = storage_src_path.read_text()
         # FTS5 virtual table indexes: content, summary, tags (not metadata)
         assert "USING fts5(" in src
-        assert "content,\n                    summary,\n                    tags," in src
+        # G4: whitespace-insensitive -- the DDL was moved to a module-level
+        # constant with different indentation; the column list is the point.
+        assert "content, summary, tags," in " ".join(src.split())
 
     def test_issue8_warning_logging_is_correct_for_current_phase(self):
         """Issue 8: warning-level logging for backend failures is correct

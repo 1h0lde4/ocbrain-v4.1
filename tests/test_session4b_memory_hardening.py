@@ -342,7 +342,11 @@ class TestGoal4TransactionIntegrity:
     def test_fts5_triggers_keep_index_in_sync_declaratively(self):
         """Static confirmation of the trigger-based design (not something
         this session added, but verified as part of the Goal 4 audit)."""
-        schema_src = inspect.getsource(SQLiteStorageBackend._init_sync)
+        # The DDL moved from _init_sync's body to module-level constants when
+        # G4 made schema creation/migration explicit and atomic; the static
+        # check is unchanged, only where it looks.
+        import sys
+        schema_src = inspect.getsource(sys.modules[SQLiteStorageBackend.__module__])
         assert "CREATE TRIGGER" in schema_src
         assert "ke_ai" in schema_src and "ke_au" in schema_src and "ke_ad" in schema_src
 
