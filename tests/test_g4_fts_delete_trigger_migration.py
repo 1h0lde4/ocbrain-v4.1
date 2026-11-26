@@ -14,6 +14,14 @@ Owner decisions (2026-11-24; ledger D-4, D-9, D-10):
   D-10  unrecognised, malformed or newer state => refuse (fail closed), the
         database untouched.
 
+Review corrections (revision 2): trigger and FTS definitions are matched exactly
+(a no-op trigger, a junk trigger that merely contains 'delete', an unknown trigger
+and an altered FTS table are refused, never certified or overwritten); the journal
+mode is persistent state, so a refused database and a rolled-back migration must
+keep it (fixtures exist in both WAL and rollback-journal mode, and snapshot()
+records the journal mode and sidecar files); the FTS5 rank=1 check is used from
+SQLite 3.34.0, the release that added it.
+
 Every test goes through the real constructor, not a standalone SQL probe.
 Platform independence: tmp_path only, no POSIX-only calls; child processes use
 sys.executable and os._exit / Popen.kill, which exist on Windows and Linux.
@@ -56,13 +64,17 @@ END"""
 
 # ── fixtures and observers ─────────────────────────────────────────────────
 def make_legacy_db(path, n_rows=12, deleted=(2, 5, 9), ke_ad=LEGACY_KE_AD, ke_au=None,
-                   user_version=0):
+                   user_version=0, journal_mode="wal"):
     """A database exactly as the shipped code left it: legacy ke_ad (unless
-    overridden), rows inserted and some deleted with the triggers in place."""
+    overridden), rows inserted and some deleted with the triggers in place.
+    journal_mode="delete" gives a rollback-journal database: the journal mode is
+    persistent, so a refused or failed run must not turn it into WAL."""
+    assert journal_mode in ("wal", "delete")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(path))
-    con.execute("PRAGMA journal_mode=WAL")
+    if journal_mode == "wal":
+        con.execute("PRAGMA journal_mode=WAL")
     con.execute(ss._SQL_TABLE)
     con.execute(ss._SQL_FTS)
     for ddl in ss._SQL_INDEXES:
@@ -87,8 +99,14 @@ def make_legacy_db(path, n_rows=12, deleted=(2, 5, 9), ke_ad=LEGACY_KE_AD, ke_au
     return str(path)
 
 
+# FTS5's own rank=1 integrity-check exists from SQLite 3.34.0 (evidence:
+# sqlite_storage._RANK1_MIN_SQLITE). A literal here keeps this observer
+# independent of the constant under test.
+_RANK1_FROM = (3, 34, 0)
+
+
 def _rank1_supported():
-    return sqlite3.sqlite_version_info >= ss._RANK1_MIN_SQLITE
+    return sqlite3.sqlite_version_info >= _RANK1_FROM
 
 
 def audit(path):
@@ -129,9 +147,48 @@ def rowid_of(path, entry_id):
                            (entry_id,)).fetchone()[0]
 
 
+def file_journal_mode(path):
+    """"wal" or "delete" (rollback journal), read from the database file header
+    (bytes 18-19: 2 = WAL, 1 = rollback journal) without a SQLite connection, so
+    observing it cannot change it."""
+    with open(str(path), "rb") as fh:
+        head = fh.read(20)
+    if len(head) < 20:
+        return "empty"
+    return "wal" if (head[18], head[19]) == (2, 2) else "delete"
+
+
+def sidecars(path):
+    return sorted(s for s in ("-wal", "-shm", "-journal") if os.path.exists(str(path) + s))
+
+
+_JOURNAL_MAGIC = bytes([0xD9, 0xD5, 0x05, 0xF9, 0x20, 0xA1, 0x63, 0xD7])
+
+
+def journal_is_hot(path):
+    """True if a -journal file carries a valid header, i.e. it still has to be
+    rolled back. A process killed mid-transaction can leave a journal whose header
+    was never synced (magic and record count zero): nothing was written to the
+    database file, SQLite ignores such a journal, and the next write removes it."""
+    journal = str(path) + "-journal"
+    if not os.path.exists(journal):
+        return False
+    with open(journal, "rb") as fh:
+        return fh.read(8) == _JOURNAL_MAGIC
+
+
 def snapshot(path):
-    """Everything FTS-related that a failed or refused run must leave exactly
-    as it was: schema text, marker, content rows and the FTS shadow tables."""
+    """Everything a failed or refused run must leave exactly as it was: the
+    FTS-related state below, plus the persistent journal mode and which sidecar
+    files exist (taken after the observing connection has closed and recovered)."""
+    snap = _read_state(path)
+    snap["journal_mode"] = file_journal_mode(path)
+    snap["sidecars"] = sidecars(path)
+    return snap
+
+
+def _read_state(path):
+    """Schema text, marker, content rows and the FTS shadow tables."""
     with closing(sqlite3.connect(str(path))) as con:
         snap = {
             "schema": sorted((r[0], r[1], _norm(r[2])) for r in
@@ -170,6 +227,48 @@ def traced(statements):
 def _entry(entry_id, content):
     return KnowledgeEntry(entry_id=entry_id, layer="l1", content=content,
                           importance=0.5, created_at=1.0, updated_at=1.0, accessed_at=1.0)
+
+
+TAMPER_CASES = ("noop_ke_ai", "ke_au_with_delete_literal", "unknown_ke_au",
+                "unknown_ke_ad", "altered_fts")
+_UNKNOWN = {
+    "noop_ke_ai": ("ke_ai", "CREATE TRIGGER ke_ai AFTER INSERT ON knowledge_entries "
+                            "BEGIN SELECT 'noop'; END"),
+    "ke_au_with_delete_literal": ("ke_au", "CREATE TRIGGER ke_au AFTER UPDATE ON knowledge_entries "
+                                           "BEGIN SELECT 'delete'; END"),
+    "unknown_ke_au": ("ke_au", "CREATE TRIGGER ke_au AFTER UPDATE ON knowledge_entries "
+                               "BEGIN SELECT 1; END"),
+    "unknown_ke_ad": ("ke_ad", "CREATE TRIGGER ke_ad AFTER DELETE ON knowledge_entries "
+                               "BEGIN SELECT 1; END"),
+}
+_ALTERED_FTS = ("CREATE VIRTUAL TABLE knowledge_entries_fts USING fts5(content, summary, tags, "
+                "content='knowledge_entries', content_rowid='rowid', tokenize='porter')")
+
+
+def _tampered_db(path, case, marker, journal_mode="wal"):
+    """A database whose marker (0 = legacy, 1 = migrated) agrees with otherwise
+    recognised triggers, after which ONE definition is replaced by something the
+    code has never shipped. This is the state the marker alone cannot vouch for."""
+    migrated = marker == FTS_SCHEMA_VERSION
+    db = make_legacy_db(path, deleted=() if migrated else (2, 5, 9),
+                        ke_ad=ss._TRIGGER_SQL["ke_ad"] if migrated else LEGACY_KE_AD,
+                        user_version=marker, journal_mode=journal_mode)
+    with closing(sqlite3.connect(db)) as con:
+        if case == "altered_fts":
+            triggers = dict(con.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger'").fetchall())
+            for name in triggers:
+                con.execute(f"DROP TRIGGER {name}")
+            con.execute("DROP TABLE knowledge_entries_fts")
+            con.execute(_ALTERED_FTS)
+            for sql in triggers.values():
+                con.execute(sql)
+            con.execute("INSERT INTO knowledge_entries_fts(knowledge_entries_fts) VALUES('rebuild')")
+        else:
+            name, sql = _UNKNOWN[case]
+            con.execute(f"DROP TRIGGER {name}")
+            con.execute(sql)
+        con.commit()
+    return db
 
 
 # ── 1. The defect, and the fix on the product path ─────────────────────────
@@ -319,7 +418,10 @@ def _assert_refused_and_untouched(db, match):
     for _ in range(2):                                          # refusal repeats on every start
         with pytest.raises(FtsSchemaRefusedError, match=match):
             SQLiteStorageBackend(db)
-        assert snapshot(db) == before
+        assert snapshot(db) == before       # incl. journal mode and sidecar files
+    with pytest.raises(FtsSchemaRefusedError, match=match):     # a verify-only process refuses too
+        SQLiteStorageBackend(db, migrate=False)
+    assert snapshot(db) == before
 
 
 def test_s4b_unrecognised_ke_ad_is_refused(tmp_path):
@@ -410,16 +512,21 @@ def _inject(monkeypatch, point):
         monkeypatch.setattr(SQLiteStorageBackend, "_on_schema_ready", boom)
 
 
+@pytest.mark.parametrize("journal_mode", ["wal", "delete"])
 @pytest.mark.parametrize("point", ["F0", "F1", "F2", "F3"])
-def test_failure_before_commit_leaves_the_exact_pre_state_and_a_retry_converges(tmp_path, monkeypatch, point):
-    db = make_legacy_db(tmp_path / "legacy.db")
+def test_failure_before_commit_leaves_the_exact_pre_state_and_a_retry_converges(
+        tmp_path, monkeypatch, point, journal_mode):
+    db = make_legacy_db(tmp_path / "legacy.db", journal_mode=journal_mode)
     pre = snapshot(db)
+    assert pre["journal_mode"] == journal_mode
     with monkeypatch.context() as m:
         _inject(m, point)
         with pytest.raises(FtsMigrationFailedError, match="rolled back"):
             SQLiteStorageBackend(db)
-    assert snapshot(db) == pre                                    # trigger text, rows, shadow tables, marker
+    # trigger text, rows, shadow tables, marker, journal mode, sidecar files
+    assert snapshot(db) == pre
     assert SQLiteStorageBackend(db).schema_outcome == "migrated"  # retry converges
+    assert file_journal_mode(db) == "wal"       # the accepted main process now enables WAL
     assert_clean(db)
     assert SQLiteStorageBackend(db).schema_outcome == "current"   # a further run is a no-op
 
@@ -460,9 +567,10 @@ os._exit(0)
 """
 
 
+@pytest.mark.parametrize("journal_mode", ["wal", "delete"])
 @pytest.mark.parametrize("point", ["F0", "F1", "F2", "F3", "F4"])
-def test_hard_process_exit_at_each_point_leaves_a_complete_pre_or_post_state(tmp_path, point):
-    db = make_legacy_db(tmp_path / "legacy.db")
+def test_hard_process_exit_at_each_point_leaves_a_complete_pre_or_post_state(tmp_path, point, journal_mode):
+    db = make_legacy_db(tmp_path / "legacy.db", journal_mode=journal_mode)
     pre = snapshot(db)
     proc = subprocess.run([sys.executable, "-c", _HARD_EXIT_CHILD, str(REPO_ROOT), point, db],
                           capture_output=True, text=True, timeout=120)
@@ -470,8 +578,16 @@ def test_hard_process_exit_at_each_point_leaves_a_complete_pre_or_post_state(tmp
     if point == "F4":
         assert snapshot(db)["user_version"] == FTS_SCHEMA_VERSION
         assert_clean(db)
+        assert file_journal_mode(db) == journal_mode      # died before the WAL step
     else:
-        assert snapshot(db) == pre
+        post = snapshot(db)                                # observing also recovers a hot journal
+        # A killed rollback-journal writer can leave an unsynced, non-hot -journal
+        # file behind (measured: magic and record count zero). It is not state:
+        # everything else, journal mode included, must equal the pre-state.
+        assert post.pop("sidecars") in ([], ["-journal"])
+        assert pre.pop("sidecars") == []
+        assert not journal_is_hot(db)
+        assert post == pre
     assert SQLiteStorageBackend(db).schema_outcome in ("migrated", "current")
     assert_clean(db)
     assert SQLiteStorageBackend(db).schema_outcome == "current"
@@ -679,13 +795,12 @@ def test_concurrent_first_run_on_a_new_database_never_initialises_twice(tmp_path
     """The same race on a database that does not exist yet.
 
     This is OUTSIDE the D-9 protocol (the main process creates the database
-    first), and it exposes one thing this change did not touch: on a brand-new
-    file, ``PRAGMA journal_mode=WAL`` -- the first statement of _connect() --
-    can raise "database is locked" without waiting for the busy timeout
-    (observed in 2 of 75 simultaneous first starts). That failure is explicit
-    and happens before any schema step, so nothing is half-done. What must hold
-    is: no process initialises twice, the only failure is that one, and the
-    database ends clean."""
+    first). Before revision 2, ``PRAGMA journal_mode=WAL`` -- the first statement
+    of _connect() -- could raise "database is locked" without waiting for the
+    busy timeout on a brand-new file (2 of 75 simultaneous first starts). The
+    switch now happens after the schema step, in _ensure_wal(), which retries on
+    that error, so no start may fail: exactly one process initialises, the
+    others find it current, and the database ends clean and in WAL mode."""
     db = str(tmp_path / "new" / "unified.db")
     go = tmp_path / "go"
     ready = [tmp_path / f"ready{i}" for i in range(3)]
@@ -707,26 +822,32 @@ def test_concurrent_first_run_on_a_new_database_never_initialises_twice(tmp_path
         for p in procs:
             if p.poll() is None:
                 p.kill()
-    for r in results:
-        if "error" in r:                     # the one tolerated pre-protocol failure
-            assert (r["error"], r["origin"]) == ("OperationalError", "_connect"), r
-            assert "database is locked" in r["msg"], r
-    outcomes = [r.get("outcome") for r in results]
-    assert outcomes.count("initialised") <= 1, outcomes
-    assert all(o in (None, "initialised", "current") for o in outcomes), outcomes
-    final = SQLiteStorageBackend(db).schema_outcome      # whoever failed can simply start again
-    assert final in ("initialised", "current")
-    assert outcomes.count("initialised") + (final == "initialised") == 1
+    assert all("outcome" in r for r in results), results           # no start may fail
+    outcomes = sorted(r["outcome"] for r in results)
+    assert outcomes.count("initialised") == 1 and outcomes.count("current") == len(results) - 1, outcomes
+    assert SQLiteStorageBackend(db).schema_outcome == "current"
+    assert file_journal_mode(db) == "wal"
     assert_clean(db)
 
 
-@pytest.mark.parametrize("state, version", [("newer", FTS_SCHEMA_VERSION + 6), ("malformed", -3)])
-def test_composition_root_fails_closed_on_a_refused_state(tmp_path, state, version):
+@pytest.mark.parametrize("state, version, tamper, journal_mode", [
+    ("newer", FTS_SCHEMA_VERSION + 6, None, "wal"),
+    ("malformed", -3, None, "wal"),
+    ("malformed-rollback-journal", -3, None, "delete"),
+    ("unknown-ke_ad", 0, "unknown_ke_ad", "wal"),
+    ("noop-ke_ai-with-marker", FTS_SCHEMA_VERSION, "noop_ke_ai", "wal"),
+    ("altered-fts-with-marker", FTS_SCHEMA_VERSION, "altered_fts", "delete"),
+])
+def test_composition_root_fails_closed_on_a_refused_state(tmp_path, state, version, tamper, journal_mode):
     """core.memory.assembly builds the shared UnifiedMemory at import time, i.e.
     at the composition root. A refused database must stop that import with the
     explicit error and leave the database exactly as it was -- nothing on the
     way catches it and carries on with a degraded memory."""
-    db = make_legacy_db(tmp_path / ".data" / "memory" / "unified.db", user_version=version)
+    path = tmp_path / ".data" / "memory" / "unified.db"
+    if tamper:
+        db = _tampered_db(path, tamper, version, journal_mode)
+    else:
+        db = make_legacy_db(path, user_version=version, journal_mode=journal_mode)
     before = snapshot(db)
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import core.memory.assembly")
     proc = subprocess.run([sys.executable, "-I", "-c", code, str(REPO_ROOT)], cwd=str(tmp_path),
@@ -734,3 +855,223 @@ def test_composition_root_fails_closed_on_a_refused_state(tmp_path, state, versi
     assert proc.returncode != 0, "startup must not succeed on a refused database"
     assert "FtsSchemaRefusedError" in proc.stderr, proc.stderr[-800:]
     assert snapshot(db) == before
+
+
+# ── 8. Review corrections: exact definitions ───────────────────────────────
+@pytest.mark.parametrize("journal_mode", ["wal", "delete"])
+@pytest.mark.parametrize("marker", [0, FTS_SCHEMA_VERSION])
+@pytest.mark.parametrize("case", TAMPER_CASES)
+def test_unrecognised_definitions_are_refused_never_certified_or_overwritten(
+        tmp_path, case, marker, journal_mode):
+    """With the marker at 0 or at 1, a trigger or FTS table the code has never
+    shipped is refused (D-10) and the database is left as it was -- not accepted
+    because the trigger exists or contains 'delete', and not dropped and replaced."""
+    db = _tampered_db(tmp_path / "t.db", case, marker, journal_mode)
+    _assert_refused_and_untouched(db, "unrecognised definition")
+
+
+def test_control_the_refused_definitions_really_leave_the_index_wrong(tmp_path):
+    """Negative control: these are not cosmetic variants. Each one lets the
+    index drift from the content table, which is why 'current' must not be
+    declared for them."""
+    db = _tampered_db(tmp_path / "ai.db", "noop_ke_ai", FTS_SCHEMA_VERSION)
+    with closing(sqlite3.connect(db)) as con:
+        con.execute("INSERT INTO knowledge_entries(entry_id, layer, content, summary, tags, "
+                    "created_at, updated_at, accessed_at) VALUES ('n1','l1','xqzNEWROW body','s','[]',1,1,1)")
+        con.commit()
+    assert raw_hits(db, "xqzNEWROW") == []              # new row stored but never indexed
+
+    for case in ("ke_au_with_delete_literal", "unknown_ke_au"):
+        db = _tampered_db(tmp_path / f"{case}.db", case, FTS_SCHEMA_VERSION)
+        with closing(sqlite3.connect(db)) as con:
+            con.execute("UPDATE knowledge_entries SET content='xqzCHANGED body' WHERE entry_id='e1'")
+            con.commit()
+        assert raw_hits(db, "xqzTOK1") != []            # the old text is still indexed
+        assert raw_hits(db, "xqzCHANGED") == []         # the new text is not
+
+
+def test_recognised_definitions_are_matched_by_content_not_by_formatting(tmp_path):
+    one_line = lambda sql: " ".join(sql.split())        # noqa: E731
+    current = make_legacy_db(tmp_path / "c.db", deleted=(), user_version=FTS_SCHEMA_VERSION,
+                             ke_ad=one_line(ss._TRIGGER_SQL["ke_ad"]),
+                             ke_au=one_line(ss._TRIGGER_SQL["ke_au"]))
+    assert SQLiteStorageBackend(current).schema_outcome == "current"
+    legacy = make_legacy_db(tmp_path / "l.db", ke_ad=one_line(LEGACY_KE_AD), ke_au=one_line(PRE_4C_KE_AU))
+    assert SQLiteStorageBackend(legacy).schema_outcome == "migrated"
+    assert_clean(legacy)
+
+
+# ── 9. Review corrections: the journal mode is persistent state ────────────
+def test_refused_rollback_journal_database_is_not_switched_to_wal(tmp_path):
+    db = make_legacy_db(tmp_path / "d.db", user_version=-5, journal_mode="delete")
+    assert (file_journal_mode(db), sidecars(db)) == ("delete", [])
+    with pytest.raises(FtsSchemaRefusedError):
+        SQLiteStorageBackend(db)
+    assert (file_journal_mode(db), sidecars(db)) == ("delete", [])
+
+
+def test_failure_after_commit_on_a_rollback_journal_database_converges_on_retry(tmp_path, monkeypatch):
+    db = make_legacy_db(tmp_path / "d.db", journal_mode="delete")
+    with monkeypatch.context() as m:
+        _inject(m, "F4")
+        with pytest.raises(RuntimeError, match="after commit"):
+            SQLiteStorageBackend(db)
+    assert snapshot(db)["user_version"] == FTS_SCHEMA_VERSION
+    assert file_journal_mode(db) == "delete"            # died before the WAL step; nothing half-switched
+    assert_clean(db)
+    assert SQLiteStorageBackend(db).schema_outcome == "current"
+    assert file_journal_mode(db) == "wal"
+
+
+def test_a_migrating_process_enables_wal_only_for_an_accepted_database(tmp_path):
+    fresh = str(tmp_path / "fresh.db")
+    assert SQLiteStorageBackend(fresh).schema_outcome == "initialised"
+    assert file_journal_mode(fresh) == "wal"
+
+    db = make_legacy_db(tmp_path / "legacy.db", journal_mode="delete")
+    assert SQLiteStorageBackend(db).schema_outcome == "migrated"
+    assert file_journal_mode(db) == "wal"
+
+    with closing(sqlite3.connect(db)) as con:           # accepted-and-current, but not WAL
+        assert con.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete"
+    assert file_journal_mode(db) == "delete"
+    assert SQLiteStorageBackend(db).schema_outcome == "current"
+    assert file_journal_mode(db) == "wal"
+
+
+async def test_verify_only_process_never_changes_the_journal_mode(tmp_path):
+    db = str(tmp_path / "unified.db")
+    SQLiteStorageBackend(db)
+    with closing(sqlite3.connect(db)) as con:
+        con.execute("PRAGMA journal_mode=DELETE")
+    before = snapshot(db)
+    assert before["journal_mode"] == "delete"
+
+    verify_only = SQLiteStorageBackend(db, migrate=False)
+    assert verify_only.schema_outcome == "current"
+    assert snapshot(db) == before
+    await verify_only.write(_entry("v1", "xqzVERIFYONLY body"))       # ordinary use afterwards
+    assert [h.entry_id for h in await verify_only.search_text("xqzVERIFYONLY")] == ["v1"]
+    assert file_journal_mode(db) == "delete"
+
+
+async def test_a_migrating_backend_keeps_re_asserting_wal_on_its_later_connections(tmp_path):
+    """Unchanged pre-existing behaviour: connections of the main process keep
+    PRAGMA journal_mode=WAL once the database was accepted."""
+    db = str(tmp_path / "unified.db")
+    backend = SQLiteStorageBackend(db)
+    with closing(sqlite3.connect(db)) as con:
+        con.execute("PRAGMA journal_mode=DELETE")
+    assert file_journal_mode(db) == "delete"
+    await backend.search_text("anything")
+    assert file_journal_mode(db) == "wal"
+
+
+class _LockedWalSwitch:
+    """Proxy for a connection on which PRAGMA journal_mode=WAL fails with
+    "database is locked" for the first `failures` attempts (SQLite reports BUSY
+    at once, without running the busy handler, when another process is
+    starting at the same moment)."""
+    def __init__(self, conn, calls, failures):
+        object.__setattr__(self, "_c", conn)
+        object.__setattr__(self, "_calls", calls)
+        object.__setattr__(self, "_failures", failures)
+
+    def execute(self, sql, *args):
+        if sql.strip().upper() == "PRAGMA JOURNAL_MODE=WAL":
+            self._calls["n"] += 1
+            if self._calls["n"] <= self._failures:
+                raise sqlite3.OperationalError("database is locked")
+        return self._c.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self._c, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._c, name, value)
+
+
+def _backend_with_locked_wal_switch(failures):
+    calls = {"n": 0}
+
+    class Locked(SQLiteStorageBackend):
+        def _connect(self):
+            return _LockedWalSwitch(super()._connect(), calls, failures)
+    return Locked, calls
+
+
+def test_wal_switch_retries_a_transient_lock_error(tmp_path):
+    db = make_legacy_db(tmp_path / "d.db", journal_mode="delete")
+    backend_cls, calls = _backend_with_locked_wal_switch(failures=3)
+    assert backend_cls(db).schema_outcome == "migrated"
+    assert calls["n"] >= 4
+    assert file_journal_mode(db) == "wal"
+    assert_clean(db)
+
+
+def test_wal_switch_that_stays_locked_fails_explicitly_within_the_budget_and_converges_later(tmp_path):
+    db = make_legacy_db(tmp_path / "d.db", journal_mode="delete")
+    # 40 failures: far more attempts than the 0.4 s budget allows (a bounded retry
+    # gives up after about seven), yet finite, so an UNbounded retry would fail this
+    # test by succeeding after ~10 s instead of hanging the suite.
+    backend_cls, _ = _backend_with_locked_wal_switch(failures=40)
+    started = time.monotonic()
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        backend_cls(db, busy_timeout=0.4)
+    assert time.monotonic() - started < 10, "the retry must stay inside the busy-timeout budget"
+    # the schema step had already committed; only the journal mode is left to do
+    assert snapshot(db)["user_version"] == FTS_SCHEMA_VERSION
+    assert file_journal_mode(db) == "delete"
+    assert_clean(db)
+    assert SQLiteStorageBackend(db).schema_outcome == "current"
+    assert file_journal_mode(db) == "wal"
+
+
+def test_synchronous_normal_is_only_set_together_with_wal(tmp_path):
+    """synchronous=NORMAL is safe in WAL mode only. The schema step runs on a
+    rollback-journal database before WAL is enabled, and a verify-only process
+    never enables it, so those connections keep SQLite's default (FULL = 2)."""
+    seen = []
+
+    class Spy(SQLiteStorageBackend):
+        def _connect(self):
+            conn = super()._connect()
+            seen.append((self._journal_managed, conn.execute("PRAGMA synchronous").fetchone()[0]))
+            return conn
+
+    db = make_legacy_db(tmp_path / "legacy.db", journal_mode="delete")
+    backend = Spy(db)
+    assert seen and all(sync == 2 for managed, sync in seen if not managed), seen
+    with closing(backend._connect()) as conn:               # main process, after WAL
+        assert conn.execute("PRAGMA synchronous").fetchone()[0] == 1
+    verify_only = SQLiteStorageBackend(db, migrate=False)
+    with closing(verify_only._connect()) as conn:           # verify-only process
+        assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2
+
+
+# ── 10. Review corrections: the FTS5 rank=1 check and its version floor ─────
+def test_rank1_floor_is_the_release_that_introduced_it():
+    assert ss._RANK1_MIN_SQLITE == _RANK1_FROM == (3, 34, 0)
+
+
+@pytest.mark.parametrize("version, own_rank1_command", [
+    ((3, 33, 0), False),
+    ((3, 34, 0), True),
+    ((3, 40, 0), True),       # the build the reviewer checked: the command is used, not skipped
+    ((3, 43, 2), True),
+    ((3, 44, 0), True),
+])
+def test_verification_uses_the_fts5_rank1_command_from_its_own_release(
+        tmp_path, monkeypatch, version, own_rank1_command):
+    monkeypatch.setattr(ss.sqlite3, "sqlite_version_info", version)
+    stmts = []
+    db = make_legacy_db(tmp_path / "legacy.db")
+    assert traced(stmts)(db).schema_outcome == "migrated"
+    fts5_check = [s for s in stmts if "'integrity-check'" in s]
+    assert len(fts5_check) == 1, fts5_check
+    assert ("rank" in fts5_check[0]) is own_rank1_command, fts5_check
+    # FTS5's own command is not the core PRAGMA (which does not compare an
+    # external-content index with its table), and nothing substitutes for it
+    assert not [s for s in stmts if s.strip().upper().startswith(
+        ("PRAGMA INTEGRITY_CHECK", "PRAGMA QUICK_CHECK"))], stmts
+    assert_clean(db)

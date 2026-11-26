@@ -48,10 +48,15 @@ _FTS_UNBINDABLE_CHARS = re.compile("[\x00\ud800-\udfff]")
 # D-2 (minimum supported SQLite version) is NOT decided; see _RANK1_MIN_SQLITE.
 FTS_SCHEMA_VERSION = 1
 
-# FTS5 'integrity-check' with rank=1 (index compared with the content table)
-# exists from SQLite 3.44.0. Older builds get the structural check plus the
+# FTS5's own 'integrity-check' command with rank=1 compares the index with the
+# external content table. Evidence (SQLite source, ext/fts5): the rank argument
+# reaches sqlite3Fts5StorageIntegrity() from release 3.34.0 and not in 3.33.0.
+# This is NOT the core PRAGMA integrity_check: that only calls into virtual
+# tables from 3.44.0 (xIntegrity), and for an external-content FTS5 table it
+# does not compare the content -- observed on 3.53.1, it reports 'ok' on an
+# index with ghost postings. Older builds get the structural check plus the
 # independent rowid comparison in _verify_index().
-_RANK1_MIN_SQLITE = (3, 44, 0)
+_RANK1_MIN_SQLITE = (3, 34, 0)
 
 
 class FtsSchemaError(RuntimeError):
@@ -148,12 +153,33 @@ def _norm(sql: Optional[str]) -> str:
     return " ".join((sql or "").split())
 
 
+_CANONICAL_KE_AI = _norm(_TRIGGER_SQL["ke_ai"])
+_CANONICAL_KE_AU = _norm(_TRIGGER_SQL["ke_au"])
 _CANONICAL_KE_AD = _norm(_TRIGGER_SQL["ke_ad"])
-# The only ke_ad text ever shipped (sqlite_storage.py history, 81d3069 onward).
+# The only other trigger texts ever shipped (sqlite_storage.py history):
+#   ke_ad  81d3069 onward -- the defective DELETE ... WHERE rowid=old.rowid;
+#   ke_au  81d3069 .. 42818a7 -- the pre-Session-4C raw UPDATE of the shadow
+#          table (Session 4C replaced it with the canonical text above).
+# ke_ai and the FTS table definition have never changed.
 _LEGACY_KE_AD = _norm(
     "CREATE TRIGGER ke_ad AFTER DELETE ON knowledge_entries BEGIN "
     "DELETE FROM knowledge_entries_fts WHERE rowid=old.rowid; END"
 )
+_LEGACY_KE_AU = _norm(
+    "CREATE TRIGGER ke_au AFTER UPDATE ON knowledge_entries BEGIN "
+    "UPDATE knowledge_entries_fts SET content=new.content, summary=new.summary, "
+    "tags=new.tags WHERE rowid=old.rowid; END"
+)
+# Only these exact definitions are recognised. Anything else -- including a
+# trigger that merely exists, or whose text merely contains 'delete' -- is
+# refused (D-10), never certified and never overwritten.
+_KNOWN_TRIGGERS = {
+    "ke_ai": {_CANONICAL_KE_AI: "canonical"},
+    "ke_au": {_CANONICAL_KE_AU: "canonical", _LEGACY_KE_AU: "legacy"},
+    "ke_ad": {_CANONICAL_KE_AD: "canonical", _LEGACY_KE_AD: "legacy"},
+}
+# sqlite_master stores the DDL without "IF NOT EXISTS".
+_CANONICAL_FTS = _norm(_SQL_FTS.replace(" IF NOT EXISTS", ""))
 
 
 @dataclass(frozen=True)
@@ -161,8 +187,8 @@ class _SchemaState:
     """Result of classifying a database. Pure reads; see _classify()."""
     kind: str            # "fresh" | "legacy" | "current" | "refuse"
     reason: str = ""
-    ke_ai: str = ""      # "absent" | "present"
-    ke_au: str = ""      # "absent" | "ok" | "legacy"
+    ke_ai: str = ""      # "absent" | "canonical"
+    ke_au: str = ""      # "absent" | "canonical" | "legacy"
     ke_ad: str = ""      # "absent" | "canonical" | "legacy"
 
 
@@ -191,7 +217,8 @@ class SQLiteStorageBackend(StorageBackend):
             or newer state (D-10). Worker-pool, webhook and task-runner
             processes must use this mode. Nothing enforces that convention
             yet: today no code path starts a second OS process that
-            constructs the backend.
+            constructs the backend. A verify-only backend also never changes
+            the database's journal mode.
         busy_timeout: seconds to wait for the migration write lock. Running
             out of time raises FtsMigrationFailedError -- the process did NOT
             migrate, which is not the same as "already migrated".
@@ -200,6 +227,8 @@ class SQLiteStorageBackend(StorageBackend):
         self._migrate = bool(migrate)
         self._busy_timeout = float(busy_timeout)
         self.schema_outcome = ""   # "current" | "initialised" | "migrated"
+        # False until the schema step has accepted the database; see _connect().
+        self._journal_managed = False
         if self._migrate:
             os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         self._init_sync()
@@ -208,8 +237,16 @@ class SQLiteStorageBackend(StorageBackend):
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=self._busy_timeout)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
+        # WAL is a persistent property of the database file, so it is switched
+        # only once the schema step has accepted the database (_ensure_wal) and
+        # only by a process that may migrate. Until then -- and always for a
+        # verify-only process -- a connection leaves the journal mode alone, so
+        # a refused database and a rolled-back migration keep their exact
+        # pre-state. synchronous=NORMAL is only safe in WAL mode, so it
+        # follows the same switch.
+        if self._journal_managed:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA foreign_keys=ON")
         conn.row_factory = sqlite3.Row
         return conn
@@ -227,6 +264,40 @@ class SQLiteStorageBackend(StorageBackend):
             )
         with closing(self._connect()) as conn:
             self.schema_outcome = self._ensure_schema(conn)
+        # Reached only if the database was accepted, migrated or current. A
+        # refusal or a rolled-back migration raised above and never gets here.
+        if self._migrate:
+            self._ensure_wal()
+
+    def _ensure_wal(self) -> None:
+        """Switch the database to WAL and make every later connection of this
+        backend keep it there.
+
+        Retries on "database is locked" within the busy timeout: changing the
+        journal mode needs an exclusive lock, and SQLite can report BUSY at once,
+        without running the busy handler, when another process is starting at
+        the same moment (seen as a pre-existing first-run failure). Each attempt
+        uses a fresh connection so no read lock of ours is part of the conflict.
+        Failing for good re-raises the sqlite3 error; the schema is already
+        committed and the next start only repeats this step."""
+        deadline = time.monotonic() + self._busy_timeout
+        delay = 0.01
+        while True:
+            try:
+                with closing(self._connect()) as conn:
+                    mode = conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+                break
+            except sqlite3.OperationalError as exc:
+                message = str(exc).lower()
+                if ("locked" not in message and "busy" not in message) \
+                        or time.monotonic() >= deadline:
+                    raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.25)
+        if str(mode).lower() != "wal":
+            logger.warning("journal_mode is %r, WAL could not be enabled (%s)",
+                           mode, self.db_path)
+        self._journal_managed = True
 
     @staticmethod
     def _rows(conn: sqlite3.Connection, sql: str) -> list:
@@ -247,20 +318,25 @@ class SQLiteStorageBackend(StorageBackend):
             )
         }
         has_table = ("table", "knowledge_entries") in objs
-        has_fts = ("table", "knowledge_entries_fts") in objs
+        fts_sql = objs.get(("table", "knowledge_entries_fts"))
+        has_fts = fts_sql is not None
 
-        ke_ai = "present" if ("trigger", "ke_ai") in objs else "absent"
-        au_sql = objs.get(("trigger", "ke_au"))
-        ke_au = "absent" if au_sql is None else ("ok" if "'delete'" in au_sql else "legacy")
-        ad_sql = objs.get(("trigger", "ke_ad"))
-        if ad_sql is None:
-            ke_ad = "absent"
-        elif _norm(ad_sql) == _CANONICAL_KE_AD:
-            ke_ad = "canonical"
-        elif _norm(ad_sql) == _LEGACY_KE_AD:
-            ke_ad = "legacy"
-        else:
-            return _SchemaState("refuse", "trigger ke_ad has an unrecognised definition")
+        # Exact, whitespace-normalised definitions only. Presence, or a substring
+        # such as 'delete', says nothing about what a trigger does.
+        found = {}
+        for name in ("ke_ai", "ke_au", "ke_ad"):
+            sql = objs.get(("trigger", name))
+            if sql is None:
+                found[name] = "absent"
+                continue
+            kind = _KNOWN_TRIGGERS[name].get(_norm(sql))
+            if kind is None:
+                return _SchemaState("refuse", f"trigger {name} has an unrecognised definition")
+            found[name] = kind
+        ke_ai, ke_au, ke_ad = found["ke_ai"], found["ke_au"], found["ke_ad"]
+        if has_fts and _norm(fts_sql) != _CANONICAL_FTS:
+            return _SchemaState(
+                "refuse", "table knowledge_entries_fts has an unrecognised definition")
 
         if version < 0:
             return _SchemaState("refuse", f"user_version {version} is not a valid schema marker")
@@ -280,7 +356,7 @@ class SQLiteStorageBackend(StorageBackend):
             return _SchemaState("fresh", "", ke_ai, ke_au, ke_ad)
 
         if version == FTS_SCHEMA_VERSION:
-            if has_fts and ke_ai == "present" and ke_au == "ok" and ke_ad == "canonical":
+            if has_fts and ke_ai == "canonical" and ke_au == "canonical" and ke_ad == "canonical":
                 return _SchemaState("current", "", ke_ai, ke_au, ke_ad)
             return _SchemaState(
                 "refuse",
