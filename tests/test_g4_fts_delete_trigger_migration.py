@@ -22,6 +22,14 @@ keep it (fixtures exist in both WAL and rollback-journal mode, and snapshot()
 records the journal mode and sidecar files); the FTS5 rank=1 check is used from
 SQLite 3.34.0, the release that added it.
 
+Revision 3 (second independent review): the classifier sees EVERY trigger that can
+write to the content table or to the index, not just the three named ones, and
+refuses an unexpected one (with marker 0 or 1, in both journal modes);
+synchronous=NORMAL is set only on a connection that is confirmed to be in WAL mode,
+including when SQLite answers the WAL switch with another mode instead of an error;
+the WAL step stays within its time budget (tested on a fake clock that emulates
+SQLite's busy handler).
+
 Every test goes through the real constructor, not a standalone SQL probe.
 Platform independence: tmp_path only, no POSIX-only calls; child processes use
 sys.executable and os._exit / Popen.kill, which exist on Windows and Linux.
@@ -230,7 +238,9 @@ def _entry(entry_id, content):
 
 
 TAMPER_CASES = ("noop_ke_ai", "ke_au_with_delete_literal", "unknown_ke_au",
-                "unknown_ke_ad", "altered_fts")
+                "unknown_ke_ad", "altered_fts",
+                "extra_ghost_trigger", "extra_noop_trigger",
+                "extra_trigger_uppercase_table", "extra_trigger_on_other_table")
 _UNKNOWN = {
     "noop_ke_ai": ("ke_ai", "CREATE TRIGGER ke_ai AFTER INSERT ON knowledge_entries "
                             "BEGIN SELECT 'noop'; END"),
@@ -240,6 +250,17 @@ _UNKNOWN = {
                                "BEGIN SELECT 1; END"),
     "unknown_ke_ad": ("ke_ad", "CREATE TRIGGER ke_ad AFTER DELETE ON knowledge_entries "
                                "BEGIN SELECT 1; END"),
+    # extra triggers: nothing recognised is replaced, a fourth trigger is ADDED
+    "extra_ghost_trigger": (None, "CREATE TRIGGER g4_extra AFTER INSERT ON knowledge_entries BEGIN "
+                                  "INSERT INTO knowledge_entries_fts(rowid, content, summary, tags) "
+                                  "VALUES (new.rowid + 100000, 'ghosttoken', 'x', '[]'); END"),
+    "extra_noop_trigger": (None, "CREATE TRIGGER g4_audit AFTER INSERT ON knowledge_entries "
+                                 "BEGIN SELECT 1; END"),
+    "extra_trigger_uppercase_table": (None, "CREATE TRIGGER g4_upper AFTER UPDATE ON KNOWLEDGE_ENTRIES "
+                                            "BEGIN SELECT 1; END"),
+    "extra_trigger_on_other_table": (None, "CREATE TRIGGER g4_other_ai AFTER INSERT ON g4_other BEGIN "
+                                           "INSERT INTO knowledge_entries_fts(rowid, content, summary, tags) "
+                                           "VALUES (new.id + 200000, 'ghosttoken', 'x', '[]'); END"),
 }
 _ALTERED_FTS = ("CREATE VIRTUAL TABLE knowledge_entries_fts USING fts5(content, summary, tags, "
                 "content='knowledge_entries', content_rowid='rowid', tokenize='porter')")
@@ -265,7 +286,10 @@ def _tampered_db(path, case, marker, journal_mode="wal"):
             con.execute("INSERT INTO knowledge_entries_fts(knowledge_entries_fts) VALUES('rebuild')")
         else:
             name, sql = _UNKNOWN[case]
-            con.execute(f"DROP TRIGGER {name}")
+            if case == "extra_trigger_on_other_table":
+                con.execute("CREATE TABLE g4_other(id INTEGER PRIMARY KEY)")
+            if name:
+                con.execute(f"DROP TRIGGER {name}")
             con.execute(sql)
         con.commit()
     return db
@@ -837,6 +861,8 @@ def test_concurrent_first_run_on_a_new_database_never_initialises_twice(tmp_path
     ("unknown-ke_ad", 0, "unknown_ke_ad", "wal"),
     ("noop-ke_ai-with-marker", FTS_SCHEMA_VERSION, "noop_ke_ai", "wal"),
     ("altered-fts-with-marker", FTS_SCHEMA_VERSION, "altered_fts", "delete"),
+    ("extra-trigger-with-marker", FTS_SCHEMA_VERSION, "extra_ghost_trigger", "wal"),
+    ("extra-trigger-other-table-rollback-journal", 0, "extra_trigger_on_other_table", "delete"),
 ])
 def test_composition_root_fails_closed_on_a_refused_state(tmp_path, state, version, tamper, journal_mode):
     """core.memory.assembly builds the shared UnifiedMemory at import time, i.e.
@@ -867,7 +893,8 @@ def test_unrecognised_definitions_are_refused_never_certified_or_overwritten(
     shipped is refused (D-10) and the database is left as it was -- not accepted
     because the trigger exists or contains 'delete', and not dropped and replaced."""
     db = _tampered_db(tmp_path / "t.db", case, marker, journal_mode)
-    _assert_refused_and_untouched(db, "unrecognised definition")
+    match = "unexpected trigger" if case.startswith("extra_") else "unrecognised definition"
+    _assert_refused_and_untouched(db, match)
 
 
 def test_control_the_refused_definitions_really_leave_the_index_wrong(tmp_path):
@@ -888,6 +915,21 @@ def test_control_the_refused_definitions_really_leave_the_index_wrong(tmp_path):
             con.commit()
         assert raw_hits(db, "xqzTOK1") != []            # the old text is still indexed
         assert raw_hits(db, "xqzCHANGED") == []         # the new text is not
+
+    # an ADDED trigger that nothing in the three recognised definitions accounts for
+    for case in ("extra_ghost_trigger", "extra_trigger_on_other_table"):
+        db = _tampered_db(tmp_path / f"{case}.db", case, FTS_SCHEMA_VERSION)
+        with closing(sqlite3.connect(db)) as con:
+            if case == "extra_ghost_trigger":
+                con.execute("INSERT INTO knowledge_entries(entry_id, layer, content, summary, tags, "
+                            "created_at, updated_at, accessed_at) VALUES ('n2','l1','xqzGHOST body','s','[]',1,1,1)")
+            else:
+                con.execute("INSERT INTO g4_other DEFAULT VALUES")
+            con.commit()
+        found = audit(db)
+        assert found["ghost"], (case, found)            # a rowid in the index with no content row
+        if _rank1_supported():
+            assert found["rank1"] is False, (case, found)
 
 
 def test_recognised_definitions_are_matched_by_content_not_by_formatting(tmp_path):
@@ -1018,7 +1060,7 @@ def test_wal_switch_that_stays_locked_fails_explicitly_within_the_budget_and_con
     started = time.monotonic()
     with pytest.raises(sqlite3.OperationalError, match="locked"):
         backend_cls(db, busy_timeout=0.4)
-    assert time.monotonic() - started < 10, "the retry must stay inside the busy-timeout budget"
+    assert time.monotonic() - started < 3, "the retry must stay inside the busy-timeout budget"
     # the schema step had already committed; only the journal mode is left to do
     assert snapshot(db)["user_version"] == FTS_SCHEMA_VERSION
     assert file_journal_mode(db) == "delete"
@@ -1075,3 +1117,155 @@ def test_verification_uses_the_fts5_rank1_command_from_its_own_release(
     assert not [s for s in stmts if s.strip().upper().startswith(
         ("PRAGMA INTEGRITY_CHECK", "PRAGMA QUICK_CHECK"))], stmts
     assert_clean(db)
+
+
+# ── 11. Revision 3: every trigger on the full-text objects is accounted for ──
+def test_triggers_that_touch_neither_the_content_table_nor_the_index_are_not_refused(tmp_path):
+    """Acceptance control: the rule is scoped to what can change the index. A
+    trigger on an unrelated table is not this schema's business."""
+    db = make_legacy_db(tmp_path / "c.db", deleted=(), ke_ad=ss._TRIGGER_SQL["ke_ad"],
+                        user_version=FTS_SCHEMA_VERSION)
+    with closing(sqlite3.connect(db)) as con:
+        con.execute("CREATE TABLE audit_log(id INTEGER PRIMARY KEY, note TEXT)")
+        con.execute("CREATE TABLE other(id INTEGER PRIMARY KEY)")
+        con.execute("CREATE TRIGGER other_ai AFTER INSERT ON other "
+                    "BEGIN INSERT INTO audit_log(note) VALUES ('x'); END")
+        con.commit()
+    assert SQLiteStorageBackend(db).schema_outcome == "current"
+
+
+# ── 12. Revision 3: synchronous=NORMAL only under a confirmed WAL ──────────
+class _NoWalSupport:
+    """Proxy for a file system on which SQLite answers PRAGMA journal_mode=WAL
+    with the unchanged mode instead of raising an error. Records every statement
+    run through it."""
+    def __init__(self, conn, statements):
+        object.__setattr__(self, "_c", conn)
+        object.__setattr__(self, "_statements", statements)
+
+    def execute(self, sql, *args):
+        self._statements.append(sql)
+        if sql.strip().upper() == "PRAGMA JOURNAL_MODE=WAL":
+            return self._c.execute("PRAGMA journal_mode")          # the mode it is still in
+        return self._c.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self._c, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._c, name, value)
+
+
+def _no_wal_support(monkeypatch, statements):
+    real_connect = sqlite3.connect
+    monkeypatch.setattr(ss.sqlite3, "connect",
+                        lambda *a, **k: _NoWalSupport(real_connect(*a, **k), statements))
+
+
+def _normal_statements(statements):
+    return [s for s in statements if "synchronous=NORMAL" in s.replace(" ", "")]
+
+
+async def test_when_wal_cannot_be_enabled_the_backend_runs_on_without_synchronous_normal(
+        tmp_path, monkeypatch, caplog):
+    db = make_legacy_db(tmp_path / "d.db", journal_mode="delete")
+    stmts = []
+    with monkeypatch.context() as m, caplog.at_level("WARNING", logger=ss.logger.name):
+        _no_wal_support(m, stmts)
+        backend = SQLiteStorageBackend(db)                  # runs on, in the mode it is in
+        assert backend.schema_outcome == "migrated"
+        await backend.write(_entry("w1", "xqzNOWAL body"))  # ordinary use afterwards
+        assert [h.entry_id for h in await backend.search_text("xqzNOWAL")] == ["w1"]
+        with closing(backend._connect()) as conn:
+            assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2     # FULL, SQLite's default
+    assert _normal_statements(stmts) == []
+    assert backend._journal_managed is False
+    assert "WAL could not be enabled" in caplog.text
+    assert file_journal_mode(db) == "delete"
+    assert_clean(db)
+
+
+async def test_a_managed_connection_that_stops_answering_wal_does_not_get_synchronous_normal(
+        tmp_path, monkeypatch, caplog):
+    db = make_legacy_db(tmp_path / "w.db")
+    backend = SQLiteStorageBackend(db)
+    assert backend._journal_managed is True                 # WAL was confirmed at construction
+    with closing(sqlite3.connect(db)) as con:               # ... then the database leaves WAL (someone
+        assert con.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete"   # else switched it)
+    stmts = []
+    with monkeypatch.context() as m, caplog.at_level("WARNING", logger=ss.logger.name):
+        _no_wal_support(m, stmts)                           # and it cannot be switched back (no error)
+        with closing(backend._connect()) as conn:
+            assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2
+        with closing(backend._connect()):
+            pass
+    assert _normal_statements(stmts) == []
+    assert caplog.text.count("synchronous stays at its default") == 1   # warned once, not per connection
+
+
+# ── 13. Revision 3: the WAL step stays inside its time budget ──────────────
+class _FakeClock:
+    """Stands in for the time module inside sqlite_storage: sleeping advances the
+    clock at once, so the budget tests are exact and instant."""
+    def __init__(self):
+        self.now = 0.0
+        self.sleeps = []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += max(0.0, seconds)
+        # a retry loop that ignores its budget would spin forever on a fake clock;
+        # fail fast and loudly instead of hanging the run
+        assert self.now < 60, "the retry loop is not bounded by its time budget"
+
+    def __getattr__(self, name):                            # time.time() and the rest stay real
+        return getattr(time, name)
+
+
+class _BusyWalSwitch:
+    """A WAL switch that fails like a contended database. The first `instant`
+    attempts report BUSY at once (as SQLite does when it detects a conflict);
+    later ones first wait this connection's own busy timeout (as SQLite's busy
+    handler does) and then report BUSY."""
+    def __init__(self, conn, state, clock):
+        object.__setattr__(self, "_c", conn)
+        object.__setattr__(self, "_state", state)
+        object.__setattr__(self, "_clock", clock)
+
+    def execute(self, sql, *args):
+        if sql.strip().upper() == "PRAGMA JOURNAL_MODE=WAL":
+            self._state["n"] += 1
+            if self._state["n"] > self._state["instant"]:
+                waited_ms = self._c.execute("PRAGMA busy_timeout").fetchone()[0]
+                self._clock.sleep(waited_ms / 1000.0)
+            raise sqlite3.OperationalError("database is locked")
+        return self._c.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self._c, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._c, name, value)
+
+
+@pytest.mark.parametrize("instant", [10 ** 6, 6], ids=["every-attempt-fails-at-once",
+                                                         "a-late-attempt-waits-its-full-timeout"])
+def test_wal_switch_never_runs_past_its_busy_timeout_budget(tmp_path, monkeypatch, instant):
+    db = make_legacy_db(tmp_path / "d.db", journal_mode="delete")
+    clock, state = _FakeClock(), {"n": 0, "instant": instant}
+
+    class Contended(SQLiteStorageBackend):
+        def _connect(self):
+            return _BusyWalSwitch(super()._connect(), state, clock)
+
+    with monkeypatch.context() as m:
+        m.setattr(ss, "time", clock)
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            Contended(db, busy_timeout=1.0)
+    # 1.0 s budget; 0.02 s of slack for the 1 ms floor on the last attempt's wait
+    assert clock.now <= 1.0 + 0.02, (clock.now, clock.sleeps)
+    assert state["n"] > 3
+    assert max(clock.sleeps) <= 1.0

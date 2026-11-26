@@ -229,6 +229,7 @@ class SQLiteStorageBackend(StorageBackend):
         self.schema_outcome = ""   # "current" | "initialised" | "migrated"
         # False until the schema step has accepted the database; see _connect().
         self._journal_managed = False
+        self._warned_not_wal = False
         if self._migrate:
             os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         self._init_sync()
@@ -242,11 +243,17 @@ class SQLiteStorageBackend(StorageBackend):
         # only by a process that may migrate. Until then -- and always for a
         # verify-only process -- a connection leaves the journal mode alone, so
         # a refused database and a rolled-back migration keep their exact
-        # pre-state. synchronous=NORMAL is only safe in WAL mode, so it
-        # follows the same switch.
+        # pre-state. synchronous=NORMAL is only safe in WAL mode, so it is set
+        # only on a connection whose own journal_mode answer confirms WAL.
         if self._journal_managed:
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
+            mode = conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+            if str(mode).lower() == "wal":
+                conn.execute("PRAGMA synchronous=NORMAL")
+            elif not self._warned_not_wal:
+                self._warned_not_wal = True
+                logger.warning(
+                    "journal_mode is %r on a connection that should be in WAL; "
+                    "synchronous stays at its default (%s)", mode, self.db_path)
         conn.execute("PRAGMA foreign_keys=ON")
         conn.row_factory = sqlite3.Row
         return conn
@@ -279,12 +286,24 @@ class SQLiteStorageBackend(StorageBackend):
         the same moment (seen as a pre-existing first-run failure). Each attempt
         uses a fresh connection so no read lock of ours is part of the conflict.
         Failing for good re-raises the sqlite3 error; the schema is already
-        committed and the next start only repeats this step."""
+        committed and the next start only repeats this step.
+
+        The whole step stays within the busy timeout: each attempt's own busy
+        wait is limited to what is left of the budget, and the sleep between
+        attempts never runs past the deadline.
+
+        WAL counts as enabled only if SQLite says so. If it answers with another
+        mode instead of an error (a file system without shared-memory support,
+        say), the backend runs on in that mode -- as it did before this change --
+        but unmanaged: no later connection sets WAL or synchronous=NORMAL, which
+        is only safe in WAL mode, and a warning says so."""
         deadline = time.monotonic() + self._busy_timeout
         delay = 0.01
         while True:
             try:
                 with closing(self._connect()) as conn:
+                    left_ms = max(1, int((deadline - time.monotonic()) * 1000))
+                    conn.execute(f"PRAGMA busy_timeout = {left_ms}")
                     mode = conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]
                 break
             except sqlite3.OperationalError as exc:
@@ -292,12 +311,14 @@ class SQLiteStorageBackend(StorageBackend):
                 if ("locked" not in message and "busy" not in message) \
                         or time.monotonic() >= deadline:
                     raise
-            time.sleep(delay)
+            time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
             delay = min(delay * 2, 0.25)
-        if str(mode).lower() != "wal":
-            logger.warning("journal_mode is %r, WAL could not be enabled (%s)",
-                           mode, self.db_path)
-        self._journal_managed = True
+        if str(mode).lower() == "wal":
+            self._journal_managed = True
+        else:
+            logger.warning(
+                "journal_mode is %r, WAL could not be enabled; continuing in that "
+                "mode with synchronous at its default (%s)", mode, self.db_path)
 
     @staticmethod
     def _rows(conn: sqlite3.Connection, sql: str) -> list:
@@ -309,14 +330,12 @@ class SQLiteStorageBackend(StorageBackend):
     def _classify(self, conn: sqlite3.Connection) -> _SchemaState:
         """Classify the database. Reads only."""
         version = self._rows(conn, "PRAGMA user_version")[0][0]
-        objs = {
-            (r["type"], r["name"]): r["sql"]
-            for r in self._rows(
-                conn,
-                "SELECT type, name, sql FROM sqlite_master WHERE name IN "
-                "('knowledge_entries','knowledge_entries_fts','ke_ai','ke_au','ke_ad')",
-            )
-        }
+        rows = self._rows(
+            conn,
+            "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger' "
+            "OR name IN ('knowledge_entries','knowledge_entries_fts')",
+        )
+        objs = {(r["type"], r["name"]): r["sql"] for r in rows}
         has_table = ("table", "knowledge_entries") in objs
         fts_sql = objs.get(("table", "knowledge_entries_fts"))
         has_fts = fts_sql is not None
@@ -337,6 +356,20 @@ class SQLiteStorageBackend(StorageBackend):
         if has_fts and _norm(fts_sql) != _CANONICAL_FTS:
             return _SchemaState(
                 "refuse", "table knowledge_entries_fts has an unrecognised definition")
+        # Every other trigger that can write to the content table or to the index
+        # (or its shadow tables) is refused too. One the classifier cannot see
+        # could make the index drift while the marker says "migrated". Triggers
+        # that touch neither are not this schema's business.
+        for r in rows:
+            if r["type"] != "trigger" or r["name"] in _KNOWN_TRIGGERS:
+                continue
+            if (r["tbl_name"] or "").lower() == "knowledge_entries" \
+                    or "knowledge_entries_fts" in (r["sql"] or "").lower():
+                return _SchemaState(
+                    "refuse",
+                    f"unexpected trigger {r['name']} (on {r['tbl_name']}) acts on the "
+                    f"knowledge_entries full-text objects and is not part of the "
+                    f"recognised schema")
 
         if version < 0:
             return _SchemaState("refuse", f"user_version {version} is not a valid schema marker")
