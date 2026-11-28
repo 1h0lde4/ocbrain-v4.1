@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 import re
 import threading
 import time
@@ -713,3 +714,167 @@ class ThreadedSink:
         with self._lock:
             self.records.append((event_type, json.loads(json.dumps(payload))))
             self.in_flight -= 1
+
+
+def _window(total: int) -> None:
+    """Close a denial window that holds ``total`` denials, exactly as the middleware does."""
+    for _ in range(total):
+        auth._admit_denial(auth.REASON_INVALID)
+    auth._close_window()
+
+
+class SnapshotSink(RecordingSink):
+    """Copies the payload when append() is CALLED (as the real EventStream does), then may wait."""
+
+    def __init__(self, gate_on_call: int = 0, gate: "asyncio.Event | None" = None) -> None:
+        super().__init__()
+        self.gate_on_call, self.gate = gate_on_call, gate
+
+    async def append(self, event_type, payload):
+        self.calls += 1
+        snapshot = json.loads(json.dumps(dict(payload)))
+        if self.gate is not None and self.calls == self.gate_on_call:
+            await self.gate.wait()
+        self.records.append((event_type, snapshot))
+
+
+def _reconcile(sink, windows: list[int]) -> None:
+    """Every denial and every aggregate is either persisted or counted as lost, exactly once."""
+    got = aggregates(sink)
+    assert sum(a["total"] for a in got) + sum(a["dropped_denials"] for a in got) == sum(windows)
+    # A loss-only aggregate (total 0, written at shutdown to carry counts) is not one of the windows.
+    assert len({a["aggregate_id"] for a in got if a["total"] > 0}) + sum(a["dropped_aggregates"] for a in got) == len(windows)
+    assert auth._audit_state["dropped_aggregates"] == 0 and auth._audit_state["dropped_denials"] == 0
+
+
+class TestQueueIntegrity:
+    """Fourth review: the audit queue must never discard a record without counting it, whatever runs concurrently."""
+
+    def test_overflow_losses_survive_repeated_evictions(self, sink, required, clock, monkeypatch):
+        monkeypatch.setattr(auth_audit, "MAX_PENDING_AGGREGATES", 3)
+        sink.fail = True
+        windows = list(range(1, 9))                                      # eight aggregates, totals 1..8, bound three
+        for total in windows:
+            _window(total)
+        sink.fail = False
+        assert drain() is True
+        _reconcile(sink, windows)
+
+    def test_an_aggregate_being_persisted_is_never_evicted(self, required, clock, monkeypatch):
+        monkeypatch.setattr(auth_audit, "MAX_PENDING_AGGREGATES", 3)
+        failing = RecordingSink()
+        failing.fail = True
+        auth_audit.set_sink(failing)
+        windows = [1, 2, 3]
+        for total in windows:
+            _window(total)
+
+        async def main():
+            gate = asyncio.Event()
+            gated = SnapshotSink(gate_on_call=1, gate=gate)
+            auth_audit.set_sink(gated)
+            first = asyncio.ensure_future(auth.flush_audit(force=True))
+            await asyncio.sleep(0.05)                                    # the aggregate with total 1 is in flight
+            windows.append(4)
+            _window(4)                                                   # a fourth arrives: overflow while 1 is being stored
+            gate.set()
+            assert await first is True
+            assert await auth.drain_audit() is True
+            return gated
+
+        gated = asyncio.run(main())
+        persisted = [a["total"] for a in aggregates(gated)]
+        assert 1 in persisted                                            # the in-flight aggregate was kept and stored once
+        assert persisted.count(1) == 1
+        _reconcile(gated, windows)                                       # and no other record vanished silently
+
+    def test_a_shutdown_during_a_flush_does_not_lose_the_folded_counters(self, required, clock, monkeypatch):
+        monkeypatch.setattr(auth_audit, "MAX_PENDING_AGGREGATES", 3)
+        failing = RecordingSink()
+        failing.fail = True
+        auth_audit.set_sink(failing)
+        windows = [1, 2, 3, 4]
+        for total in windows:
+            _window(total)                                               # one aggregate evicted; its loss not yet reported
+
+        async def main():
+            gate = asyncio.Event()
+            gated = SnapshotSink(gate_on_call=3, gate=gate)              # the third append (the last pending) waits
+            auth_audit.set_sink(gated)
+            flush = asyncio.ensure_future(auth.flush_audit(force=True))
+            await asyncio.sleep(0.05)                                    # the last pending aggregate is in flight
+            draining = asyncio.ensure_future(auth.drain_audit())         # shutdown arrives mid-flush
+            await asyncio.sleep(0.05)
+            gate.set()
+            assert await flush is True
+            assert await draining is True
+            return gated
+
+        gated = asyncio.run(main())
+        _reconcile(gated, windows)
+
+    def test_a_record_removed_by_someone_else_during_an_append_does_not_cost_another_record(self, required, clock):
+        """Removal is by identity, never by position or equality: if the in-flight record is gone when its append
+        returns, the flush must not remove the record that happens to sit in its place (here an equal-by-value twin)."""
+        def record():
+            return {"event_type": auth.EVENT_DENIED, "kind": "aggregate",
+                    "payload": {"kind": "aggregate", "aggregate_id": "e" * 32, "total": 7,
+                                "dropped_aggregates": 0, "dropped_denials": 0}}
+        first_record, twin = record(), record()
+        assert first_record == twin and first_record is not twin
+        auth._pending.extend([first_record, twin])
+
+        async def main():
+            gate = asyncio.Event()
+            gated = SnapshotSink(gate_on_call=1, gate=gate)
+            auth_audit.set_sink(gated)
+            flush = asyncio.ensure_future(auth.flush_audit(force=True))
+            await asyncio.sleep(0.05)                                    # the first record is in flight
+            del auth._pending[0]                                         # something else removes it meanwhile
+            gate.set()
+            assert await flush is True
+            return gated
+
+        gated = asyncio.run(main())
+        assert len(gated.records) == 2                                   # the twin was stored, not discarded
+        assert auth._pending == []
+
+    @pytest.mark.parametrize("seed", range(25))
+    def test_everything_enqueued_is_persisted_or_counted_under_concurrency(self, required, clock, monkeypatch, seed):
+        rng = random.Random(seed)
+        monkeypatch.setattr(auth_audit, "MAX_PENDING_AGGREGATES", rng.choice([2, 3, 4]))
+        windows: list[int] = []
+
+        class Flaky(SnapshotSink):
+            async def append(self, event_type, payload):
+                await asyncio.sleep(rng.random() * 0.004)
+                if rng.random() < 0.25:
+                    raise OSError("store error")                         # fails before anything lands
+                await super().append(event_type, payload)
+
+        flaky = Flaky()
+        auth_audit.set_sink(flaky)
+
+        async def producer():
+            for _ in range(rng.randint(8, 16)):
+                total = rng.randint(1, 4)
+                windows.append(total)
+                _window(total)
+                await asyncio.sleep(rng.random() * 0.003)
+
+        async def flusher():
+            for _ in range(40):
+                await auth.flush_audit(force=True)
+                await asyncio.sleep(rng.random() * 0.003)
+
+        async def main():
+            await asyncio.gather(producer(), flusher(), flusher())
+            auth_audit.set_sink(flaky)
+            flaky_ok = SnapshotSink()
+            flaky_ok.records = flaky.records                             # keep what already landed
+            auth_audit.set_sink(flaky_ok)                                # the store has recovered for the final drain
+            assert await auth.drain_audit() is True
+            return flaky_ok
+
+        done = asyncio.run(main())
+        _reconcile(done, windows)

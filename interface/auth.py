@@ -461,7 +461,8 @@ def reset_cache_for_tests() -> None:
     _last_mode = None
     _throttle.update(start=0.0, count=0, suppressed=0, warned=False, total=0, reasons={}, start_wall=0.0, window_id=0)
     _pending.clear()
-    _audit_state.update(next_attempt=0.0, flushing=False, dropped_aggregates=0, dropped_denials=0, last_error_log=-1e9)
+    _audit_state.update(next_attempt=0.0, flushing=False, dropped_aggregates=0, dropped_denials=0, last_error_log=-1e9,
+                        inflight=None)
 
 
 # ── Host allowlist ───────────────────────────────────────────────────────────
@@ -539,6 +540,7 @@ _throttle: dict[str, Any] = {
 _pending: list[dict[str, Any]] = []  # records not yet persisted, oldest first
 _audit_state: dict[str, Any] = {
     "next_attempt": 0.0, "flushing": False, "dropped_aggregates": 0, "dropped_denials": 0, "last_error_log": -1e9,
+    "inflight": None,   # the record being handed to the sink right now: never evicted, never mutated
 }
 _tasks: set = set()  # strong references to background flush tasks
 
@@ -556,16 +558,34 @@ def _transition_payload(mode: str, previous: Optional[str]) -> dict[str, Any]:
     }
 
 
+def _remove_record(record: dict[str, Any]) -> None:
+    """Remove ``record`` from the queue BY IDENTITY.  Never by position (the queue can change while an append is
+    awaited) and never by equality (two records can compare equal)."""
+    for index, candidate in enumerate(_pending):
+        if candidate is record:
+            del _pending[index]
+            return
+
+
 def _enqueue(event_type: str, payload: dict[str, Any], *, kind: str) -> None:
     _pending.append({"event_type": event_type, "payload": payload, "kind": kind})
     if kind != "aggregate":
         return
-    aggregates = [r for r in _pending if r["kind"] == "aggregate"]
-    while len(aggregates) > auth_audit.MAX_PENDING_AGGREGATES:  # bounded; the loss is counted, not hidden
-        dropped = aggregates.pop(0)
-        _pending.remove(dropped)
-        _audit_state["dropped_aggregates"] += 1
-        _audit_state["dropped_denials"] += int(dropped["payload"].get("total", 0))
+    limit = max(2, auth_audit.MAX_PENDING_AGGREGATES)
+    while True:  # bounded; the loss is counted, not hidden
+        aggregates = [r for r in _pending if r["kind"] == "aggregate"]
+        if len(aggregates) <= limit:
+            return
+        # The record being handed to the sink is reserved: evicting it would let the flush that holds it remove a
+        # different, never-persisted record afterwards.
+        victim = next((r for r in aggregates if r is not _audit_state["inflight"]), None)
+        if victim is None:
+            return
+        _remove_record(victim)
+        carried = victim["payload"]
+        # Transitive: the evicted aggregate may itself carry earlier losses; they must not disappear with it.
+        _audit_state["dropped_aggregates"] += 1 + int(carried.get("dropped_aggregates", 0))
+        _audit_state["dropped_denials"] += int(carried.get("total", 0)) + int(carried.get("dropped_denials", 0))
 
 
 def has_pending_audit() -> bool:
@@ -605,6 +625,7 @@ async def flush_audit(force: bool = False) -> bool:
         sink = auth_audit.get_sink()
         while _pending:
             record = _pending[0]
+            state["inflight"] = record   # reserved: _enqueue will not evict it, the fold will not mutate it
             try:
                 await asyncio.wait_for(sink.append(record["event_type"], record["payload"]),
                                        timeout=auth_audit.AUDIT_TIMEOUT_S)
@@ -614,9 +635,10 @@ async def flush_audit(force: bool = False) -> bool:
                 state["next_attempt"] = _clock() + auth_audit.AUDIT_RETRY_BACKOFF_S
                 _log_audit_failure(record, exc)
                 return False
-            _pending.pop(0)
+            _remove_record(record)
         return True
     finally:
+        state["inflight"] = None
         state["flushing"] = False
 
 
@@ -642,7 +664,8 @@ def _fold_overflow_losses() -> None:
     if not (lost_aggregates or lost_denials):
         return
     st.update(dropped_aggregates=0, dropped_denials=0)
-    newest = next((r for r in reversed(_pending) if r["kind"] == "aggregate"), None)
+    # Not the in-flight record: the sink already has a copy of its payload, so a mutation here would be lost with it.
+    newest = next((r for r in reversed(_pending) if r["kind"] == "aggregate" and r is not st["inflight"]), None)
     if newest is not None:
         newest["payload"]["dropped_aggregates"] += lost_aggregates
         newest["payload"]["dropped_denials"] += lost_denials
