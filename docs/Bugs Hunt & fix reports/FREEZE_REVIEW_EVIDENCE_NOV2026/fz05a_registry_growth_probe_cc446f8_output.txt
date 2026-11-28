@@ -1,0 +1,4 @@
+# at main cc446f87e72d5f8277da3c293a88ee79a7e872bd (throw-away worktree), in-process; throwaway token
+requests: 500 distinct unknown execution ids | response statuses: [200]
+registry entries before: 0 | after: 500 | growth: 500
+registry removal/eviction methods present: none

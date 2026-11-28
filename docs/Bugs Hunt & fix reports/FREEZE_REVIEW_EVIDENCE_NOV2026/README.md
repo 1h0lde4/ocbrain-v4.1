@@ -23,6 +23,12 @@ Read-only evidence supporting `FREEZE_REMEDIATION_REGISTER_NOV2026.md`. Baseline
 - `scripts/r1_gate_probe.py`, `scripts/api_auth_probe.py`, `scripts/debt012b_import_attribution.py` — reproduction scripts and their outputs (`r1_gate_probe_output.txt`, `api_auth_probe_output.txt`, `debt012b_import_attribution_output.txt`). `fullsuite_runs_fbe1ebd.txt` holds the full-suite summaries.
 - Not stored: the write-spy pytest plugin behind `debt012_config_writers.tsv`, the upstream #105 probe script (branch `origin/follow-up/fz02-b2d-latent-token-cancellation-oct2026`, `docs/handoffs/fz02_gate_probe.py`), and the raw full-suite logs.
 
+## Revision 3 additions
+
+- **Re-reproduction at `main` @ `cc446f8`** (throw-away worktrees): `r1_gate_probe_cc446f8_output.txt`, `api_auth_probe_cc446f8_output.txt`, `fz01_query_success_probe_cc446f8_output.txt`, `fz05a_registry_growth_probe_cc446f8_output.txt`, `debt012b_import_attribution_cc446f8_output.txt`, `fullsuite_cc446f8.txt`, `debt012_config_content_diff_cc446f8.patch` (new scripts: `scripts/fz01_query_success_probe.py`, `scripts/fz05a_registry_growth_probe.py`). The FZ-01 probe mocks the orchestrator, so it shows the API layer's contract, not a real workflow failure.
+- `hosted_run_43644902316_pytest_output.txt` — hosted-runner `-rs` output extracted from the artifact zip stored on `origin/tmp/b03-ci-remediation-handoff-20261112` (path `handoff-evidence/b03-ci-remediation-20261106-hosted-run2/artifacts/run-43644902316-pytest-output.zip`). The zip's SHA-256 (`4c84c860e956…`) matches the branch's own `SHA256SUMS` and `GITHUB_DIGESTS.sha256`. It is **not main** (branch `integration/b03-ci-remediation-20261106`, head `a1aaffc3`, 2026-11-14): all 14 namespace tests skipped.
+- `branch_candidates_2026-11-28.tsv` — the 12 branches examined (diffstat, ADR header, commit subjects or stored artifacts); **none reviewed for correctness**; 139 remote branches existed.
+
 ## Commands (clean clone, working tree reverted afterwards)
 
 ```

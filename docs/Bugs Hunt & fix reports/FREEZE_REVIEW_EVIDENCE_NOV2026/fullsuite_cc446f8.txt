@@ -1,0 +1,13 @@
+# Full suite at main cc446f87e72d5f8277da3c293a88ee79a7e872bd (throw-away worktree; review venv, Python 3.12.3, chromadb 0.5.3; end-of-run file time 2026-11-28T06:05Z)
+# cmd: python -m pytest tests -q -p no:cacheprovider --maxfail=120
+# 8 failures = tests/core/sandbox/test_namespace_backend.py with the venv interpreter (register E-8)
+FAILED tests/core/sandbox/test_namespace_backend.py::test_network_egress_denied_by_default
+FAILED tests/core/sandbox/test_namespace_backend.py::test_memory_limit_kills_oversized_allocation
+FAILED tests/core/sandbox/test_namespace_backend.py::test_pids_limit_blocks_fork_bomb
+FAILED tests/core/sandbox/test_namespace_backend.py::test_artifacts_are_collected_with_real_hashes
+FAILED tests/core/sandbox/test_namespace_backend.py::test_seccomp_blocks_ptrace
+FAILED tests/core/sandbox/test_namespace_backend.py::test_seccomp_blocks_mount_for_the_payload
+FAILED tests/core/sandbox/test_namespace_backend.py::test_seccomp_denylist_does_not_break_normal_execution
+FAILED tests/core/sandbox/test_namespace_backend.py::test_uts_namespace_isolates_hostname
+8 failed, 2527 passed, 1 xfailed, 1 warning in 74.67s (0:01:14)
+# tracked files modified after the run: config/models.toml, config/settings.toml, config/sources.toml, data/context.sqlite (content diff identical to the fbe1ebd run: see debt012_config_content_diff_cc446f8.patch; sqlite sha256 after = a59c39a22e84bc225e47a2e375b1c1226f2fe4a963a17897ab3e2d57447c3860)
