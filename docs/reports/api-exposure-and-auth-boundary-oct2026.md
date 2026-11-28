@@ -137,7 +137,15 @@ Token required (30): `GET /status`, `/health`, `/modules`, `/config`, `/debug`, 
 13. **A permanently broken store keeps an opt-out from taking effect.** By design: `disabled` is enforced as `required`
     until `api.auth_disabled` is stored, and the error is logged. The operator has to repair the store.
 14. **Aggregates are bounded** (`MAX_PENDING_AGGREGATES`, 100 per process): on overflow the oldest is dropped and the loss
-    is counted in a later aggregate. At a normal shutdown `drain_audit()` closes the open window and makes one bounded final
+    is counted in a later aggregate. **Queue invariant:** every enqueued record is persisted, still pending, or counted
+    in `dropped_aggregates` / `dropped_denials`; nothing is discarded uncounted. It holds because (a) the record being
+    handed to the sink is reserved: it is never evicted and its payload is never mutated (the shutdown fold goes to
+    another aggregate, or to a loss-only one); (b) a persisted record is removed by identity, never by position or
+    equality; (c) accounting is transitive: an evicted aggregate's own `dropped_*` counts are carried on with its
+    `total`. Two defects against this invariant were found by review and fixed (an in-flight aggregate could be evicted
+    during its own append, after which a different, unpersisted record was removed; and a long outage under-reported
+    losses because eviction ignored the counts an aggregate carried). A seeded concurrent stress (25 seeds, random store
+    failures and delays, overlapping flushes and enqueues) reconciles every denial and every aggregate exactly. At a normal shutdown `drain_audit()` closes the open window and makes one bounded final
     attempt (5 s) to persist what is pending, including overflow losses not yet reported; after a kill, a crash or a failed
     final attempt, pending records and an open window are lost (logged when the process is still alive). Checked end to
     end with the real `main.py`, a real `EventStream`, a real SIGTERM and SIGINT, a broken store and a locked store
