@@ -1722,7 +1722,10 @@ def test_migrating_process_on_a_read_only_unmigrated_database_fails_and_nothing_
     db = make_legacy_db(tmp_path / "l.db", journal_mode=journal_mode)
     before = snapshot(db)
     with read_only_connections(monkeypatch, db):
-        with pytest.raises(FtsMigrationFailedError, match="rolled back") as info:
+        # Where the write is refused depends on the engine: SQLite 3.31.1 refuses BEGIN
+        # IMMEDIATE itself on a read-only connection ("could not start the migration
+        # transaction"), newer engines accept it and refuse the first write ("rolled back").
+        with pytest.raises(FtsMigrationFailedError, match="rolled back|did NOT migrate") as info:
             SQLiteStorageBackend(db)
     assert "readonly" in str(info.value).lower()
     assert snapshot(db) == before and snapshot(db)["user_version"] == 0
