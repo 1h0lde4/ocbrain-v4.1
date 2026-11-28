@@ -40,6 +40,15 @@ budget grants no blocking wait at all; D-9 stays a documented convention, with a
 guard test that fails if production code constructs the backend outside the
 composition root without an explicit migrate= argument.
 
+Revision 5 (fourth independent review; tests and evidence, no behaviour change in
+the backend): a verify-only process is shown to run two read statements and never the
+FTS5 integrity-check, to work on read-only connections and under writer contention,
+and to fail with an exception (never "current") when it cannot read; an exhausted
+time budget or a verification that cannot complete never reads as verified or
+migrated; stray objects that share a shadow-table name fail closed (or are shown to
+be harmless); the classifier decides on the main schema only; the backend's verifier
+reports SQLITE_CORRUPT_VTAB (267) for each damage.
+
 Every test goes through the real constructor, not a standalone SQL probe.
 Platform independence: tmp_path only, no POSIX-only calls; child processes use
 sys.executable and os._exit / Popen.kill, which exist on Windows and Linux.
@@ -47,12 +56,13 @@ sys.executable and os._exit / Popen.kill, which exist on Windows and Linux.
 import ast
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 import pytest
@@ -1603,3 +1613,347 @@ def test_guard_production_code_constructs_the_backend_only_where_d9_allows():
                           f"found {at_root}; revisit the D-9 allowlist")
     assert violations == [], ("SQLiteStorageBackend constructed without an explicit migrate= "
                               f"outside the composition root (D-9): {violations}")
+
+
+# ── 16. Revision 5: evidence for the fourth review ──────────────────────────
+def _migrated_db(path, journal_mode):
+    """A migrated database whose file is in the requested journal mode. The accepted
+    main process switches to WAL, so a rollback-journal fixture is put back afterwards
+    with an ordinary connection."""
+    db = make_legacy_db(path, journal_mode=journal_mode)
+    assert SQLiteStorageBackend(db).schema_outcome == "migrated"
+    if journal_mode == "delete":
+        with closing(sqlite3.connect(db)) as con:
+            assert con.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete"
+    assert file_journal_mode(db) == journal_mode
+    return db
+
+
+@contextmanager
+def read_only_connections(monkeypatch, db):
+    """Every connection the backend opens to `db` is a read-only one
+    (file:...?mode=ro), as for a process on a read-only mount. SQLite enforces the
+    flag itself, so this holds for a privileged user too."""
+    real_connect = sqlite3.connect
+    target = os.path.normcase(os.path.abspath(str(Path(db).resolve())))
+
+    def connect(path, *args, **kwargs):
+        if os.path.normcase(os.path.abspath(str(path))) == target:
+            kwargs.pop("uri", None)
+            return real_connect(Path(target).as_uri() + "?mode=ro", *args, uri=True, **kwargs)
+        return real_connect(path, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(sqlite3, "connect", connect)
+        yield
+
+
+def _result_code(exc):
+    """(extended code, primary code) of a sqlite3 exception; Python >= 3.11."""
+    return exc.sqlite_errorcode, exc.sqlite_errorcode & 0xFF
+
+
+# -- 16.1 verify-only: what it runs and where it works ----------------------------
+@pytest.mark.parametrize("journal_mode", ["wal", "delete"])
+def test_verify_only_runs_two_read_statements_and_never_the_integrity_check(tmp_path, journal_mode):
+    """Review point: FTS5's integrity-check is an SQL INSERT. A verify-only process
+    never runs it. It reads the marker and the schema text and trusts them (drift after
+    the marker is test_s5_...); the index itself is verified only inside the migration."""
+    db = _migrated_db(tmp_path / "m.db", journal_mode)
+    before = snapshot(db)
+    stmts = []
+    assert traced(stmts)(db, migrate=False).schema_outcome == "current"
+    flat = [" ".join(s.split()).upper() for s in stmts]
+    assert len(flat) == 2 and flat[0] == "PRAGMA USER_VERSION" and flat[1].startswith("SELECT "), flat
+    assert not any("INTEGRITY" in s or "REBUILD" in s or "JOURNAL_MODE" in s for s in flat)
+    assert snapshot(db) == before
+
+
+@pytest.mark.parametrize("journal_mode", ["wal", "delete"])
+def test_verify_only_works_on_a_read_only_connection_and_changes_nothing(tmp_path, monkeypatch, journal_mode):
+    db = _migrated_db(tmp_path / "m.db", journal_mode)
+    before = snapshot(db)
+    with read_only_connections(monkeypatch, db):
+        assert SQLiteStorageBackend(db, migrate=False).schema_outcome == "current"
+    assert snapshot(db) == before
+
+
+@pytest.mark.parametrize("journal_mode", ["wal", "delete"])
+def test_verify_only_on_a_read_only_unmigrated_database_is_refused_not_migrated(tmp_path, monkeypatch, journal_mode):
+    db = make_legacy_db(tmp_path / "l.db", journal_mode=journal_mode)
+    before = snapshot(db)
+    with read_only_connections(monkeypatch, db):
+        with pytest.raises(FtsMigrationRequiredError):
+            SQLiteStorageBackend(db, migrate=False)
+    assert snapshot(db) == before
+
+
+@pytest.mark.parametrize("journal_mode", ["wal", "delete"])
+def test_migrating_process_on_a_read_only_unmigrated_database_fails_and_nothing_changes(
+        tmp_path, monkeypatch, journal_mode):
+    db = make_legacy_db(tmp_path / "l.db", journal_mode=journal_mode)
+    before = snapshot(db)
+    with read_only_connections(monkeypatch, db):
+        with pytest.raises(FtsMigrationFailedError, match="rolled back") as info:
+            SQLiteStorageBackend(db)
+    assert "readonly" in str(info.value).lower()
+    assert snapshot(db) == before and snapshot(db)["user_version"] == 0
+
+
+def test_migrating_process_on_a_read_only_rollback_journal_database_raises_and_changes_nothing(
+        tmp_path, monkeypatch):
+    """The schema is current, but the WAL switch needs a write: SQLite answers
+    SQLITE_READONLY (8), which is not contention and is not retried."""
+    db = _migrated_db(tmp_path / "m.db", "delete")
+    before = snapshot(db)
+    started = time.monotonic()
+    with read_only_connections(monkeypatch, db):
+        with pytest.raises(sqlite3.OperationalError) as info:
+            SQLiteStorageBackend(db, busy_timeout=5)
+    assert _result_code(info.value) == (8, 8), "SQLITE_READONLY"
+    assert time.monotonic() - started < 3, "a read-only database must not be retried until the budget is gone"
+    assert snapshot(db) == before
+
+
+# -- 16.2 verify-only under a concurrent writer ---------------------------------------
+@pytest.mark.parametrize("journal_mode, lock, blocked", [
+    ("wal", "BEGIN IMMEDIATE", False),
+    ("wal", "BEGIN EXCLUSIVE", False),         # WAL readers are never blocked by a writer
+    ("delete", "BEGIN IMMEDIATE", False),      # RESERVED coexists with readers
+    ("delete", "BEGIN EXCLUSIVE", True),       # EXCLUSIVE excludes them
+], ids=["wal-reserved", "wal-exclusive", "delete-reserved", "delete-exclusive"])
+def test_verify_only_under_a_concurrent_writer_verifies_or_raises_busy_never_anything_else(
+        tmp_path, journal_mode, lock, blocked):
+    db = _migrated_db(tmp_path / "m.db", journal_mode)
+    holder = sqlite3.connect(db, isolation_level=None)
+    try:
+        holder.execute(lock)
+        started = time.monotonic()
+        if blocked:
+            with pytest.raises(sqlite3.OperationalError) as info:
+                SQLiteStorageBackend(db, migrate=False, busy_timeout=0.2)
+            assert not isinstance(info.value, FtsSchemaError)      # an unavailable read, not a verdict
+            assert _result_code(info.value)[1] == 5, "SQLITE_BUSY"
+            assert time.monotonic() - started < 5
+        else:
+            assert SQLiteStorageBackend(db, migrate=False, busy_timeout=0.2).schema_outcome == "current"
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+    assert SQLiteStorageBackend(db, migrate=False).schema_outcome == "current"     # and it recovers
+
+
+# -- 16.3 an exhausted budget or an unfinished verification is never "migrated" ----------
+@pytest.mark.parametrize("journal_mode", ["wal", "delete"])
+@pytest.mark.parametrize("busy_timeout", [0, 0.05])
+def test_budget_gone_before_the_lock_is_obtained_fails_and_changes_nothing(tmp_path, journal_mode, busy_timeout):
+    db = make_legacy_db(tmp_path / "l.db", journal_mode=journal_mode)
+    before = snapshot(db)
+    holder = sqlite3.connect(db, isolation_level=None)
+    try:
+        holder.execute("BEGIN IMMEDIATE")
+        with pytest.raises(FtsMigrationFailedError, match="did NOT migrate"):
+            SQLiteStorageBackend(db, busy_timeout=busy_timeout)
+        with pytest.raises(FtsMigrationRequiredError):            # and nobody else may use it as migrated
+            SQLiteStorageBackend(db, migrate=False)
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+    assert snapshot(db) == before
+    assert SQLiteStorageBackend(db).schema_outcome == "migrated"
+
+
+def test_wal_step_with_an_exhausted_budget_leaves_the_backend_unmanaged(tmp_path):
+    """The schema step committed (verified, marker written); the journal-mode step ran
+    out of time. The constructor raises, so no backend object is handed out, and the
+    half-built one is unmanaged: it would not set WAL or synchronous=NORMAL."""
+    db = make_legacy_db(tmp_path / "d.db", journal_mode="delete")
+    locked, _ = _backend_with_locked_wal_switch(failures=10 ** 6)
+    seen = []
+
+    class Capturing(locked):
+        def _ensure_wal(self):
+            seen.append(self)
+            super()._ensure_wal()
+
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        Capturing(db, busy_timeout=0.3)
+    assert len(seen) == 1 and seen[0]._journal_managed is False
+    with closing(seen[0]._connect()) as conn:
+        assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2        # default FULL, not NORMAL
+    assert file_journal_mode(db) == "delete"
+    assert snapshot(db)["user_version"] == FTS_SCHEMA_VERSION      # a complete migration, not a partial one
+    assert SQLiteStorageBackend(db, migrate=False).schema_outcome == "current"
+    assert file_journal_mode(db) == "delete"                       # verify-only still leaves it alone
+
+
+def _synthetic(code, name, message):
+    exc = (sqlite3.DatabaseError if (code & 0xFF) in (11, 10) else sqlite3.OperationalError)(message)
+    exc.sqlite_errorcode = code
+    exc.sqlite_errorname = name
+    return exc
+
+
+@pytest.mark.parametrize("journal_mode", ["wal", "delete"])
+@pytest.mark.parametrize("code, name, message", [
+    (5, "SQLITE_BUSY", "database is locked"),
+    (517, "SQLITE_BUSY_SNAPSHOT", "database is locked"),
+    (6, "SQLITE_LOCKED", "database table is locked"),
+    (267, "SQLITE_CORRUPT_VTAB", "database disk image is malformed"),
+    (10, "SQLITE_IOERR", "disk I/O error"),
+])
+def test_a_verification_that_cannot_complete_never_yields_a_migrated_database(
+        tmp_path, monkeypatch, journal_mode, code, name, message):
+    """The verification step fails with each kind of SQLite error (injected, since a
+    real BUSY cannot be forced there): the migration is rolled back whole, the database
+    is exactly as before, no process may use it as migrated, and a retry converges.
+    The backend's text never turns a busy or I/O failure into a statement about
+    corruption."""
+    db = make_legacy_db(tmp_path / "l.db", journal_mode=journal_mode)
+    before = snapshot(db)
+
+    def boom(self, conn):
+        raise _synthetic(code, name, message)
+
+    with monkeypatch.context() as m:
+        m.setattr(SQLiteStorageBackend, "_verify_index", boom)
+        with pytest.raises(FtsMigrationFailedError, match="rolled back") as info:
+            SQLiteStorageBackend(db)
+    text = str(info.value).lower()
+    if code != 267:
+        assert "corrupt" not in text and "malformed" not in text, text
+    assert snapshot(db) == before and before["user_version"] == 0
+    with pytest.raises(FtsMigrationRequiredError):
+        SQLiteStorageBackend(db, migrate=False)
+    assert SQLiteStorageBackend(db).schema_outcome == "migrated"
+    assert_clean(db)
+
+
+# -- 16.4 the verifier's result codes, on the repository's own fixtures -------------------
+def test_the_backends_verifier_reports_corrupt_vtab_for_each_damage_and_passes_a_healthy_index(tmp_path):
+    """The exact statement the backend runs, on a healthy index and on each damage:
+    SQLITE_CORRUPT_VTAB (extended code 267, primary SQLITE_CORRUPT 11), nothing else.
+    rank=0 is the negative control: on an external-content table it does not compare
+    the index with the content, so on every supported engine it misses both damages."""
+    ghost = make_legacy_db(tmp_path / "g.db")
+    stale = make_legacy_db(tmp_path / "s.db", deleted=(), ke_ad=ss._TRIGGER_SQL["ke_ad"], ke_au=PRE_4C_KE_AU)
+    with closing(sqlite3.connect(stale)) as con:
+        con.execute("UPDATE knowledge_entries SET content='replaced body' WHERE entry_id='e3'")
+        con.commit()
+    healthy = make_legacy_db(tmp_path / "h.db")
+    SQLiteStorageBackend(healthy)
+    backend = object.__new__(SQLiteStorageBackend)
+
+    def verdict(path):
+        with closing(sqlite3.connect(path)) as con:
+            con.row_factory = sqlite3.Row
+            try:
+                backend._verify_index(con)
+                return "passes"
+            except sqlite3.DatabaseError as exc:
+                return _result_code(exc)
+            finally:
+                con.rollback()
+
+    assert verdict(healthy) == "passes"
+    assert verdict(ghost) == (267, 11)
+    assert verdict(stale) == (267, 11)
+    for path in (ghost, stale):
+        with closing(sqlite3.connect(path)) as con:
+            con.execute("INSERT INTO knowledge_entries_fts(knowledge_entries_fts, rank) "
+                        "VALUES('integrity-check', 0)")                    # raises nothing: the control
+            con.rollback()
+
+
+# -- 16.5 schema identity: stray objects, TEMP and attached schemas ---------------------
+_STRAY_FAIL = {
+    "table-named-like-the-docsize-shadow":
+        "DROP TABLE knowledge_entries_fts; CREATE TABLE knowledge_entries_fts_docsize(id INTEGER)",
+    "view-named-like-the-data-shadow":
+        "DROP TABLE knowledge_entries_fts; CREATE VIEW knowledge_entries_fts_data AS SELECT 1 AS x",
+    "view-named-like-the-config-shadow":
+        "DROP TABLE knowledge_entries_fts; CREATE VIEW knowledge_entries_fts_config AS SELECT 1 AS x",
+    "shadow-table-dropped": "DROP TABLE knowledge_entries_fts_docsize",
+}
+
+
+@pytest.mark.parametrize("journal_mode", ["wal", "delete"])
+@pytest.mark.parametrize("case", sorted(_STRAY_FAIL))
+def test_stray_object_with_a_shadow_table_name_fails_closed_and_nothing_changes(tmp_path, case, journal_mode):
+    db = make_legacy_db(tmp_path / "s.db", journal_mode=journal_mode)
+    with closing(sqlite3.connect(db)) as con:
+        con.executescript(_STRAY_FAIL[case])
+    before = snapshot(db)
+    with pytest.raises(FtsMigrationFailedError, match="rolled back"):
+        SQLiteStorageBackend(db)
+    assert snapshot(db) == before and before["user_version"] == 0
+    with pytest.raises(FtsMigrationRequiredError):
+        SQLiteStorageBackend(db, migrate=False)
+
+
+def test_a_table_named_like_the_unused_content_shadow_is_harmless(tmp_path):
+    """An external-content FTS5 table has no _content shadow table, so a stray table of
+    that name is not part of this schema; it is left alone and the index is clean."""
+    db = make_legacy_db(tmp_path / "s.db")
+    with closing(sqlite3.connect(db)) as con:
+        con.execute("CREATE TABLE knowledge_entries_fts_content(c0 INTEGER PRIMARY KEY, c1 TEXT)")
+    assert SQLiteStorageBackend(db).schema_outcome == "migrated"
+    assert_clean(db)
+    with closing(sqlite3.connect(db)) as con:
+        assert con.execute("SELECT count(*) FROM sqlite_master WHERE name='knowledge_entries_fts_content'"
+                           ).fetchone()[0] == 1
+
+
+def test_an_index_that_takes_one_of_the_schemas_index_names_is_left_alone_and_the_index_is_clean(tmp_path):
+    """Indexes on the content table are a performance matter, not an index-correctness
+    one: CREATE INDEX IF NOT EXISTS is a no-op when the name is taken. The foreign index
+    is neither replaced nor refused; the full-text index is still verified clean."""
+    name = re.search(r"EXISTS (\w+) ON", ss._SQL_INDEXES[0]).group(1)
+    db = make_legacy_db(tmp_path / "s.db")
+    with closing(sqlite3.connect(db)) as con:
+        con.execute(f"DROP INDEX {name}")
+        con.execute("CREATE TABLE other(layer TEXT)")
+        con.execute(f"CREATE INDEX {name} ON other(layer)")
+    assert SQLiteStorageBackend(db).schema_outcome == "migrated"
+    assert_clean(db)
+    with closing(sqlite3.connect(db)) as con:
+        assert con.execute("SELECT tbl_name FROM sqlite_master WHERE name=?", (name,)).fetchone()[0] == "other"
+
+
+@pytest.mark.parametrize("marker", [0, FTS_SCHEMA_VERSION])
+def test_classifier_decides_on_the_main_schema_only(tmp_path, marker):
+    """A connection with an attached database and TEMP objects that WOULD be refused
+    if they were read: the classification is that of main. (The backend itself never
+    attaches or creates TEMP objects, see the next test; this shows that the one
+    schema-reading query cannot be steered by them.)"""
+    main = make_legacy_db(tmp_path / "main.db")
+    if marker:
+        SQLiteStorageBackend(main)
+    other = tmp_path / "other.db"
+    with closing(sqlite3.connect(str(other))) as con:
+        con.executescript("CREATE TABLE t(x); CREATE VIEW Knowledge_Entries AS SELECT 1; "
+                          "CREATE TRIGGER stray AFTER DELETE ON t BEGIN SELECT 1; END;")
+    with closing(sqlite3.connect(main)) as con:
+        con.row_factory = sqlite3.Row
+        con.execute("ATTACH DATABASE ? AS other", (str(other),))
+        con.execute("CREATE TEMP TABLE Knowledge_Entries_Decoy(x)")
+        con.execute("CREATE TEMP TRIGGER decoy AFTER DELETE ON main.knowledge_entries BEGIN SELECT 1; END")
+        state = SQLiteStorageBackend._classify(object.__new__(SQLiteStorageBackend), con)
+    assert state.kind == ("current" if marker else "legacy"), state
+
+
+def test_backend_sql_never_attaches_or_creates_temp_objects():
+    """Unqualified names resolve TEMP first, then main, then attached schemas. That is
+    harmless only while nothing in the backend can create a TEMP object or attach: a
+    connection is opened fresh for each use and only this module's SQL runs on it."""
+    tree = ast.parse(Path(ss.__file__).read_text(encoding="utf-8"))
+    docstrings = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) \
+                and node.body and isinstance(node.body[0], ast.Expr) \
+                and isinstance(node.body[0].value, ast.Constant):
+            docstrings.add(id(node.body[0].value))
+    hits = [c.value[:60] for c in ast.walk(tree)
+            if isinstance(c, ast.Constant) and isinstance(c.value, str) and id(c) not in docstrings
+            and re.search(r"(?i)\b(attach|temp|temporary)\b", c.value)]
+    assert hits == []
