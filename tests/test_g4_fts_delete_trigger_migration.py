@@ -32,8 +32,9 @@ SQLite's busy handler).
 
 Revision 4 (third independent review; owner decisions of 2026-11-27): D-2 -- the
 minimum supported SQLite is 3.34.0 and the backend refuses to run below it, before
-it opens or touches anything (a support policy: the one verifier is FTS5's rank=1
-check, which exists from 3.34.0; tests named test_floor_*); object names are
+it opens or touches anything (a support policy, not a technical necessity: the one
+verifier is FTS5's rank=1 check, which also runs, with the same result, on
+3.31.1-3.33.0; tests named test_floor_*); object names are
 looked up case-insensitively and a table, FTS table, view or trigger that answers to
 one of the recognised names in another spelling or type is refused; an expired WAL
 budget grants no blocking wait at all; D-9 stays a documented convention, with a
@@ -130,9 +131,11 @@ def make_legacy_db(path, n_rows=12, deleted=(2, 5, 9), ke_ad=LEGACY_KE_AD, ke_au
     return str(path)
 
 
-# FTS5's own rank=1 integrity-check exists from SQLite 3.34.0 (evidence:
-# sqlite_storage.MIN_SQLITE_VERSION), and D-2 makes that the supported floor. A
-# literal here keeps this observer independent of the constant under test.
+# From SQLite 3.34.0 FTS5's integrity-check compares an external-content index with
+# its content table only with rank=1 (before that the plain command does it and the
+# rank argument is ignored); D-2 makes 3.34.0 the supported floor, a support policy
+# (evidence: sqlite_storage.MIN_SQLITE_VERSION). A literal here keeps this observer
+# independent of the constant under test.
 _RANK1_FROM = (3, 34, 0)
 
 

@@ -50,16 +50,18 @@ _FTS_UNBINDABLE_CHARS = re.compile("[\x00\ud800-\udfff]")
 #         it opens or touches the database (UnsupportedSqliteVersionError).
 FTS_SCHEMA_VERSION = 1
 
-# Why 3.34.0 (owner decision D-2): the one verifier on every supported engine is
-# FTS5's own 'integrity-check' command with rank=1, which compares the index with
-# the external content table. The rank argument reaches sqlite3Fts5StorageIntegrity()
-# from release 3.34.0 and not in 3.33.0 (SQLite source, ext/fts5). This is a
-# support policy, NOT a finding that older engines cannot verify. Observed on real
-# builds (2026-11-27): 3.31.1, 3.32.3 and 3.33.0 reject a ghost-posting index and a
-# stale-terms index with the plain 'integrity-check' itself (rank is ignored there);
-# from 3.34.0 on (3.34.0, 3.37.2, 3.40.1, 3.43.2, 3.53.1) the plain command passes
-# on both and only rank=1 fails. The core PRAGMA integrity_check is no substitute:
-# it said 'ok' on a damaged index on every one of those builds.
+# Why 3.34.0 (owner decision D-2): a SUPPORT POLICY, not a technical necessity.
+# The one verifier is FTS5's own 'integrity-check' command with rank=1, which compares
+# the index with the external content table. Observed on real builds (2026-11-27/28;
+# engine_matrix.py in the revision-5 artifacts): that exact statement detects a
+# ghost-posting index and a stale-terms index, as SQLITE_CORRUPT_VTAB (267), on every
+# engine tested -- 3.31.1, 3.32.3 and 3.33.0, where the rank argument is ignored and
+# the comparison is unconditional, and 3.34.0, 3.37.2, 3.40.1, 3.43.2 and 3.53.1,
+# where rank=1 is what enables the comparison (the plain command and rank=0 skip it
+# from 3.34.0 on). One statement therefore covers both generations and lowering the
+# floor needs no second verifier. The core PRAGMA integrity_check is no substitute:
+# it said 'ok' on a damaged index on every one of those builds. Changing the floor is
+# the owner's decision and needs its own real-engine run.
 MIN_SQLITE_VERSION = (3, 34, 0)
 
 
@@ -266,8 +268,7 @@ class SQLiteStorageBackend(StorageBackend):
             raise UnsupportedSqliteVersionError(
                 f"SQLite {'.'.join(map(str, sqlite3.sqlite_version_info))} is older than "
                 f"the minimum supported {'.'.join(map(str, MIN_SQLITE_VERSION))} (owner "
-                f"decision D-2): the verifier this backend relies on, FTS5's integrity-check "
-                f"with rank=1, does not exist there. {db_path} was not opened or modified.")
+                f"decision D-2, a support policy). {db_path} was not opened or modified.")
         self.db_path = str(Path(db_path).resolve())
         self._migrate = bool(migrate)
         self._busy_timeout = float(busy_timeout)
@@ -550,8 +551,9 @@ class SQLiteStorageBackend(StorageBackend):
     def _verify_index(self, conn: sqlite3.Connection) -> None:
         """Raise unless the FTS index agrees with the content table."""
         # FTS5's rank=1 check compares the index with the external content table
-        # (from 3.34.0 the plain command does not). The engine floor (D-2,
-        # constructor) guarantees the rank argument exists.
+        # (from 3.34.0 the plain command does not; below it the rank argument is
+        # ignored and the comparison is unconditional, so this one statement covers
+        # both). The engine floor (D-2, constructor) is a support policy.
         conn.execute(
             "INSERT INTO knowledge_entries_fts(knowledge_entries_fts, rank) "
             "VALUES('integrity-check', 1)"
