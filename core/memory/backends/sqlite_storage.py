@@ -45,22 +45,31 @@ _FTS_UNBINDABLE_CHARS = re.compile("[\x00\ud800-\udfff]")
 #         constructs the backend with migrate=False and only verifies;
 #   D-10  an unrecognised, malformed or newer state is refused (fail closed)
 #         and the database is left untouched.
-# D-2 (minimum supported SQLite version) is NOT decided; see _RANK1_MIN_SQLITE.
+#   D-2   (owner decision of 2026-11-27) the minimum supported SQLite version is
+#         3.34.0; a backend constructed on an older engine refuses to run, before
+#         it opens or touches the database (UnsupportedSqliteVersionError).
 FTS_SCHEMA_VERSION = 1
 
-# FTS5's own 'integrity-check' command with rank=1 compares the index with the
-# external content table. Evidence (SQLite source, ext/fts5): the rank argument
-# reaches sqlite3Fts5StorageIntegrity() from release 3.34.0 and not in 3.33.0.
-# This is NOT the core PRAGMA integrity_check: that only calls into virtual
-# tables from 3.44.0 (xIntegrity), and for an external-content FTS5 table it
-# does not compare the content -- observed on 3.53.1, it reports 'ok' on an
-# index with ghost postings. Older builds get the structural check plus the
-# independent rowid comparison in _verify_index().
-_RANK1_MIN_SQLITE = (3, 34, 0)
+# Why 3.34.0 (owner decision D-2): the one verifier on every supported engine is
+# FTS5's own 'integrity-check' command with rank=1, which compares the index with
+# the external content table. The rank argument reaches sqlite3Fts5StorageIntegrity()
+# from release 3.34.0 and not in 3.33.0 (SQLite source, ext/fts5). This is a
+# support policy, NOT a finding that older engines cannot verify. Observed on real
+# builds (2026-11-27): 3.31.1, 3.32.3 and 3.33.0 reject a ghost-posting index and a
+# stale-terms index with the plain 'integrity-check' itself (rank is ignored there);
+# from 3.34.0 on (3.34.0, 3.37.2, 3.40.1, 3.43.2, 3.53.1) the plain command passes
+# on both and only rank=1 fails. The core PRAGMA integrity_check is no substitute:
+# it said 'ok' on a damaged index on every one of those builds.
+MIN_SQLITE_VERSION = (3, 34, 0)
 
 
 class FtsSchemaError(RuntimeError):
     """The L1 full-text schema could not be created, migrated or confirmed."""
+
+
+class UnsupportedSqliteVersionError(FtsSchemaError):
+    """D-2: the SQLite engine this process runs on is older than
+    MIN_SQLITE_VERSION. The database was not opened, created or modified."""
 
 
 class FtsSchemaRefusedError(FtsSchemaError):
@@ -178,6 +187,10 @@ _KNOWN_TRIGGERS = {
     "ke_au": {_CANONICAL_KE_AU: "canonical", _LEGACY_KE_AU: "legacy"},
     "ke_ad": {_CANONICAL_KE_AD: "canonical", _LEGACY_KE_AD: "legacy"},
 }
+# The two recognised tables, in exactly this spelling and of this type. SQLite
+# resolves names case-insensitively, so anything else that answers to one of these
+# names (Knowledge_Entries, a view, ...) is not the recognised schema.
+_RECOGNISED_OBJECTS = {("table", "knowledge_entries"), ("table", "knowledge_entries_fts")}
 # sqlite_master stores the DDL without "IF NOT EXISTS".
 _CANONICAL_FTS = _norm(_SQL_FTS.replace(" IF NOT EXISTS", ""))
 
@@ -215,14 +228,26 @@ class SQLiteStorageBackend(StorageBackend):
             raises FtsMigrationRequiredError if the database has not been
             migrated and FtsSchemaRefusedError for an unrecognised, malformed
             or newer state (D-10). Worker-pool, webhook and task-runner
-            processes must use this mode. Nothing enforces that convention
-            yet: today no code path starts a second OS process that
-            constructs the backend. A verify-only backend also never changes
-            the database's journal mode.
+            processes must use this mode. This is an owner-accepted
+            convention (2026-11-27), not a mechanism: a process that forgets
+            migrate=False can still migrate. A guard test fails if production
+            code other than the composition root constructs the backend
+            without an explicit migrate= argument. A verify-only backend also
+            never changes the database's journal mode.
         busy_timeout: seconds to wait for the migration write lock. Running
             out of time raises FtsMigrationFailedError -- the process did NOT
             migrate, which is not the same as "already migrated".
+
+        Raises UnsupportedSqliteVersionError (D-2) if the SQLite engine is older
+        than MIN_SQLITE_VERSION; that check comes first, so nothing is created,
+        opened or changed on such an engine, in either mode.
         """
+        if sqlite3.sqlite_version_info < MIN_SQLITE_VERSION:
+            raise UnsupportedSqliteVersionError(
+                f"SQLite {'.'.join(map(str, sqlite3.sqlite_version_info))} is older than "
+                f"the minimum supported {'.'.join(map(str, MIN_SQLITE_VERSION))} (owner "
+                f"decision D-2): the verifier this backend relies on, FTS5's integrity-check "
+                f"with rank=1, does not exist there. {db_path} was not opened or modified.")
         self.db_path = str(Path(db_path).resolve())
         self._migrate = bool(migrate)
         self._busy_timeout = float(busy_timeout)
@@ -289,8 +314,11 @@ class SQLiteStorageBackend(StorageBackend):
         committed and the next start only repeats this step.
 
         The whole step stays within the busy timeout: each attempt's own busy
-        wait is limited to what is left of the budget, and the sleep between
-        attempts never runs past the deadline.
+        wait is limited to what is left of the budget (rounded down, and zero
+        once it is spent, which makes the last attempt non-blocking), and the
+        sleep between attempts never runs past the deadline. It can therefore
+        overrun the budget only by the cost of one non-blocking attempt, never
+        by a blocking wait.
 
         WAL counts as enabled only if SQLite says so. If it answers with another
         mode instead of an error (a file system without shared-memory support,
@@ -302,7 +330,7 @@ class SQLiteStorageBackend(StorageBackend):
         while True:
             try:
                 with closing(self._connect()) as conn:
-                    left_ms = max(1, int((deadline - time.monotonic()) * 1000))
+                    left_ms = max(0, int((deadline - time.monotonic()) * 1000))
                     conn.execute(f"PRAGMA busy_timeout = {left_ms}")
                     mode = conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]
                 break
@@ -330,11 +358,23 @@ class SQLiteStorageBackend(StorageBackend):
     def _classify(self, conn: sqlite3.Connection) -> _SchemaState:
         """Classify the database. Reads only."""
         version = self._rows(conn, "PRAGMA user_version")[0][0]
+        # SQLite resolves object names case-insensitively but sqlite_master keeps
+        # the spelling used at creation, so this lookup must be case-insensitive
+        # too. With an exact-name lookup a table spelled Knowledge_Entries is not
+        # seen here while CREATE TABLE IF NOT EXISTS treats it as existing, and a
+        # differently spelled FTS table would skip the definition check below.
         rows = self._rows(
             conn,
             "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger' "
-            "OR name IN ('knowledge_entries','knowledge_entries_fts')",
+            "OR lower(name) IN ('knowledge_entries','knowledge_entries_fts')",
         )
+        for r in rows:
+            if r["type"] != "trigger" and (r["type"], r["name"]) not in _RECOGNISED_OBJECTS:
+                return _SchemaState(
+                    "refuse",
+                    f"{r['type']} {r['name']} answers to a knowledge_entries object name "
+                    f"(case-insensitive) but is not that table in its recognised "
+                    f"spelling; nothing is migrated, renamed or replaced")
         objs = {(r["type"], r["name"]): r["sql"] for r in rows}
         has_table = ("table", "knowledge_entries") in objs
         fts_sql = objs.get(("table", "knowledge_entries_fts"))
@@ -363,6 +403,11 @@ class SQLiteStorageBackend(StorageBackend):
         for r in rows:
             if r["type"] != "trigger" or r["name"] in _KNOWN_TRIGGERS:
                 continue
+            if r["name"].lower() in _KNOWN_TRIGGERS:
+                return _SchemaState(
+                    "refuse",
+                    f"trigger {r['name']} differs from a recognised trigger name only "
+                    f"in letter case; nothing is migrated, renamed or replaced")
             if (r["tbl_name"] or "").lower() == "knowledge_entries" \
                     or "knowledge_entries_fts" in (r["sql"] or "").lower():
                 return _SchemaState(
@@ -484,16 +529,13 @@ class SQLiteStorageBackend(StorageBackend):
 
     def _verify_index(self, conn: sqlite3.Connection) -> None:
         """Raise unless the FTS index agrees with the content table."""
-        if sqlite3.sqlite_version_info >= _RANK1_MIN_SQLITE:
-            conn.execute(
-                "INSERT INTO knowledge_entries_fts(knowledge_entries_fts, rank) "
-                "VALUES('integrity-check', 1)"
-            )
-        else:
-            conn.execute(
-                "INSERT INTO knowledge_entries_fts(knowledge_entries_fts) "
-                "VALUES('integrity-check')"
-            )
+        # FTS5's rank=1 check compares the index with the external content table
+        # (from 3.34.0 the plain command does not). The engine floor (D-2,
+        # constructor) guarantees the rank argument exists.
+        conn.execute(
+            "INSERT INTO knowledge_entries_fts(knowledge_entries_fts, rank) "
+            "VALUES('integrity-check', 1)"
+        )
         # Independent reference, not derived from FTS5's own check: the set
         # of rowids the index knows about must equal the content rowids.
         ghosts = self._rows(

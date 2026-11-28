@@ -30,10 +30,21 @@ including when SQLite answers the WAL switch with another mode instead of an err
 the WAL step stays within its time budget (tested on a fake clock that emulates
 SQLite's busy handler).
 
+Revision 4 (third independent review; owner decisions of 2026-11-27): D-2 -- the
+minimum supported SQLite is 3.34.0 and the backend refuses to run below it, before
+it opens or touches anything (a support policy: the one verifier is FTS5's rank=1
+check, which exists from 3.34.0; tests named test_floor_*); object names are
+looked up case-insensitively and a table, FTS table, view or trigger that answers to
+one of the recognised names in another spelling or type is refused; an expired WAL
+budget grants no blocking wait at all; D-9 stays a documented convention, with a
+guard test that fails if production code constructs the backend outside the
+composition root without an explicit migrate= argument.
+
 Every test goes through the real constructor, not a standalone SQL probe.
 Platform independence: tmp_path only, no POSIX-only calls; child processes use
 sys.executable and os._exit / Popen.kill, which exist on Windows and Linux.
 """
+import ast
 import json
 import os
 import sqlite3
@@ -51,8 +62,10 @@ from core.memory.backends.sqlite_storage import (
     FTS_SCHEMA_VERSION,
     FtsMigrationFailedError,
     FtsMigrationRequiredError,
+    FtsSchemaError,
     FtsSchemaRefusedError,
     SQLiteStorageBackend,
+    UnsupportedSqliteVersionError,
     _norm,
 )
 from core.memory.knowledge_entry import KnowledgeEntry
@@ -108,13 +121,21 @@ def make_legacy_db(path, n_rows=12, deleted=(2, 5, 9), ke_ad=LEGACY_KE_AD, ke_au
 
 
 # FTS5's own rank=1 integrity-check exists from SQLite 3.34.0 (evidence:
-# sqlite_storage._RANK1_MIN_SQLITE). A literal here keeps this observer
-# independent of the constant under test.
+# sqlite_storage.MIN_SQLITE_VERSION), and D-2 makes that the supported floor. A
+# literal here keeps this observer independent of the constant under test.
 _RANK1_FROM = (3, 34, 0)
 
 
 def _rank1_supported():
     return sqlite3.sqlite_version_info >= _RANK1_FROM
+
+
+@pytest.fixture(autouse=True)
+def _floor_gate(request):
+    """D-2: on a real engine below the floor the backend refuses to construct, so
+    only the floor tests (test_floor_*) are meaningful there."""
+    if not _rank1_supported() and not request.node.name.startswith("test_floor_"):
+        pytest.skip("D-2: the backend refuses SQLite below 3.34.0; only test_floor_* apply here")
 
 
 def audit(path):
@@ -266,10 +287,79 @@ _ALTERED_FTS = ("CREATE VIRTUAL TABLE knowledge_entries_fts USING fts5(content, 
                 "content='knowledge_entries', content_rowid='rowid', tokenize='porter')")
 
 
+_VARIANT_CASES = ("variant_table_bare", "variant_table_with_objects", "variant_table_upper",
+                  "variant_fts_porter", "variant_fts_canonical_definition",
+                  "variant_trigger_on_content_table", "variant_trigger_on_other_table",
+                  "view_named_like_table", "view_named_like_fts")
+
+
+def _variant_db(path, case, marker, journal_mode="wal"):
+    """A database created with an object spelled (or typed) differently from the
+    recognised one. SQLite treats the names as equal, sqlite_master keeps the
+    spelling used at creation."""
+    assert case in _VARIANT_CASES
+    migrated = marker == FTS_SCHEMA_VERSION
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(path))
+    if journal_mode == "wal":
+        con.execute("PRAGMA journal_mode=WAL")
+    table_sql, fts_sql = ss._SQL_TABLE, ss._SQL_FTS
+    triggers = {"ke_ai": ss._TRIGGER_SQL["ke_ai"], "ke_au": ss._TRIGGER_SQL["ke_au"],
+                "ke_ad": ss._TRIGGER_SQL["ke_ad"] if migrated else LEGACY_KE_AD}
+    with_rows = True
+    if case == "variant_table_bare":                 # only the table, in another spelling
+        table_sql = table_sql.replace("knowledge_entries", "Knowledge_Entries", 1)
+        fts_sql, triggers, with_rows = None, {}, False
+    elif case == "variant_table_with_objects":
+        table_sql = table_sql.replace("knowledge_entries", "Knowledge_Entries", 1)
+    elif case == "variant_table_upper":
+        table_sql = table_sql.replace("knowledge_entries", "KNOWLEDGE_ENTRIES", 1)
+    elif case == "variant_fts_porter":               # a non-canonical definition under a variant name
+        fts_sql = _ALTERED_FTS.replace("knowledge_entries_fts", "Knowledge_Entries_FTS", 1)
+    elif case == "variant_fts_canonical_definition":
+        fts_sql = fts_sql.replace("knowledge_entries_fts", "KNOWLEDGE_ENTRIES_FTS", 1)
+    elif case == "variant_trigger_on_content_table":
+        triggers["KE_AD"] = triggers.pop("ke_ad").replace("TRIGGER ke_ad", "TRIGGER KE_AD", 1)
+    elif case == "variant_trigger_on_other_table":   # the recognised name is free, the variant is taken
+        con.execute("CREATE TABLE g4_other(id INTEGER PRIMARY KEY)")
+        triggers.pop("ke_ad")
+        triggers["KE_AD"] = "CREATE TRIGGER KE_AD AFTER INSERT ON g4_other BEGIN SELECT 1; END"
+    elif case == "view_named_like_table":
+        table_sql, fts_sql, triggers, with_rows = None, None, {}, False
+        con.execute("CREATE VIEW knowledge_entries AS SELECT 1 AS entry_id")
+    elif case == "view_named_like_fts":
+        fts_sql, triggers, with_rows = None, {}, False
+        con.execute("CREATE VIEW knowledge_entries_fts AS SELECT 1 AS content")
+    if table_sql:
+        con.execute(table_sql)
+        if case != "view_named_like_fts" and case != "variant_table_bare":
+            for ddl in ss._SQL_INDEXES:
+                con.execute(ddl)
+    if fts_sql:
+        con.execute(fts_sql)
+    for sql in triggers.values():
+        con.execute(sql)
+    if with_rows:
+        for i in range(1, 7):
+            con.execute(
+                "INSERT INTO knowledge_entries(entry_id, layer, content, summary, tags, "
+                "created_at, updated_at, accessed_at) VALUES (?,?,?,?,?,?,?,?)",
+                (f"e{i}", "l1", f"xqzTOK{i} body text", f"sum{i}", "[]", 1.0, 1.0, 1.0))
+    con.commit()
+    if marker:
+        con.execute(f"PRAGMA user_version = {int(marker)}")
+        con.commit()
+    con.close()
+    return str(path)
+
+
 def _tampered_db(path, case, marker, journal_mode="wal"):
     """A database whose marker (0 = legacy, 1 = migrated) agrees with otherwise
     recognised triggers, after which ONE definition is replaced by something the
     code has never shipped. This is the state the marker alone cannot vouch for."""
+    if case in _VARIANT_CASES:
+        return _variant_db(path, case, marker, journal_mode)
     migrated = marker == FTS_SCHEMA_VERSION
     db = make_legacy_db(path, deleted=() if migrated else (2, 5, 9),
                         ke_ad=ss._TRIGGER_SQL["ke_ad"] if migrated else LEGACY_KE_AD,
@@ -643,17 +733,27 @@ def test_schema_creation_and_migration_never_use_executescript(tmp_path):
     assert Guarded(make_legacy_db(tmp_path / "old.db", ke_au=PRE_4C_KE_AU)).schema_outcome == "migrated"
 
 
-def test_verification_falls_back_when_rank1_is_unavailable(tmp_path, monkeypatch):
-    monkeypatch.setattr(ss, "_RANK1_MIN_SQLITE", (99, 0, 0))
-    db = make_legacy_db(tmp_path / "legacy.db")
-    assert SQLiteStorageBackend(db).schema_outcome == "migrated"
-    assert_clean(db)
-    # negative control: the independent rowid comparison alone catches ghosts
+class _SkipFts5Check:
+    """A connection that quietly ignores FTS5's own integrity-check command, so the
+    verifier's independent rowid comparison is the only thing left to look at."""
+    def __init__(self, conn):
+        self._c = conn
+
+    def execute(self, sql, *args):
+        if "'integrity-check'" in sql:
+            return self._c.execute("SELECT 1")
+        return self._c.execute(sql, *args)
+
+
+def test_verifier_compares_rowids_independently_of_the_fts5_check(tmp_path):
     ghosted = make_legacy_db(tmp_path / "ghosted.db")
     probe = SQLiteStorageBackend.__new__(SQLiteStorageBackend)
     with closing(sqlite3.connect(ghosted)) as con:
-        with pytest.raises(FtsMigrationFailedError, match="ghost rowids"):
+        with pytest.raises(sqlite3.DatabaseError):                     # FTS5's own check rejects it
             probe._verify_index(con)
+    with closing(sqlite3.connect(ghosted)) as con:
+        with pytest.raises(FtsMigrationFailedError, match="ghost rowids"):   # and so does the comparison
+            probe._verify_index(_SkipFts5Check(con))
 
 
 # ── 6. D-9: processes that must not migrate ────────────────────────────────
@@ -863,6 +963,8 @@ def test_concurrent_first_run_on_a_new_database_never_initialises_twice(tmp_path
     ("altered-fts-with-marker", FTS_SCHEMA_VERSION, "altered_fts", "delete"),
     ("extra-trigger-with-marker", FTS_SCHEMA_VERSION, "extra_ghost_trigger", "wal"),
     ("extra-trigger-other-table-rollback-journal", 0, "extra_trigger_on_other_table", "delete"),
+    ("case-variant-fts-definition-bypass", 0, "variant_fts_porter", "wal"),
+    ("case-variant-table-rollback-journal", FTS_SCHEMA_VERSION, "variant_table_with_objects", "delete"),
 ])
 def test_composition_root_fails_closed_on_a_refused_state(tmp_path, state, version, tamper, journal_mode):
     """core.memory.assembly builds the shared UnifiedMemory at import time, i.e.
@@ -1091,31 +1193,108 @@ def test_synchronous_normal_is_only_set_together_with_wal(tmp_path):
         assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2
 
 
-# ── 10. Review corrections: the FTS5 rank=1 check and its version floor ─────
-def test_rank1_floor_is_the_release_that_introduced_it():
-    assert ss._RANK1_MIN_SQLITE == _RANK1_FROM == (3, 34, 0)
+# ── 10. D-2: the minimum supported SQLite is the release that added rank=1 ─────
+def test_floor_is_the_release_that_introduced_rank1():
+    assert ss.MIN_SQLITE_VERSION == _RANK1_FROM == (3, 34, 0)
+    assert issubclass(UnsupportedSqliteVersionError, FtsSchemaError)
 
 
-@pytest.mark.parametrize("version, own_rank1_command", [
-    ((3, 33, 0), False),
-    ((3, 34, 0), True),
-    ((3, 40, 0), True),       # the build the reviewer checked: the command is used, not skipped
-    ((3, 43, 2), True),
-    ((3, 44, 0), True),
-])
-def test_verification_uses_the_fts5_rank1_command_from_its_own_release(
-        tmp_path, monkeypatch, version, own_rank1_command):
+@pytest.mark.parametrize("version", [(3, 33, 0), (3, 8, 2)])
+@pytest.mark.parametrize("migrate", [True, False], ids=["migrating", "verify-only"])
+@pytest.mark.parametrize("scenario", ["no-database-yet", "legacy-wal", "legacy-rollback-journal", "migrated"])
+def test_floor_older_engines_are_refused_before_anything_is_touched(
+        tmp_path, monkeypatch, version, migrate, scenario):
+    path = tmp_path / "sub" / "unified.db"
+    before = None
+    if scenario == "migrated":
+        if not _rank1_supported():
+            pytest.skip("needs an engine at or above the floor to build the migrated fixture")
+        db = make_legacy_db(path, journal_mode="wal")
+        SQLiteStorageBackend(db)
+        before = snapshot(db)
+    elif scenario != "no-database-yet":
+        db = make_legacy_db(path, journal_mode="wal" if scenario == "legacy-wal" else "delete")
+        before = snapshot(db)
+    monkeypatch.setattr(ss.sqlite3, "sqlite_version_info", version)
+    opened = []
+    real_connect = sqlite3.connect
+    monkeypatch.setattr(ss.sqlite3, "connect", lambda *a, **k: opened.append(a) or real_connect(*a, **k))
+    with pytest.raises(UnsupportedSqliteVersionError, match=r"3\.34\.0") as exc:
+        SQLiteStorageBackend(str(path), migrate=migrate)
+    assert ".".join(map(str, version)) in str(exc.value)
+    assert opened == [], "the refusal must come before the database is opened"
+    monkeypatch.undo()
+    if before is None:
+        assert not (tmp_path / "sub").exists(), "nothing may be created on an unsupported engine"
+    else:
+        assert snapshot(path) == before
+
+
+@pytest.mark.skipif(not _rank1_supported(), reason="needs a real engine at or above the floor")
+@pytest.mark.parametrize("version", [(3, 34, 0), (3, 34, 1), (3, 43, 2), (3, 44, 0), (3, 53, 1)])
+def test_floor_accepts_the_minimum_and_later(tmp_path, monkeypatch, version):
     monkeypatch.setattr(ss.sqlite3, "sqlite_version_info", version)
     stmts = []
     db = make_legacy_db(tmp_path / "legacy.db")
     assert traced(stmts)(db).schema_outcome == "migrated"
+    # the one verifier: FTS5's own command, with rank=1; never a substitute for it
     fts5_check = [s for s in stmts if "'integrity-check'" in s]
-    assert len(fts5_check) == 1, fts5_check
-    assert ("rank" in fts5_check[0]) is own_rank1_command, fts5_check
-    # FTS5's own command is not the core PRAGMA (which does not compare an
-    # external-content index with its table), and nothing substitutes for it
+    assert len(fts5_check) == 1 and "rank" in fts5_check[0], fts5_check
     assert not [s for s in stmts if s.strip().upper().startswith(
         ("PRAGMA INTEGRITY_CHECK", "PRAGMA QUICK_CHECK"))], stmts
+    assert_clean(db)
+
+
+@pytest.mark.skipif(_rank1_supported(), reason="needs a real SQLite engine below the D-2 floor")
+def test_floor_a_real_engine_below_the_floor_is_refused(tmp_path):
+    db = make_legacy_db(tmp_path / "legacy.db")
+    before = snapshot(db)
+    for migrate in (True, False):
+        with pytest.raises(UnsupportedSqliteVersionError):
+            SQLiteStorageBackend(db, migrate=migrate)
+    assert snapshot(db) == before
+
+
+def test_floor_composition_root_refuses_an_old_engine(tmp_path):
+    if not _rank1_supported():
+        pytest.skip("needs an engine at or above the floor to build the fixture")
+    path = tmp_path / ".data" / "memory" / "unified.db"
+    db = make_legacy_db(path)
+    before = snapshot(db)
+    code = ("import sqlite3, sys; sqlite3.sqlite_version_info = (3, 33, 0); "
+            "sys.path.insert(0, sys.argv[1]); import core.memory.assembly")
+    proc = subprocess.run([sys.executable, "-I", "-c", code, str(REPO_ROOT)], cwd=str(tmp_path),
+                          capture_output=True, text=True, timeout=180)
+    assert proc.returncode != 0, "startup must not succeed on an unsupported engine"
+    assert "UnsupportedSqliteVersionError" in proc.stderr, proc.stderr[-800:]
+    assert snapshot(db) == before
+
+
+def test_on_supported_engines_only_rank1_sees_stale_terms_the_plain_check_misses(tmp_path):
+    """Why rank=1 is the verifier (review G4-01). The pre-4C ke_au leaves the OLD
+    terms of an updated row in the index. At or above the D-2 floor the plain FTS5
+    check and the rowid comparison both pass on it; only rank=1 fails. (On real
+    3.31.1-3.33.0 the plain check itself rejects such an index -- observed
+    2026-11-27 -- so D-2 is a support policy, see MIN_SQLITE_VERSION.) The
+    migration's rebuild repairs it and rank=1 confirms."""
+    db = make_legacy_db(tmp_path / "s.db", n_rows=3, deleted=(), ke_au=PRE_4C_KE_AU)
+    with closing(sqlite3.connect(db)) as con:
+        con.execute("UPDATE knowledge_entries SET content='newtoken body' WHERE entry_id='e1'")
+        con.commit()
+    rowid = rowid_of(db, "e1")
+    assert raw_hits(db, "xqzTOK1") == [rowid]                     # the old term is still indexed
+    found = audit(db)
+    assert found["ghost"] == [] and found["missing"] == []        # the rowid comparison sees nothing
+    with closing(sqlite3.connect(db)) as con:                     # nor does the plain FTS5 check
+        con.execute("INSERT INTO knowledge_entries_fts(knowledge_entries_fts) VALUES('integrity-check')")
+        con.rollback()
+    assert found["rank1"] is False                                # only rank=1 sees it
+    probe = SQLiteStorageBackend.__new__(SQLiteStorageBackend)
+    with closing(sqlite3.connect(db)) as con:
+        with pytest.raises(sqlite3.DatabaseError):                # and the verifier rejects it
+            probe._verify_index(con)
+    assert SQLiteStorageBackend(db).schema_outcome == "migrated"
+    assert raw_hits(db, "xqzTOK1") == [] and raw_hits(db, "newtoken") == [rowid]
     assert_clean(db)
 
 
@@ -1219,7 +1398,7 @@ class _FakeClock:
         self.now += max(0.0, seconds)
         # a retry loop that ignores its budget would spin forever on a fake clock;
         # fail fast and loudly instead of hanging the run
-        assert self.now < 60, "the retry loop is not bounded by its time budget"
+        assert self.now < 60 and len(self.sleeps) < 500, "the retry loop is not bounded by its time budget"
 
     def __getattr__(self, name):                            # time.time() and the rest stay real
         return getattr(time, name)
@@ -1240,6 +1419,8 @@ class _BusyWalSwitch:
             self._state["n"] += 1
             if self._state["n"] > self._state["instant"]:
                 waited_ms = self._c.execute("PRAGMA busy_timeout").fetchone()[0]
+                self._state.setdefault("waits", []).append(
+                    (waited_ms / 1000.0, self._state["budget"] - self._clock.now))
                 self._clock.sleep(waited_ms / 1000.0)
             raise sqlite3.OperationalError("database is locked")
         return self._c.execute(sql, *args)
@@ -1255,7 +1436,7 @@ class _BusyWalSwitch:
                                                          "a-late-attempt-waits-its-full-timeout"])
 def test_wal_switch_never_runs_past_its_busy_timeout_budget(tmp_path, monkeypatch, instant):
     db = make_legacy_db(tmp_path / "d.db", journal_mode="delete")
-    clock, state = _FakeClock(), {"n": 0, "instant": instant}
+    clock, state = _FakeClock(), {"n": 0, "instant": instant, "budget": 1.0}
 
     class Contended(SQLiteStorageBackend):
         def _connect(self):
@@ -1265,7 +1446,160 @@ def test_wal_switch_never_runs_past_its_busy_timeout_budget(tmp_path, monkeypatc
         m.setattr(ss, "time", clock)
         with pytest.raises(sqlite3.OperationalError, match="locked"):
             Contended(db, busy_timeout=1.0)
-    # 1.0 s budget; 0.02 s of slack for the 1 ms floor on the last attempt's wait
-    assert clock.now <= 1.0 + 0.02, (clock.now, clock.sleeps)
+    # exactly the budget, with no slack: no attempt is granted a blocking wait
+    # longer than what is left of it (G4-07: a 1 ms floor used to grant one more)
+    assert clock.now <= 1.0 + 1e-9, (clock.now, clock.sleeps)
+    for waited, left in state.get("waits", []):
+        assert waited <= max(left, 0.0) + 1e-9, (waited, left)
     assert state["n"] > 3
     assert max(clock.sleeps) <= 1.0
+
+
+class _ArmedClock(_FakeClock):
+    """Reads 0.0 once, then 5.0: the second reading is past any budget."""
+    def __init__(self):
+        super().__init__()
+        self.armed = False
+        self.reads = 0
+
+    def monotonic(self):
+        if not self.armed:
+            return self.now
+        self.reads += 1
+        return 0.0 if self.reads == 1 else 5.0
+
+
+def test_wal_switch_grants_no_blocking_wait_once_the_budget_is_spent(tmp_path, monkeypatch):
+    """G4-07: with the budget already used up, the attempt is made non-blocking
+    (busy_timeout 0). The earlier max(1, ...) granted a further 1 ms wait."""
+    db = make_legacy_db(tmp_path / "d.db", journal_mode="delete")
+    clock, state = _ArmedClock(), {"n": 0, "instant": 0, "budget": 1.0}
+
+    class Contended(SQLiteStorageBackend):
+        def _connect(self):
+            return _BusyWalSwitch(super()._connect(), state, clock)
+
+        def _ensure_wal(self):
+            clock.armed = True              # from here: first reading = start, later ones = past the deadline
+            super()._ensure_wal()
+
+    with monkeypatch.context() as m:
+        m.setattr(ss, "time", clock)
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            Contended(db, busy_timeout=1.0)
+    assert state["waits"], "the WAL switch was never attempted"
+    assert all(waited == 0.0 for waited, _ in state["waits"]), state["waits"]
+
+
+# ── 14. Revision 4: object names are case-insensitive in SQLite ─────────────
+def test_control_sqlite_treats_a_differently_spelled_table_as_the_same_object(tmp_path):
+    """Why an exact-name lookup is not enough (review G4-05), shown on the real
+    engine: CREATE TABLE IF NOT EXISTS knowledge_entries is a no-op when
+    Knowledge_Entries exists, and an exact-name sqlite_master query does not see it."""
+    db = tmp_path / "c.db"
+    with closing(sqlite3.connect(str(db))) as con:
+        con.execute(ss._SQL_TABLE.replace("knowledge_entries", "Knowledge_Entries", 1))
+        con.execute(ss._SQL_TABLE)                                    # IF NOT EXISTS: silently a no-op
+        names = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        assert names == ["Knowledge_Entries"]
+        assert con.execute("SELECT count(*) FROM sqlite_master WHERE name IN ('knowledge_entries')").fetchone()[0] == 0
+        assert con.execute("SELECT count(*) FROM sqlite_master WHERE lower(name) IN ('knowledge_entries')").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("journal_mode", ["wal", "delete"])
+@pytest.mark.parametrize("marker", [0, FTS_SCHEMA_VERSION])
+@pytest.mark.parametrize("case", _VARIANT_CASES)
+def test_objects_in_another_spelling_or_type_are_refused_and_nothing_changes(
+        tmp_path, case, marker, journal_mode):
+    """Not migrated, not certified, not renamed, not replaced: refused (D-10), the
+    database exactly as it was, on every start, also for a verify-only process."""
+    db = _variant_db(tmp_path / "v.db", case, marker, journal_mode)
+    match = ("differs from a recognised trigger name only in letter case"
+             if "trigger" in case else "answers to a knowledge_entries object name")
+    _assert_refused_and_untouched(db, match)
+
+
+def test_the_canonical_spelling_is_still_accepted(tmp_path):
+    """Acceptance control for the rule above: the recognised schema is untouched."""
+    assert SQLiteStorageBackend(make_legacy_db(tmp_path / "l.db")).schema_outcome == "migrated"
+    assert SQLiteStorageBackend(str(tmp_path / "f.db")).schema_outcome == "initialised"
+
+
+# ── 15. Revision 4: D-9 is a documented convention, with a guard ────────────
+_COMPOSITION_ROOT = "core/memory/unified_memory.py"
+_NOT_PRODUCTION = {"tests", ".git", ".venv", "venv", "node_modules", "__pycache__", "site-packages",
+                   "build", "dist"}
+
+
+def _backend_constructions(source):
+    """(line, explicit_migrate) for every construction of SQLiteStorageBackend in
+    the source, including through an import alias, a name alias or an attribute,
+    and for every subclass definition (reported as not explicit). A static check:
+    it does not see construction through getattr or importlib."""
+    tree = ast.parse(source)
+    aliases = {"SQLiteStorageBackend"}
+
+    def is_backend(expr):
+        return ((isinstance(expr, ast.Name) and expr.id in aliases)
+                or (isinstance(expr, ast.Attribute) and expr.attr == "SQLiteStorageBackend"))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for a in node.names:
+                if a.name == "SQLiteStorageBackend":
+                    aliases.add(a.asname or a.name)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and is_backend(node.value):
+            aliases.update(t.id for t in node.targets if isinstance(t, ast.Name))
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and is_backend(node.func):
+            found.append((node.lineno, any(kw.arg == "migrate" for kw in node.keywords)))
+        elif isinstance(node, ast.ClassDef) and any(is_backend(b) for b in node.bases):
+            found.append((node.lineno, False))
+    return found
+
+
+@pytest.mark.parametrize("source, expected", [
+    ("B(p)", []),                                                                    # unrelated name
+    ("SQLiteStorageBackend(p)", [False]),
+    ("SQLiteStorageBackend(p, migrate=False)", [True]),
+    ("SQLiteStorageBackend(p, migrate=True)", [True]),
+    ("SQLiteStorageBackend(p, **opts)", [False]),                                    # cannot be shown explicit
+    ("from a.b import SQLiteStorageBackend as B\nB(p)", [False]),
+    ("from a.b import SQLiteStorageBackend as B\nB(p, migrate=False)", [True]),
+    ("import a.b as m\nm.SQLiteStorageBackend(p)", [False]),
+    ("B = SQLiteStorageBackend\nB(p)", [False]),
+    ("class X(SQLiteStorageBackend):\n    pass", [False]),
+    ("# SQLiteStorageBackend(p)\nx = 'SQLiteStorageBackend(p)'", []),                # text is not a call
+], ids=["unrelated", "bare", "migrate-false", "migrate-true", "kwargs", "import-alias",
+        "import-alias-explicit", "attribute", "name-alias", "subclass", "text-only"])
+def test_guard_recognises_constructions(source, expected):
+    assert [explicit for _, explicit in _backend_constructions(source)] == expected
+
+
+def test_guard_production_code_constructs_the_backend_only_where_d9_allows():
+    """D-9 stays a convention (owner decision of 2026-11-27): a process that forgets
+    migrate=False can still migrate. This is the guard that makes that visible: any
+    construction outside the composition root must say migrate= explicitly, so a new
+    process that builds the backend cannot do it by accident."""
+    scanned, violations, at_root = 0, [], 0
+    for path in sorted(REPO_ROOT.rglob("*.py")):
+        rel = path.relative_to(REPO_ROOT)
+        if set(rel.parts) & _NOT_PRODUCTION:
+            continue
+        try:
+            found = _backend_constructions(path.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        scanned += 1
+        for line, explicit in found:
+            if rel.as_posix() == _COMPOSITION_ROOT:
+                at_root += 1
+            elif not explicit:
+                violations.append(f"{rel.as_posix()}:{line}")
+    assert scanned > 50, f"the scan looked at only {scanned} files; is REPO_ROOT right?"
+    assert at_root == 1, (f"expected the composition root to construct the backend exactly once, "
+                          f"found {at_root}; revisit the D-9 allowlist")
+    assert violations == [], ("SQLiteStorageBackend constructed without an explicit migrate= "
+                              f"outside the composition root (D-9): {violations}")
