@@ -1788,7 +1788,9 @@ def test_wal_step_with_an_exhausted_budget_leaves_the_backend_unmanaged(tmp_path
 
 
 def _synthetic(code, name, message):
-    exc = (sqlite3.DatabaseError if (code & 0xFF) in (11, 10) else sqlite3.OperationalError)(message)
+    # CPython maps SQLITE_CORRUPT and SQLITE_NOTADB to DatabaseError and most others
+    # (BUSY, LOCKED, READONLY, IOERR, CANTOPEN, ...) to OperationalError.
+    exc = (sqlite3.DatabaseError if (code & 0xFF) in (11, 26) else sqlite3.OperationalError)(message)
     exc.sqlite_errorcode = code
     exc.sqlite_errorname = name
     return exc
@@ -1957,3 +1959,140 @@ def test_backend_sql_never_attaches_or_creates_temp_objects():
             if isinstance(c, ast.Constant) and isinstance(c.value, str) and id(c) not in docstrings
             and re.search(r"(?i)\b(attach|temp|temporary)\b", c.value)]
     assert hits == []
+
+
+# ── 17. Revision 5: lock contention is classified by SQLite result code ─────
+@pytest.mark.parametrize("code, name", [
+    (5, "SQLITE_BUSY"), (261, "SQLITE_BUSY_RECOVERY"), (517, "SQLITE_BUSY_SNAPSHOT"),
+    (773, "SQLITE_BUSY_TIMEOUT"), (6, "SQLITE_LOCKED"), (262, "SQLITE_LOCKED_SHAREDCACHE"),
+    (518, "SQLITE_LOCKED_VTAB")])
+def test_lock_contention_is_recognised_by_result_code_whatever_the_message(code, name):
+    assert ss._is_lock_contention(_synthetic(code, name, "no helpful words in this text"))
+
+
+@pytest.mark.parametrize("code, name", [
+    (1, "SQLITE_ERROR"), (8, "SQLITE_READONLY"), (10, "SQLITE_IOERR"), (11, "SQLITE_CORRUPT"),
+    (13, "SQLITE_FULL"), (14, "SQLITE_CANTOPEN"), (267, "SQLITE_CORRUPT_VTAB")])
+def test_other_errors_are_not_contention_even_if_the_message_says_locked(code, name):
+    assert not ss._is_lock_contention(_synthetic(code, name, "database is locked"))
+
+
+def test_without_a_result_code_the_message_is_the_fallback():
+    assert ss._is_lock_contention(sqlite3.OperationalError("database is locked"))
+    assert ss._is_lock_contention(sqlite3.OperationalError("the database is busy"))
+    assert not ss._is_lock_contention(sqlite3.OperationalError("disk I/O error"))
+
+
+def test_real_sqlite_errors_carry_the_codes_the_classifier_relies_on(tmp_path):
+    db = tmp_path / "r.db"
+    with closing(sqlite3.connect(str(db))) as con:
+        con.execute("CREATE TABLE t(x)")
+    holder = sqlite3.connect(str(db), isolation_level=None)
+    other = sqlite3.connect(str(db), isolation_level=None, timeout=0)
+    try:
+        holder.execute("BEGIN IMMEDIATE")
+        with pytest.raises(sqlite3.OperationalError) as busy:
+            other.execute("BEGIN IMMEDIATE")
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+        other.close()
+    assert _result_code(busy.value)[1] == 5 and ss._is_lock_contention(busy.value)
+    ro = sqlite3.connect(Path(str(db)).resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        with pytest.raises(sqlite3.OperationalError) as readonly:
+            ro.execute("CREATE TABLE u(x)")
+    finally:
+        ro.close()
+    assert _result_code(readonly.value) == (8, 8) and not ss._is_lock_contention(readonly.value)
+
+
+class _CodedWalSwitch:
+    """Proxy on which PRAGMA journal_mode=WAL fails with `error` for the first
+    `failures` attempts."""
+    def __init__(self, conn, calls, failures, error):
+        object.__setattr__(self, "_c", conn)
+        object.__setattr__(self, "_calls", calls)
+        object.__setattr__(self, "_failures", failures)
+        object.__setattr__(self, "_error", error)
+
+    def execute(self, sql, *args):
+        if sql.strip().upper() == "PRAGMA JOURNAL_MODE=WAL":
+            self._calls["n"] += 1
+            if self._calls["n"] <= self._failures:
+                raise self._error
+        return self._c.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self._c, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._c, name, value)
+
+
+def _backend_with_coded_wal_failure(failures, error):
+    calls = {"n": 0}
+
+    class Coded(SQLiteStorageBackend):
+        def _connect(self):
+            return _CodedWalSwitch(super()._connect(), calls, failures, error)
+    return Coded, calls
+
+
+def test_wal_step_retries_a_busy_error_whose_message_has_no_lock_words(tmp_path):
+    db = make_legacy_db(tmp_path / "d.db", journal_mode="delete")
+    cls, calls = _backend_with_coded_wal_failure(3, _synthetic(5, "SQLITE_BUSY", "temporarily unavailable"))
+    assert cls(db).schema_outcome == "migrated"
+    assert calls["n"] >= 4
+    assert file_journal_mode(db) == "wal"
+
+
+def test_wal_step_does_not_retry_a_non_contention_error_that_says_locked(tmp_path):
+    db = make_legacy_db(tmp_path / "d.db", journal_mode="delete")
+    cls, calls = _backend_with_coded_wal_failure(10 ** 6, _synthetic(8, "SQLITE_READONLY", "database is locked"))
+    with pytest.raises(sqlite3.OperationalError):
+        cls(db, busy_timeout=5)
+    assert calls["n"] == 1, "SQLITE_READONLY is not contention and must not be retried"
+    assert file_journal_mode(db) == "delete"
+
+
+class _FailingBegin:
+    """Proxy on which BEGIN IMMEDIATE fails with `error`."""
+    def __init__(self, conn, error):
+        object.__setattr__(self, "_c", conn)
+        object.__setattr__(self, "_error", error)
+
+    def execute(self, sql, *args):
+        if sql.strip().upper() == "BEGIN IMMEDIATE":
+            raise self._error
+        return self._c.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self._c, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._c, name, value)
+
+
+@pytest.mark.parametrize("code, name, message, says_lock", [
+    (5, "SQLITE_BUSY", "database is locked", True),
+    (517, "SQLITE_BUSY_SNAPSHOT", "cannot start a transaction here", True),
+    (8, "SQLITE_READONLY", "attempt to write a readonly database", False),
+    (10, "SQLITE_IOERR", "disk I/O error", False),
+    (8, "SQLITE_READONLY", "database is locked", False),
+], ids=["busy", "busy-snapshot-other-words", "readonly", "ioerr", "readonly-message-lies"])
+def test_a_failed_migration_start_is_described_by_its_result_code(tmp_path, code, name, message, says_lock):
+    """Every failure to start the migration transaction is FtsMigrationFailedError and
+    "did NOT migrate"; only genuine lock contention is described as a lock timeout."""
+    db = make_legacy_db(tmp_path / "l.db")
+    before = snapshot(db)
+    error = _synthetic(code, name, message)
+
+    class Failing(SQLiteStorageBackend):
+        def _connect(self):
+            return _FailingBegin(super()._connect(), error)
+
+    with pytest.raises(FtsMigrationFailedError, match="did NOT migrate") as info:
+        Failing(db)
+    assert ("write lock" in str(info.value)) == says_lock, str(info.value)
+    assert snapshot(db) == before

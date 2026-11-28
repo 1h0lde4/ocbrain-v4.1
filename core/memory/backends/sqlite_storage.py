@@ -205,6 +205,26 @@ class _SchemaState:
     ke_ad: str = ""      # "absent" | "canonical" | "legacy"
 
 
+# SQLite primary result codes (sqlite3.h). An extended code carries its primary code in
+# the low byte: SQLITE_BUSY_SNAPSHOT = 517 = 5 | (2 << 8).
+_SQLITE_BUSY = 5
+_SQLITE_LOCKED = 6
+
+
+def _is_lock_contention(exc: sqlite3.Error) -> bool:
+    """True if SQLite reports that another connection holds a lock this one needs
+    (SQLITE_BUSY or SQLITE_LOCKED, any extended code). The result code decides
+    whenever the exception carries one (Python >= 3.11, the project minimum), so
+    neither a different message text nor a different error that merely mentions
+    "locked" can change the outcome. Message text is only the fallback for an
+    exception without a code."""
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code is not None:
+        return (code & 0xFF) in (_SQLITE_BUSY, _SQLITE_LOCKED)
+    message = str(exc).lower()
+    return "locked" in message or "busy" in message
+
+
 
 class SQLiteStorageBackend(StorageBackend):
     """
@@ -305,7 +325,8 @@ class SQLiteStorageBackend(StorageBackend):
         """Switch the database to WAL and make every later connection of this
         backend keep it there.
 
-        Retries on "database is locked" within the busy timeout: changing the
+        Retries on SQLITE_BUSY and SQLITE_LOCKED (decided by result code, not by
+        message text) within the busy timeout: changing the
         journal mode needs an exclusive lock, and SQLite can report BUSY at once,
         without running the busy handler, when another process is starting at
         the same moment (seen as a pre-existing first-run failure). Each attempt
@@ -335,9 +356,7 @@ class SQLiteStorageBackend(StorageBackend):
                     mode = conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]
                 break
             except sqlite3.OperationalError as exc:
-                message = str(exc).lower()
-                if ("locked" not in message and "busy" not in message) \
-                        or time.monotonic() >= deadline:
+                if not _is_lock_contention(exc) or time.monotonic() >= deadline:
                     raise
             time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
             delay = min(delay * 2, 0.25)
@@ -463,9 +482,10 @@ class SQLiteStorageBackend(StorageBackend):
         try:
             conn.execute("BEGIN IMMEDIATE")
         except sqlite3.OperationalError as exc:
+            what = (f"could not take the write lock within {self._busy_timeout:g}s"
+                    if _is_lock_contention(exc) else "could not start the migration transaction")
             raise FtsMigrationFailedError(
-                f"{self.db_path}: could not take the write lock within "
-                f"{self._busy_timeout:g}s ({exc}). This process did NOT "
+                f"{self.db_path}: {what} ({exc}). This process did NOT "
                 f"migrate the database; that is not the same as it being "
                 f"already migrated."
             ) from exc
