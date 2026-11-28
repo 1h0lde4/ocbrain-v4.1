@@ -1541,11 +1541,13 @@ _NOT_PRODUCTION = {"tests", ".git", ".venv", "venv", "node_modules", "__pycache_
                    "build", "dist"}
 
 
-def _backend_constructions(source):
-    """(line, explicit_migrate) for every construction of SQLiteStorageBackend in
-    the source, including through an import alias, a name alias or an attribute,
-    and for every subclass definition (reported as not explicit). A static check:
-    it does not see construction through getattr or importlib."""
+def _backend_constructions_detailed(source):
+    """(line, migrate) for every construction of SQLiteStorageBackend in the source,
+    including through an import alias, a name alias or an attribute, and for every
+    subclass definition. migrate is True or False for a literal migrate=True/False,
+    "expr" for any other explicit migrate= argument, None when it is absent (or cannot
+    be shown: **kwargs, a subclass). A static check: it does not see construction
+    through getattr or importlib."""
     tree = ast.parse(source)
     aliases = {"SQLiteStorageBackend"}
 
@@ -1564,10 +1566,20 @@ def _backend_constructions(source):
     found = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and is_backend(node.func):
-            found.append((node.lineno, any(kw.arg == "migrate" for kw in node.keywords)))
+            value = None
+            for kw in node.keywords:
+                if kw.arg == "migrate":
+                    value = (kw.value.value if isinstance(kw.value, ast.Constant)
+                             and isinstance(kw.value.value, bool) else "expr")
+            found.append((node.lineno, value))
         elif isinstance(node, ast.ClassDef) and any(is_backend(b) for b in node.bases):
-            found.append((node.lineno, False))
+            found.append((node.lineno, None))
     return found
+
+
+def _backend_constructions(source):
+    """(line, explicit_migrate): whether migrate= is given at all."""
+    return [(line, value is not None) for line, value in _backend_constructions_detailed(source)]
 
 
 @pytest.mark.parametrize("source, expected", [
@@ -1588,31 +1600,47 @@ def test_guard_recognises_constructions(source, expected):
     assert [explicit for _, explicit in _backend_constructions(source)] == expected
 
 
+@pytest.mark.parametrize("source, expected", [
+    ("SQLiteStorageBackend(p, migrate=False)", [False]),
+    ("SQLiteStorageBackend(p, migrate=True)", [True]),
+    ("SQLiteStorageBackend(p, migrate=flag)", ["expr"]),
+    ("SQLiteStorageBackend(p, migrate=not flag)", ["expr"]),
+    ("SQLiteStorageBackend(p)", [None]),
+    ("SQLiteStorageBackend(p, **opts)", [None]),
+    ("from a.b import SQLiteStorageBackend as B\nB(p, migrate=False)", [False]),
+    ("class X(SQLiteStorageBackend):\n    pass", [None]),
+], ids=["false", "true", "name", "expression", "absent", "kwargs", "alias-false", "subclass"])
+def test_guard_reads_the_literal_migrate_value(source, expected):
+    assert [value for _, value in _backend_constructions_detailed(source)] == expected
+
+
 def test_guard_production_code_constructs_the_backend_only_where_d9_allows():
     """D-9 stays a convention (owner decision of 2026-11-27): a process that forgets
-    migrate=False can still migrate. This is the guard that makes that visible: any
-    construction outside the composition root must say migrate= explicitly, so a new
-    process that builds the backend cannot do it by accident."""
-    scanned, violations, at_root = 0, [], 0
+    migrate=False can still migrate. This is the guard that makes that visible. Only the
+    composition root may construct a migrating backend, and it says so (migrate=True,
+    revision 5: it used to rely on the default); every other construction in production
+    code must say migrate=False, so a new process that builds the backend cannot migrate
+    by accident or by an unreadable expression."""
+    scanned, violations, at_root = 0, [], []
     for path in sorted(REPO_ROOT.rglob("*.py")):
         rel = path.relative_to(REPO_ROOT)
         if set(rel.parts) & _NOT_PRODUCTION:
             continue
         try:
-            found = _backend_constructions(path.read_text(encoding="utf-8"))
+            found = _backend_constructions_detailed(path.read_text(encoding="utf-8"))
         except (SyntaxError, UnicodeDecodeError):
             continue
         scanned += 1
-        for line, explicit in found:
+        for line, value in found:
             if rel.as_posix() == _COMPOSITION_ROOT:
-                at_root += 1
-            elif not explicit:
+                at_root.append(value)
+            elif value is not False:
                 violations.append(f"{rel.as_posix()}:{line}")
     assert scanned > 50, f"the scan looked at only {scanned} files; is REPO_ROOT right?"
-    assert at_root == 1, (f"expected the composition root to construct the backend exactly once, "
-                          f"found {at_root}; revisit the D-9 allowlist")
-    assert violations == [], ("SQLiteStorageBackend constructed without an explicit migrate= "
-                              f"outside the composition root (D-9): {violations}")
+    assert at_root == [True], (f"expected the composition root to construct the backend exactly once, "
+                               f"with migrate=True; found {at_root}; revisit the D-9 allowlist")
+    assert violations == [], ("SQLiteStorageBackend constructed outside the composition root "
+                              f"without a literal migrate=False (D-9): {violations}")
 
 
 # ── 16. Revision 5: evidence for the fourth review ──────────────────────────
