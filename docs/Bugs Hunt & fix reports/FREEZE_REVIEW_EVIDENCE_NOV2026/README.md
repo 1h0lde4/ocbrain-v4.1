@@ -29,6 +29,10 @@ Read-only evidence supporting `FREEZE_REMEDIATION_REGISTER_NOV2026.md`. Baseline
 - `hosted_run_43644902316_pytest_output.txt` — hosted-runner `-rs` output extracted from the artifact zip stored on `origin/tmp/b03-ci-remediation-handoff-20261112` (path `handoff-evidence/b03-ci-remediation-20261106-hosted-run2/artifacts/run-43644902316-pytest-output.zip`). The zip's SHA-256 (`4c84c860e956…`) matches the branch's own `SHA256SUMS` and `GITHUB_DIGESTS.sha256`. It is **not main** (branch `integration/b03-ci-remediation-20261106`, head `a1aaffc3`, 2026-11-14): all 14 namespace tests skipped.
 - `branch_candidates_2026-11-28.tsv` — the 12 branches examined (diffstat, ADR header, commit subjects or stored artifacts); **none reviewed for correctness**; 139 remote branches existed.
 
+## Addendum A (unreviewed freeze branch)
+
+- `freezebranch_probes_e872e09_output.txt`, `freezebranch_fullsuite_e872e09.txt`, `issue105_probe_freezebranch_e872e09_output.txt` (script: `scripts/fz01_query_success_probe_freezebranch.py`) — the same probes and the full suite run against `origin/fix/freeze-stream-retention-identity` @ `e872e097` in throw-away worktrees. **Candidate observations only** (author-run, provisional; the branch is unreviewed, based on `2ebf76a`, and not a verification of any row).
+
 ## Commands (clean clone, working tree reverted afterwards)
 
 ```

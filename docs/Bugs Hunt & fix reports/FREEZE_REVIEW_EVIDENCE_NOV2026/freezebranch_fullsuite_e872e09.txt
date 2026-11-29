@@ -1,0 +1,20 @@
+# Full suite on the UNREVIEWED branch origin/fix/freeze-stream-retention-identity @ e872e097f9de66d2972f53b4397172516dbf659d (review venv, Python 3.12.3, chromadb 0.5.3; no playwright, no bubblewrap)
+# cmd: python -m pytest tests -q -p no:cacheprovider --maxfail=150 ; end-of-run log time 2026-11-29T10:22Z
+# classification: 8 namespace failures = venv interpreter not visible in the chroot (E-8); 1 web_egress failure = No module named 'playwright' (environment); 5 failures = TypeError/AssertionError from the branch passing execution_id= to ModelRouter.route() while the existing test stubs and mocks do not accept it (test/code mismatch introduced by the branch: 4 x test_fz02_stalled_deadline_failure params + test_capabilities::test_delegates_to_wrapped_model_router). Main @ cc446f8 passes all five.
+# the branch's own new tests (test_event_retention, test_canonical_execution_identity, test_b2c_cancellation, test_ci_test_gate): 88 passed
+# tracked files modified after the run: config/models.toml, config/settings.toml, config/sources.toml, data/context.sqlite (DEBT-012 pollution persists: 3 config files, 6 insertions, 35 deletions ignoring CR)
+FAILED tests/core/sandbox/test_namespace_backend.py::test_network_egress_denied_by_default
+FAILED tests/core/sandbox/test_namespace_backend.py::test_memory_limit_kills_oversized_allocation
+FAILED tests/core/sandbox/test_namespace_backend.py::test_pids_limit_blocks_fork_bomb
+FAILED tests/core/sandbox/test_namespace_backend.py::test_artifacts_are_collected_with_real_hashes
+FAILED tests/core/sandbox/test_namespace_backend.py::test_seccomp_blocks_ptrace
+FAILED tests/core/sandbox/test_namespace_backend.py::test_seccomp_blocks_mount_for_the_payload
+FAILED tests/core/sandbox/test_namespace_backend.py::test_seccomp_denylist_does_not_break_normal_execution
+FAILED tests/core/sandbox/test_namespace_backend.py::test_uts_namespace_isolates_hostname
+FAILED tests/test_capabilities.py::TestModelRouterAdapter::test_delegates_to_wrapped_model_router
+FAILED tests/test_fz02_stalled_deadline_failure.py::test_stalled_and_deadline_outcomes_fail_and_keep_their_partial[half a story-stalled]
+FAILED tests/test_fz02_stalled_deadline_failure.py::test_stalled_and_deadline_outcomes_fail_and_keep_their_partial[half a story-hard_deadline]
+FAILED tests/test_fz02_stalled_deadline_failure.py::test_stalled_and_deadline_outcomes_fail_and_keep_their_partial[None-stalled]
+FAILED tests/test_fz02_stalled_deadline_failure.py::test_stalled_and_deadline_outcomes_fail_and_keep_their_partial[None-hard_deadline]
+FAILED tests/test_web_egress.py::test_browser_fails_closed_without_bubblewrap
+14 failed, 2444 passed, 1 skipped, 1 xfailed in 104.32s (0:01:44)

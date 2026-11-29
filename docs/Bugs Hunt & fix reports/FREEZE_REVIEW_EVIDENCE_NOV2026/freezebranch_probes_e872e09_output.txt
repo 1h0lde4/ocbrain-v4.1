@@ -1,0 +1,26 @@
+# Probes run against the UNREVIEWED branch origin/fix/freeze-stream-retention-identity @ e872e097f9de66d2972f53b4397172516dbf659d (base 2ebf76a, older than main cc446f8), throw-away worktree, in-process, throwaway token
+# Author-run, single environment, PROVISIONAL. Shows observed behaviour of the candidate on these probes only; it is NOT a verification and does not show the branch is correct, complete or mergeable.
+
+== FZ-01 (branch-specific variant: handle_with_result mocked to return OrchestratorResult(success=False))
+status: 200
+body: {'success': False, 'data': {'query': 'do something'}, 'answer': "I'm sorry, something went wrong while processing your request. Please try again.", 'error': 'workflow_failed', 'meta': {'version': '3.01', 'orchestrator': 'v3', 'phase': 4, 'execution_id': 'c1c53b27-5b72-4cc1-b936-24de6bbf7099', 'outcome': 'workflow_failed'}}
+handle_with_result awaited: 1 time(s)
+=> success field: False | error: workflow_failed
+
+== FZ-01 (original probe, which mocks handle(): the branch's /query calls handle_with_result, so the mock mismatch yields internal_error and handle() is never called; INCONCLUSIVE for the branch)
+status: 200
+body: {'success': False, 'data': None, 'answer': 'I encountered an internal error. Check logs for details.', 'error': 'internal_error', 'meta': {'error_id': '31242a1f-3fc9-46b2-b170-61ed606b6d20'}}
+orchestrator.handle called: 0 time(s)
+=> success field: False | handle() returned the generic failure text: I'm sorry, something went wrong while pr...
+
+== FZ-05a (500 authenticated unknown execution ids)
+requests: 500 distinct unknown execution ids | response statuses: [404]
+registry entries before: 0 | after: 0 | growth: 0
+registry removal/eviction methods present: ['_evict_oldest_terminal', '_prune_expired', '_remove']
+
+== R-1 (scripts/ci_test_gate.py of the branch)
+parse_failed_ids -> ['tests/t.py::test_f[a - 1]', 'tests/t.py::test_f[a - 2]', 'tests/t.py::test_g']
+empty allowlist | ok = False | new = ['tests/t.py::test_f[a - 1]', 'tests/t.py::test_f[a - 2]', 'tests/t.py::test_g'] | known = [] | reasons = ['3 failure(s) not in the known-failure list']
+allowlist = full ids of test_f[a - 1] and test_g | ok = False | new = ['tests/t.py::test_f[a - 2]'] | known = ['tests/t.py::test_f[a - 1]', 'tests/t.py::test_g'] | reasons = ['1 failure(s) not in the known-failure list']
+hand-truncated allowlist entry + 1 real failing ' - ' id -> ok = False | new = ['tests/x.py::test_p[a - b]'] | known = [] | reasons = ['1 failure(s) not in the known-failure list']
+same output, empty allowlist -> ok = False | reasons = ['1 failure(s) not in the known-failure list']

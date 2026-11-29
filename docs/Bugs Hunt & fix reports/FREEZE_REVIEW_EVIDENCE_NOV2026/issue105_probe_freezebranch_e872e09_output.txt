@@ -1,0 +1,8 @@
+# Issue #105 probe (repo script, unchanged) against the UNREVIEWED branch origin/fix/freeze-stream-retention-identity @ e872e097f9de66d2972f53b4397172516dbf659d; throw-away worktree; faked provider stream; author-run, PROVISIONAL; not a verification
+== PROBE 1: graph watchdog (hard 0.3 s) vs a node hung inside the real router (router hard deadline 2.0 s)
+  workflow returned after 2.05s | success=False
+  workflow token cancelled=True reason='execution hard_deadline'
+  node attempts=1 | router returned after 2.02s | provider stream closed after 2.02s
+== PROBE 2: the TASK running the workflow is cancelled at 0.5 s (node retry policy: max_retries=1)
+  execute() RETURNED a result after 0.53s (cancellation did NOT propagate) | success=False | task.cancelled()=False
+  node attempts=1 | provider stream close times after t0 (s): [0.5]
