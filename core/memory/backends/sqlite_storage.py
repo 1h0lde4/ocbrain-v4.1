@@ -222,8 +222,22 @@ class _SchemaState:
 
 # SQLite primary result codes (sqlite3.h). An extended code carries its primary code in
 # the low byte: SQLITE_BUSY_SNAPSHOT = 517 = 5 | (2 << 8).
+_SQLITE_ERROR = 1
 _SQLITE_BUSY = 5
 _SQLITE_LOCKED = 6
+
+
+def _is_no_such_column(exc: sqlite3.Error) -> bool:
+    """True for plain SQLITE_ERROR (1, the generic code SQLite uses for "no such column").
+    Decided by the result code, matched exactly: the extended variants of SQLITE_ERROR
+    (missing collation, retry, snapshot) are different conditions. The message is only
+    the fallback when the exception has no code. Lock, I/O and corruption errors are never
+    this: the caller re-raises them, so an unsuccessful read is never reported as a schema
+    fact."""
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code is not None:
+        return code == _SQLITE_ERROR
+    return "no such column" in str(exc).lower()
 
 
 def _is_lock_contention(exc: sqlite3.Error) -> bool:
@@ -392,17 +406,41 @@ class SQLiteStorageBackend(StorageBackend):
     def _content_table_problem(cls, conn: sqlite3.Connection) -> str:
         """Why the existing knowledge_entries table cannot be this module's content
         table, or "" if it can. Reads only; main schema only (TEMP and attached
-        schemas are never consulted)."""
-        info = cls._rows(conn, "PRAGMA main.table_info(knowledge_entries)")
-        present = {r["name"].lower() for r in info}
+        schemas are never consulted).
+
+        The FTS index is external-content with content_rowid='rowid', and all three
+        triggers address rows by new.rowid / old.rowid, so the table's row identity must
+        be its real hidden rowid. Two ways it is not: a column DECLARED rowid (SQLite
+        resolves the name to that column, which may be NULL or repeat), and a WITHOUT
+        ROWID table (no hidden rowid at all). PRAGMA table_xinfo is used because
+        table_info omits generated columns, which would hide a generated rowid; the
+        ordinary columns (hidden = 0) are exactly what table_info lists, so a required
+        column declared as a generated column still counts as missing (the module's
+        INSERT cannot write to it)."""
+        info = cls._rows(conn, "PRAGMA main.table_xinfo(knowledge_entries)")
+        ordinary = [r for r in info if r["hidden"] == 0]
+        present = {r["name"].lower() for r in ordinary}
         missing = [c for c in _REQUIRED_COLUMNS if c not in present]
         if missing:
             return (f"table knowledge_entries lacks required column(s) "
                     f"{', '.join(missing)}; nothing is migrated or altered")
-        key = sorted(r["name"].lower() for r in info if r["pk"])
+        key = sorted(r["name"].lower() for r in ordinary if r["pk"])
         if key != ["entry_id"]:
             return (f"table knowledge_entries must have entry_id as its only primary "
                     f"key column (found: {', '.join(key) or 'none'}); nothing is "
+                    f"migrated or altered")
+        if any(r["name"].lower() == "rowid" for r in info):
+            return ("table knowledge_entries declares a column named rowid, which hides "
+                    "the table's real rowid; the FTS index and its triggers address rows "
+                    "by that rowid, so the index would be wrong; nothing is migrated or "
+                    "altered")
+        try:
+            conn.execute("SELECT rowid FROM main.knowledge_entries LIMIT 0").fetchall()
+        except sqlite3.OperationalError as exc:
+            if not _is_no_such_column(exc):
+                raise
+            return (f"table knowledge_entries has no rowid (a WITHOUT ROWID table?): "
+                    f"{exc}; the FTS index and its triggers need it; nothing is "
                     f"migrated or altered")
         return ""
 

@@ -1689,15 +1689,17 @@ def _result_code(exc):
 def test_verify_only_runs_only_read_statements_and_never_the_integrity_check(tmp_path, journal_mode):
     """Review point: FTS5's integrity-check is an SQL INSERT. A verify-only process
     never runs it. It reads the marker, the schema text and the content table's columns
-    and trusts them (drift after the marker is test_s5_...); the index itself is verified
-    only inside the migration. Revision 6 added the third read (table_info, G4-08)."""
+    and row identity and trusts them (drift after the marker is test_s5_...); the index itself is verified
+    only inside the migration. Revision 6 added the table_info read (G4-08); revision 7 made it table_xinfo and
+    added the rowid probe (G4-09): four reads, none of them a write."""
     db = _migrated_db(tmp_path / "m.db", journal_mode)
     before = snapshot(db)
     stmts = []
     assert traced(stmts)(db, migrate=False).schema_outcome == "current"
     flat = [" ".join(s.split()).upper() for s in stmts]
-    assert len(flat) == 3 and flat[0] == "PRAGMA USER_VERSION" and flat[1].startswith("SELECT ") \
-        and flat[2] == "PRAGMA MAIN.TABLE_INFO(KNOWLEDGE_ENTRIES)", flat
+    assert len(flat) == 4 and flat[0] == "PRAGMA USER_VERSION" and flat[1].startswith("SELECT ") \
+        and flat[2] == "PRAGMA MAIN.TABLE_XINFO(KNOWLEDGE_ENTRIES)" \
+        and flat[3] == "SELECT ROWID FROM MAIN.KNOWLEDGE_ENTRIES LIMIT 0", flat
     assert not any("INTEGRITY" in s or "REBUILD" in s or "JOURNAL_MODE" in s for s in flat)
     assert snapshot(db) == before
 
@@ -2240,7 +2242,10 @@ def test_entry_id_must_be_the_only_primary_key_column(tmp_path, constraint, foun
     assert snapshot(db) == before
 
 
-def test_extra_columns_are_allowed_and_the_database_still_migrates(tmp_path):
+def test_a_nullable_extra_column_is_allowed_and_the_database_still_migrates(tmp_path):
+    """Extra columns are allowed, but the classifier does NOT certify that every extra
+    column is compatible with the module's writes: this one is nullable and harmless. A
+    NOT NULL column without a default is not (see test_limit_..., G4-R6-06)."""
     db = _foreign_table_db(tmp_path / "x.db", extra=("operator_note TEXT",))
     backend = SQLiteStorageBackend(db)
     assert backend.schema_outcome == "migrated"
@@ -2276,3 +2281,230 @@ def test_the_content_table_check_reads_the_main_schema_only(tmp_path, deficient_
         con.execute(decoy)
         state = SQLiteStorageBackend._classify(object.__new__(SQLiteStorageBackend), con)
     assert state.kind == ("refuse" if deficient_main else "legacy"), state
+
+
+# ── 19. Revision 7: the content table's row identity (G4-09) ────────────────
+# Fourth independent review: the FTS index is external-content with content_rowid='rowid'
+# and the three triggers use new.rowid / old.rowid, but revision 6 checked only the column
+# set and the key. A column DECLARED rowid hides the real rowid (SQLite resolves the name to
+# the column: NULL, or repeated values, or a generated value), so the migration (which ran
+# its integrity-check on an EMPTY table) was certified and later writes made the index wrong:
+# with `rowid INTEGER NOT NULL DEFAULT 1` a search for the second entry returned the first
+# entry's content. A WITHOUT ROWID table has no rowid at all: the unmarked case failed inside
+# the migration and rolled back, the pre-marked case was certified `current` by verify-only.
+def _module_table_db(path, extra=None, without_rowid=False, marked=False, journal_mode="wal"):
+    """The module's OWN table definition (_SQL_TABLE), changed in one way. `marked` adds the
+    canonical FTS table, the canonical triggers and user_version=1: a database a verify-only
+    process would otherwise certify as `current`."""
+    sql = ss._SQL_TABLE
+    if extra:
+        head, tail = sql.rsplit(")", 1)
+        sql = head.rstrip() + ",\n    " + extra + "\n)" + tail
+    if without_rowid:
+        sql = sql.rstrip() + " WITHOUT ROWID"
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(str(path))) as con:
+        if journal_mode == "wal":
+            con.execute("PRAGMA journal_mode=WAL")
+        con.execute(sql)
+        if marked:
+            con.execute(ss._SQL_FTS)
+            for name in ("ke_ai", "ke_au", "ke_ad"):
+                con.execute(ss._TRIGGER_SQL[name])
+            con.execute(f"PRAGMA user_version = {FTS_SCHEMA_VERSION}")
+        con.commit()
+    return str(path)
+
+
+_DECLARED_ROWID = [
+    ("nullable", "rowid INTEGER"),
+    ("not-null-default-1", "rowid INTEGER NOT NULL DEFAULT 1"),
+    ("quoted", '"rowid" INTEGER'),
+    ("upper-case", "ROWID INTEGER"),
+    ("mixed-case", "RowId INTEGER"),
+    ("generated-virtual", "rowid INTEGER GENERATED ALWAYS AS (length(entry_id)) VIRTUAL"),
+    ("generated-stored", "rowid INTEGER GENERATED ALWAYS AS (length(entry_id)) STORED"),
+]
+
+
+@pytest.mark.parametrize("journal_mode", ["wal", "delete"])
+@pytest.mark.parametrize("marked", [False, True], ids=["unmarked", "marked-current"])
+@pytest.mark.parametrize("migrate", [True, False], ids=["migrating", "verify-only"])
+@pytest.mark.parametrize("label,declaration", _DECLARED_ROWID, ids=[l for l, _ in _DECLARED_ROWID])
+def test_a_declared_rowid_column_is_refused_and_nothing_changes(
+        tmp_path, journal_mode, marked, migrate, label, declaration):
+    """G4-R6-01 / 02 / 04. Every way of declaring a column that SQLite resolves instead of
+    the real rowid, including generated columns (which PRAGMA table_info does not list)."""
+    db = _module_table_db(tmp_path / "r.db", extra=declaration, marked=marked,
+                          journal_mode=journal_mode)
+    before = snapshot(db)
+    with pytest.raises(FtsSchemaRefusedError, match="declares a column named rowid"):
+        SQLiteStorageBackend(db, migrate=migrate)
+    assert snapshot(db) == before
+
+
+@pytest.mark.parametrize("journal_mode", ["wal", "delete"])
+@pytest.mark.parametrize("marked", [False, True], ids=["unmarked", "marked-current"])
+@pytest.mark.parametrize("migrate", [True, False], ids=["migrating", "verify-only"])
+def test_a_without_rowid_table_is_refused_and_nothing_changes(tmp_path, journal_mode, marked, migrate):
+    """G4-R6-03 / 04. Unmarked, the migration used to fail late and roll back
+    (FtsMigrationFailedError); pre-marked, verify-only certified it `current` and the first
+    write then failed with 'no such column: old.rowid'. Both are now refused up front."""
+    db = _module_table_db(tmp_path / "w.db", without_rowid=True, marked=marked,
+                          journal_mode=journal_mode)
+    before = snapshot(db)
+    with pytest.raises(FtsSchemaRefusedError, match="has no rowid") as info:
+        SQLiteStorageBackend(db, migrate=migrate)
+    assert "no such column" in str(info.value)             # the engine's own words are kept
+    assert snapshot(db) == before
+
+
+@pytest.mark.parametrize("column", ["access_count", "confidence", "importance", "created_at"])
+def test_a_required_column_declared_as_a_generated_column_still_counts_as_missing(tmp_path, column):
+    """table_info omits generated columns, table_xinfo lists them. The check uses xinfo to
+    SEE a generated rowid but counts only ordinary columns (hidden = 0) as present: the
+    module's INSERT cannot write to a generated column, so it must stay refused."""
+    sql = re.sub(rf"(?m)^(\s+){column}\b[^,\n]*", rf"\1{column} REAL GENERATED ALWAYS AS (0) VIRTUAL",
+                 ss._SQL_TABLE, count=1)
+    assert "GENERATED ALWAYS" in sql
+    db = str(tmp_path / "g.db")
+    with closing(sqlite3.connect(db)) as con:
+        con.execute(sql)
+    before = snapshot(db)
+    with pytest.raises(FtsSchemaRefusedError, match=f"lacks required column.*{column}"):
+        SQLiteStorageBackend(db)
+    assert snapshot(db) == before
+
+
+@pytest.mark.parametrize("extra", [None, "operator_note TEXT", "oid INTEGER", "_rowid_ INTEGER"],
+                         ids=["modules-own-table", "nullable-extra", "oid-column", "_rowid_-column"])
+def test_fts_stays_consistent_through_writes_updates_and_deletes_on_every_accepted_table(tmp_path, extra):
+    """G4-R6-05. Tables the classifier accepts must keep the index true to the content:
+    every entry is found by its own word and returns its own content (not another's), an
+    update replaces the old words, a delete removes them, and the FTS5 integrity-check
+    (rank=1) passes. `oid` and `_rowid_` are NOT shadowing the name `rowid`, so they are
+    accepted: only the declared name `rowid` hides the real rowid."""
+    import asyncio
+    db = _module_table_db(tmp_path / "v.db", extra=extra)
+    backend = SQLiteStorageBackend(db)
+    assert backend.schema_outcome == "migrated"
+
+    def hits(word):
+        with closing(sqlite3.connect(db)) as con:
+            return con.execute("SELECT content FROM knowledge_entries_fts "
+                               "WHERE knowledge_entries_fts MATCH ?", (word,)).fetchall()
+
+    async def work():
+        for i in range(6):
+            await backend.write(_entry(f"e{i}", f"xqzword{i} body"))
+        await backend.write(_entry("e1", "xqzchanged1 body"))      # upsert -> update trigger
+        await backend.update("e2", {"summary": "xqzsummary2"})
+        assert await backend.delete("e4")
+        assert await backend.delete("e5")
+        # The backend's own retrieval path (search_text joins ke.rowid = fts.rowid, read is
+        # by entry_id): each live entry is found by its own word and is returned as itself.
+        for i, word in ((0, "xqzword0"), (1, "xqzchanged1"), (2, "xqzsummary2"), (3, "xqzword3")):
+            assert [h.entry_id for h in await backend.search_text(word)] == [f"e{i}"]
+        assert (await backend.read("e1")).content == "xqzchanged1 body"
+        assert (await backend.read("e3")).content == "xqzword3 body"
+        for gone in ("xqzword1", "xqzword4", "xqzword5"):
+            assert await backend.search_text(gone) == []
+        assert await backend.read("e4") is None
+    asyncio.run(work())
+
+    assert hits("xqzword0") == [("xqzword0 body",)]
+    assert hits("xqzword3") == [("xqzword3 body",)]
+    assert hits("xqzchanged1") == [("xqzchanged1 body",)]
+    assert hits("xqzword1") == []                                   # replaced by the update
+    assert hits("xqzword4") == [] and hits("xqzword5") == []        # deleted
+    assert hits("xqzsummary2") == [("xqzword2 body",)]
+    assert_clean(db)
+
+
+def test_limit_extra_columns_are_not_certified_for_write_compatibility(tmp_path):
+    """G4-R6-06, a KNOWN LIMIT pinned on purpose (like test_s5_...): extra columns are
+    allowed, and the classifier does not examine their constraints. A NOT NULL column with
+    no default (and equally a CHECK, UNIQUE or foreign key) is accepted and the module's own
+    write then fails. This test records the boundary of D-10 so that changing it is a
+    conscious act; it is not an endorsement."""
+    import asyncio
+    db = _module_table_db(tmp_path / "n.db", extra="operator_note TEXT NOT NULL")
+    backend = SQLiteStorageBackend(db)
+    assert backend.schema_outcome == "migrated"
+    with pytest.raises(sqlite3.IntegrityError, match="operator_note"):
+        asyncio.run(backend.write(_entry("e0", "hello")))
+
+
+@pytest.mark.parametrize("main_without_rowid", [True, False], ids=["main-without-rowid", "main-ordinary"])
+def test_the_rowid_probe_reads_the_main_schema_only(tmp_path, main_without_rowid):
+    """A TEMP table of the same name wins an unqualified lookup. The probe and the column
+    read are qualified with main, so a TEMP decoy neither hides a WITHOUT ROWID main table
+    nor makes an ordinary one look WITHOUT ROWID."""
+    db = _module_table_db(tmp_path / "t.db", without_rowid=main_without_rowid)
+    decoy = ("CREATE TEMP TABLE knowledge_entries (entry_id TEXT PRIMARY KEY, x TEXT)"
+             if main_without_rowid else
+             "CREATE TEMP TABLE knowledge_entries (entry_id TEXT PRIMARY KEY, x TEXT) WITHOUT ROWID")
+    with closing(sqlite3.connect(db)) as con:
+        con.row_factory = sqlite3.Row
+        con.execute(decoy)
+        state = SQLiteStorageBackend._classify(object.__new__(SQLiteStorageBackend), con)
+    assert state.kind == ("refuse" if main_without_rowid else "legacy"), state
+
+
+class _ProbeRaises:
+    """A connection that forwards everything except the rowid probe, which raises `exc`."""
+    def __init__(self, real, exc):
+        self.real, self.exc = real, exc
+
+    def execute(self, sql, *args):
+        if sql.lstrip().upper().startswith("SELECT ROWID"):
+            raise self.exc
+        return self.real.execute(sql, *args)
+
+
+@pytest.mark.parametrize("code, name, message", [
+    (5, "SQLITE_BUSY", "database is locked"),
+    (517, "SQLITE_BUSY_SNAPSHOT", "no such column: rowid"),         # a lying message
+    (6, "SQLITE_LOCKED", "database table is locked"),
+    (10, "SQLITE_IOERR", "disk I/O error"),
+    (14, "SQLITE_CANTOPEN", "unable to open database file"),
+    (267, "SQLITE_CORRUPT_VTAB", "no such column: rowid"),          # a lying message
+])
+def test_a_probe_that_fails_for_another_reason_is_raised_never_reported_as_a_schema_fact(tmp_path, code, name, message):
+    """'An unsuccessful verification is never evidence of ...': only SQLITE_ERROR (1) is
+    taken to mean the rowid is absent; lock, I/O and corruption errors propagate unchanged."""
+    db = _module_table_db(tmp_path / "p.db")
+    exc = _synthetic(code, name, message)
+    with closing(sqlite3.connect(db)) as con:
+        con.row_factory = sqlite3.Row
+        with pytest.raises(sqlite3.Error) as info:
+            SQLiteStorageBackend._content_table_problem(_ProbeRaises(con, exc))
+    assert info.value is exc
+
+
+def test_a_probe_error_with_the_generic_code_is_a_refusal_and_keeps_the_engine_text(tmp_path):
+    db = _module_table_db(tmp_path / "p.db")
+    exc = _synthetic(1, "SQLITE_ERROR", "no such column: rowid")
+    with closing(sqlite3.connect(db)) as con:
+        con.row_factory = sqlite3.Row
+        problem = SQLiteStorageBackend._content_table_problem(_ProbeRaises(con, exc))
+    assert "has no rowid" in problem and "no such column: rowid" in problem
+
+
+@pytest.mark.parametrize("code, message, expected", [
+    (1, "anything", True), (1, "no such column: rowid", True),
+    (257, "no such column: rowid", False),    # SQLITE_ERROR_MISSING_COLLSEQ: another condition
+    (513, "no such column: rowid", False),    # SQLITE_ERROR_RETRY
+    (5, "no such column: rowid", False), (6, "no such column: rowid", False),
+    (10, "no such column: rowid", False), (11, "no such column: rowid", False),
+    (14, "no such column: rowid", False), (267, "no such column: rowid", False),
+    (None, "no such column: rowid", True), (None, "database is locked", False),
+])
+def test_no_such_column_is_decided_by_the_result_code_and_only_then_by_the_message(code, message, expected):
+    exc = sqlite3.OperationalError(message)
+    if code is not None:
+        exc.sqlite_errorcode = code
+    elif hasattr(exc, "sqlite_errorcode"):
+        del exc.sqlite_errorcode
+    assert ss._is_no_such_column(exc) is expected
