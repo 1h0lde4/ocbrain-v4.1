@@ -1686,16 +1686,18 @@ def _result_code(exc):
 
 # -- 16.1 verify-only: what it runs and where it works ----------------------------
 @pytest.mark.parametrize("journal_mode", ["wal", "delete"])
-def test_verify_only_runs_two_read_statements_and_never_the_integrity_check(tmp_path, journal_mode):
+def test_verify_only_runs_only_read_statements_and_never_the_integrity_check(tmp_path, journal_mode):
     """Review point: FTS5's integrity-check is an SQL INSERT. A verify-only process
-    never runs it. It reads the marker and the schema text and trusts them (drift after
-    the marker is test_s5_...); the index itself is verified only inside the migration."""
+    never runs it. It reads the marker, the schema text and the content table's columns
+    and trusts them (drift after the marker is test_s5_...); the index itself is verified
+    only inside the migration. Revision 6 added the third read (table_info, G4-08)."""
     db = _migrated_db(tmp_path / "m.db", journal_mode)
     before = snapshot(db)
     stmts = []
     assert traced(stmts)(db, migrate=False).schema_outcome == "current"
     flat = [" ".join(s.split()).upper() for s in stmts]
-    assert len(flat) == 2 and flat[0] == "PRAGMA USER_VERSION" and flat[1].startswith("SELECT "), flat
+    assert len(flat) == 3 and flat[0] == "PRAGMA USER_VERSION" and flat[1].startswith("SELECT ") \
+        and flat[2] == "PRAGMA MAIN.TABLE_INFO(KNOWLEDGE_ENTRIES)", flat
     assert not any("INTEGRITY" in s or "REBUILD" in s or "JOURNAL_MODE" in s for s in flat)
     assert snapshot(db) == before
 
@@ -2130,3 +2132,147 @@ def test_a_failed_migration_start_is_described_by_its_result_code(tmp_path, code
         Failing(db)
     assert ("write lock" in str(info.value)) == says_lock, str(info.value)
     assert snapshot(db) == before
+
+
+# ── 18. Revision 6: the existing content table's columns and key (G4-08) ────
+# Third independent review: CREATE TABLE IF NOT EXISTS does not repair an existing
+# knowledge_entries table, so one lacking a column the module uses was certified
+# "migrated" (user_version=1, FTS clean) while the module's own write() failed on it.
+# Base 0ef31d7 had the same latent behaviour (no marker, so nothing was certified).
+# Every shipped version of the module creates the same 23 columns, so only a foreign,
+# hand-edited or damaged table can reach this state.
+def _foreign_table_db(path, drop=(), extra=(), key="entry_id TEXT PRIMARY KEY",
+                      journal_mode="wal", with_fts_objects=False, user_version=0,
+                      columns=None):
+    """A database whose knowledge_entries table is NOT the module's own: the module's
+    column names with simple declarations (types are not part of the check), minus
+    `drop`, plus `extra`. `key` replaces the declaration of entry_id (None = omit)."""
+    cols = []
+    for name in (columns or ss._REQUIRED_COLUMNS):
+        if name in drop:
+            continue
+        cols.append(key if (name == "entry_id" and key is not None) else
+                    (f"{name} TEXT" if name != "entry_id" else "entry_id TEXT"))
+    cols += list(extra)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(path))
+    if journal_mode == "wal":
+        con.execute("PRAGMA journal_mode=WAL")
+    con.execute(f"CREATE TABLE knowledge_entries ({', '.join(cols)})")
+    if with_fts_objects:
+        con.execute(ss._SQL_FTS)
+        for name in ("ke_ai", "ke_au", "ke_ad"):
+            con.execute(ss._TRIGGER_SQL[name])
+    if user_version:
+        con.execute(f"PRAGMA user_version = {int(user_version)}")
+    con.commit()
+    con.close()
+    return str(path)
+
+
+def test_required_columns_are_the_columns_of_the_modules_own_table_definition():
+    """Drift guard: the list the classifier checks is exactly what _SQL_TABLE creates,
+    in order, with entry_id the only primary key column."""
+    with closing(sqlite3.connect(":memory:")) as con:
+        con.execute(ss._SQL_TABLE)
+        info = con.execute("PRAGMA table_info(knowledge_entries)").fetchall()
+    assert [r[1].lower() for r in info] == list(ss._REQUIRED_COLUMNS)
+    assert [r[1] for r in info if r[5]] == ["entry_id"]
+
+
+@pytest.mark.parametrize("journal_mode", ["wal", "delete"])
+@pytest.mark.parametrize("column", ss._REQUIRED_COLUMNS)
+def test_a_content_table_missing_a_required_column_is_refused_and_nothing_changes(
+        tmp_path, journal_mode, column):
+    db = _foreign_table_db(tmp_path / "f.db", drop=(column,), journal_mode=journal_mode)
+    before = snapshot(db)
+    with pytest.raises(FtsSchemaRefusedError, match=f"lacks required column.*{column}"):
+        SQLiteStorageBackend(db)
+    with pytest.raises(FtsSchemaRefusedError, match=f"lacks required column.*{column}"):
+        SQLiteStorageBackend(db, migrate=False)           # a verify-only process refuses too
+    assert snapshot(db) == before                          # no marker, no FTS objects, same journal mode
+
+
+def test_the_reviewers_partial_table_is_refused_instead_of_certified_as_migrated(tmp_path):
+    """Review 3, finding 3, verbatim construction: only the columns the FTS triggers
+    and the six indexes reference. Revision 5 recorded user_version=1 for it and the
+    module's own write() then failed with 'no column named confidence'."""
+    keep = ("entry_id", "layer", "content", "summary", "tags", "importance",
+            "truth_status", "created_at", "source", "procedure_name")
+    db = _foreign_table_db(tmp_path / "p.db", columns=keep)
+    before = snapshot(db)
+    with pytest.raises(FtsSchemaRefusedError, match="lacks required column.*confidence") as info:
+        SQLiteStorageBackend(db)
+    assert "nothing is migrated or altered" in str(info.value)
+    assert snapshot(db) == before
+    with closing(sqlite3.connect(db)) as con:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("migrate", [True, False])
+def test_a_marked_current_database_with_a_deficient_table_is_refused(tmp_path, migrate):
+    """The marker says 'migrated' and the triggers and FTS table are canonical, but the
+    content table lacks a column: refused in either mode, untouched."""
+    db = _foreign_table_db(tmp_path / "c.db", drop=("confidence",),
+                           with_fts_objects=True, user_version=FTS_SCHEMA_VERSION)
+    before = snapshot(db)
+    with pytest.raises(FtsSchemaRefusedError, match="lacks required column.*confidence"):
+        SQLiteStorageBackend(db, migrate=migrate)
+    assert snapshot(db) == before
+
+
+@pytest.mark.parametrize("constraint,found", [
+    ("", "none"),                                          # no key at all
+    (", PRIMARY KEY (layer)", "layer"),                    # the key is on another column
+    (", PRIMARY KEY (entry_id, layer)", "entry_id, layer"),  # composite key
+])
+def test_entry_id_must_be_the_only_primary_key_column(tmp_path, constraint, found):
+    """write() upserts ON CONFLICT(entry_id), which needs entry_id to be the key."""
+    db = str(tmp_path / "k.db")
+    cols = ", ".join(f"{c} TEXT" for c in ss._REQUIRED_COLUMNS) + constraint
+    with closing(sqlite3.connect(db)) as con:
+        con.execute(f"CREATE TABLE knowledge_entries ({cols})")
+    before = snapshot(db)
+    with pytest.raises(FtsSchemaRefusedError, match="entry_id as its only primary key") as info:
+        SQLiteStorageBackend(db)
+    assert f"found: {found})" in str(info.value)
+    assert snapshot(db) == before
+
+
+def test_extra_columns_are_allowed_and_the_database_still_migrates(tmp_path):
+    db = _foreign_table_db(tmp_path / "x.db", extra=("operator_note TEXT",))
+    backend = SQLiteStorageBackend(db)
+    assert backend.schema_outcome == "migrated"
+    assert_clean(db)
+
+
+def test_column_names_are_matched_case_insensitively_like_sqlite_does(tmp_path):
+    """SQLite resolves column names case-insensitively, so a table declared in upper
+    case works with every statement of the module and must not be refused."""
+    upper = [("ENTRY_ID TEXT PRIMARY KEY" if c == "entry_id" else f"{c.upper()} TEXT")
+             for c in ss._REQUIRED_COLUMNS]
+    db = str(tmp_path / "u.db")
+    with closing(sqlite3.connect(db)) as con:
+        con.execute(f"CREATE TABLE knowledge_entries ({', '.join(upper)})")
+    assert SQLiteStorageBackend(db).schema_outcome == "migrated"
+
+
+@pytest.mark.parametrize("deficient_main", [True, False])
+def test_the_content_table_check_reads_the_main_schema_only(tmp_path, deficient_main):
+    """A TEMP table with the same name would win an unqualified lookup. The check is
+    qualified with main, so a TEMP decoy neither hides a deficient main table nor makes
+    a good one look deficient."""
+    if deficient_main:
+        db = _foreign_table_db(tmp_path / "m.db", drop=("confidence",))
+        decoy = "CREATE TEMP TABLE knowledge_entries (" + ", ".join(
+            "entry_id TEXT PRIMARY KEY" if c == "entry_id" else f"{c} TEXT"
+            for c in ss._REQUIRED_COLUMNS) + ")"
+    else:
+        db = make_legacy_db(tmp_path / "m.db")
+        decoy = "CREATE TEMP TABLE knowledge_entries (only_column TEXT)"
+    with closing(sqlite3.connect(db)) as con:
+        con.row_factory = sqlite3.Row
+        con.execute(decoy)
+        state = SQLiteStorageBackend._classify(object.__new__(SQLiteStorageBackend), con)
+    assert state.kind == ("refuse" if deficient_main else "legacy"), state

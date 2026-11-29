@@ -136,6 +136,19 @@ _SQL_INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_ke_procedure ON knowledge_entries(procedure_name) WHERE procedure_name IS NOT NULL",
 )
 
+# Every column the module's own statements use: write() inserts all of them and
+# upserts on entry_id; update() and the readers name them. This is the column set
+# of _SQL_TABLE, which has been identical in every shipped version of this module
+# (git history of sqlite_storage.py); a test keeps the two in step. Names are lower
+# case because SQLite resolves column names case-insensitively.
+_REQUIRED_COLUMNS = (
+    "entry_id", "layer", "content", "summary", "importance", "confidence",
+    "truth_status", "trust_score", "source", "worker_id", "workflow_id",
+    "derived_from", "supports", "contradicts", "supersedes", "graph_node_id",
+    "tags", "metadata", "procedure_name", "created_at", "updated_at",
+    "accessed_at", "access_count",
+)
+
 # Canonical trigger definitions. ke_ad uses the documented external-content
 # pattern (FTS5 docs, "External Content Tables"): the 'delete' command with
 # the OLD column values. The previous body, DELETE FROM knowledge_entries_fts
@@ -375,6 +388,24 @@ class SQLiteStorageBackend(StorageBackend):
         # become the writer (it fails at once with "database is locked").
         return conn.execute(sql).fetchall()
 
+    @classmethod
+    def _content_table_problem(cls, conn: sqlite3.Connection) -> str:
+        """Why the existing knowledge_entries table cannot be this module's content
+        table, or "" if it can. Reads only; main schema only (TEMP and attached
+        schemas are never consulted)."""
+        info = cls._rows(conn, "PRAGMA main.table_info(knowledge_entries)")
+        present = {r["name"].lower() for r in info}
+        missing = [c for c in _REQUIRED_COLUMNS if c not in present]
+        if missing:
+            return (f"table knowledge_entries lacks required column(s) "
+                    f"{', '.join(missing)}; nothing is migrated or altered")
+        key = sorted(r["name"].lower() for r in info if r["pk"])
+        if key != ["entry_id"]:
+            return (f"table knowledge_entries must have entry_id as its only primary "
+                    f"key column (found: {', '.join(key) or 'none'}); nothing is "
+                    f"migrated or altered")
+        return ""
+
     def _classify(self, conn: sqlite3.Connection) -> _SchemaState:
         """Classify the database. Reads only."""
         version = self._rows(conn, "PRAGMA user_version")[0][0]
@@ -452,6 +483,16 @@ class SQLiteStorageBackend(StorageBackend):
                     "full-text objects or a schema marker exist without the knowledge_entries table",
                 )
             return _SchemaState("fresh", "", ke_ai, ke_au, ke_ad)
+
+        # The content table is the external content of the FTS index. CREATE TABLE IF
+        # NOT EXISTS does not repair an existing table, so one that lacks a column the
+        # module uses would be certified "migrated" while the module's own write() fails
+        # on it. D-10: refuse it, touch nothing. Only columns and the key are checked
+        # (extra columns are allowed); types, NOT NULL, defaults and other constraints
+        # are not.
+        problem = self._content_table_problem(conn)
+        if problem:
+            return _SchemaState("refuse", problem)
 
         if version == FTS_SCHEMA_VERSION:
             if has_fts and ke_ai == "canonical" and ke_au == "canonical" and ke_ad == "canonical":
