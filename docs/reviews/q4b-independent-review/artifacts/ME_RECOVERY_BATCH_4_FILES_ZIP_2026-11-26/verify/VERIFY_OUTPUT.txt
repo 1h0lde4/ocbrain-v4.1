@@ -1,0 +1,20 @@
+# command: python3 docs/reviews/q4b-independent-review/artifacts/ME_RECOVERY_BATCH_4_FILES_ZIP_2026-11-26/verify/verify_files_zip.py   (repo root; HEAD 46d900d + uncommitted package)
+[PASS] outer SHA-256 equals the original recorded by this review (Batch 1)  (73c4e52440d018d86194e9ccb0db7feb72224263caf5754a5045b30c750d2222)
+[PASS] outer size is 8443 bytes  (8443)
+[PASS] every member's data matches its CRC32 (testzip)
+[PASS] member set is exactly the six original members  (['README.md', 'probe_main.py', 'probe_main2.py', 'probe_main3.py', 'probe_main4.py', 'probe_main5.py'])
+[PASS] README.md: byte-identical to the I002 repack member  (1309 B)
+[PASS] README.md: SHA-256 appears in the Batch 1 S05 record of the original  (fc5ba8aeb31db4a4)
+[PASS] probe_main.py: byte-identical to the I002 repack member  (8419 B)
+[PASS] probe_main.py: SHA-256 appears in the Batch 1 S05 record of the original  (a761827d450591dd)
+[PASS] probe_main2.py: byte-identical to the I002 repack member  (3343 B)
+[PASS] probe_main2.py: SHA-256 appears in the Batch 1 S05 record of the original  (dc69e68f7818a77b)
+[PASS] probe_main3.py: byte-identical to the I002 repack member  (2279 B)
+[PASS] probe_main3.py: SHA-256 appears in the Batch 1 S05 record of the original  (e1aee93306461167)
+[PASS] probe_main4.py: byte-identical to the I002 repack member  (4668 B)
+[PASS] probe_main4.py: SHA-256 appears in the Batch 1 S05 record of the original  (5ef869ee74f6749e)
+[PASS] probe_main5.py: byte-identical to the I002 repack member  (1676 B)
+[PASS] probe_main5.py: SHA-256 appears in the Batch 1 S05 record of the original  (403f6c37853fe8db)
+
+checks run: 16; passed: 16; failed: 0
+# exit status: 0
