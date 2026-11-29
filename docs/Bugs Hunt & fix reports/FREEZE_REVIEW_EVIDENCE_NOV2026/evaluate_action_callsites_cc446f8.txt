@@ -1,0 +1,17 @@
+# Production evaluate_action( call sites on main cc446f87e72d5f8277da3c293a88ee79a7e872bd (git grep over *.py excluding tests/; classification read by the author)
+# cmd: git grep -n 'evaluate_action(' origin/main -- '*.py' ':!tests/*'
+# Real calls (assignment from .evaluate_action(...)):
+core/cognitive/compiler.py:388:    gov_result = governance.evaluate_action(action)
+core/cognitive/learning.py:668:    result = governance.evaluate_action(action)
+core/governance/governance_kernel.py:295:        result = kernel.evaluate_action(action)   <-- inside a docstring example (not a call; excluded from the count)
+core/memory/unified_memory.py:471:            gov_result = self._governance.evaluate_action(gov_action)
+core/memory/unified_memory.py:775:            gov_result = self._governance.evaluate_action(gov_action)
+core/memory/unified_memory.py:896:            gov_result = self._governance.evaluate_action(gov_action)
+core/orchestrator.py:241:        gov_result = self._governance.evaluate_action(action)
+core/workers/base.py:246:        gov_result: GovernanceResult = self._governance.evaluate_action(action)
+scripts/integration_check.py:119:    result = gk.evaluate_action(action)
+scripts/integration_check.py:127:    bad_result = gk.evaluate_action(bad_action)
+# Not calls: definition core/governance/governance_kernel.py:367; docstring/comment mentions elsewhere (compiler.py:296, learning.py:448, governance_kernel.py:22/167/290/295, memory_governor.py:57, orchestrator.py:38/204, sandbox/admission.py:8, workers/base.py:18/207, workers/supervisor.py:54, scripts/check_drift.py: rule text)
+# Script (not production): scripts/integration_check.py:119,127
+# DRIFT-10 (scripts/check_drift.py) prohibits direct calls in core/cognitive/intent.py and core/cognitive/planner.py only; DEBT-014 (KNOWN_ISSUES.md) records learning.py's direct call as legitimate (ValidationGate) but neither checked nor exempted
+# Result: 7 production call sites in 5 files: compiler.py (1), learning.py (1), unified_memory.py (3), orchestrator.py (1), workers/base.py (1)
