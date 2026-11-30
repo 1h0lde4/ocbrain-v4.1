@@ -175,3 +175,176 @@ def test_the_stage_class_is_built_from_an_allowlist_not_from_data():
     assert "STAGE_CLASSES.includes(stage)" in js
     defined = set(re.findall(r"\.stage-([a-z]+)\b", (WEB / "index.html").read_text(encoding="utf-8")))
     assert set(re.search(r"STAGE_CLASSES = \[([^\]]*)\]", js).group(1).replace("'", "").replace(" ", "").split(",")) == defined
+
+
+# ── Fourth review: every value that reaches markup is escaped, or reviewed on purpose ─────────────────────────
+#
+# CSP blocks inline script; it does not make arbitrary HTML interpolation safe, and the pages' delegated
+# ``data-action`` handlers mean injected markup could take part in the application's own dispatch.  So every
+# ``${...}`` inside a markup-shaped template literal must be wrapped in ``escapeHtml(...)`` or be on the short list
+# below, each entry reviewed and justified.  A new raw interpolation fails this test until someone reviews it.
+
+REVIEWED_RAW_INTERPOLATIONS = {
+    "index.js": {
+        "stageClass",                   # 'stage-' + a value from the STAGE_CLASSES allowlist
+        "score", "chunks", "queries",   # safePercent() / safeCount(): finite numbers only
+        "enabled ? 'on' : ''",          # constant output
+        "code.trim()",                  # a slice of the text addMessage() has already escaped on the line above
+    },
+    "settings.js": {
+        "on ? 'on' : ''",                                                            # constant output
+        "d.type === 'number' ? 'number' : 'text'",                                   # constant output
+        "d.type === 'number' && String(val).includes('.') ? '0.05' : '1'",           # constant output
+        "o === val ? 'selected' : ''",                                               # constant output
+        "opts", "rows",                                                              # built here from escaped parts
+    },
+}
+
+_REGEX_PRECEDERS = set("(,=:[!&|?{};")
+
+
+def _skip_string(js: str, i: int) -> int:
+    quote = js[i]
+    i += 1
+    while js[i] != quote:
+        i += 2 if js[i] == "\\" else 1
+    return i + 1
+
+
+def _skip_regex(js: str, i: int) -> int:
+    i += 1
+    in_class = False
+    while True:
+        c = js[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "[":
+            in_class = True
+        elif c == "]":
+            in_class = False
+        elif c == "/" and not in_class:
+            break
+        i += 1
+    i += 1
+    while i < len(js) and js[i].isalpha():
+        i += 1
+    return i
+
+
+def _scan_template(js: str, i: int, found: list) -> int:
+    i += 1
+    text, exprs = [], []
+    while js[i] != "`":
+        c = js[i]
+        if c == "\\":
+            text.append(js[i:i + 2])
+            i += 2
+        elif c == "$" and js[i + 1] == "{":
+            start = i + 2
+            i = _scan_code(js, start, found, until_brace=True)
+            exprs.append(" ".join(js[start:i].split()))
+            i += 1
+            text.append("\x00")
+        else:
+            text.append(c)
+            i += 1
+    found.append(("".join(text), exprs))
+    return i + 1
+
+
+def _scan_code(js: str, i: int, found: list, until_brace: bool = False) -> int:
+    depth, prev = 0, ""
+    while i < len(js):
+        c = js[i]
+        if c in "'\"":
+            i, prev = _skip_string(js, i), "x"
+        elif c == "`":
+            i, prev = _scan_template(js, i, found), "x"
+        elif js.startswith("//", i):
+            i = js.index("\n", i)
+        elif js.startswith("/*", i):
+            i = js.index("*/", i) + 2
+        elif c == "/" and (prev == "" or prev in _REGEX_PRECEDERS):
+            i, prev = _skip_regex(js, i), "x"
+        else:
+            if until_brace and c == "{":
+                depth += 1
+            elif until_brace and c == "}":
+                if depth == 0:
+                    return i
+                depth -= 1
+            if not c.isspace():
+                prev = c
+            i += 1
+    return i
+
+
+def markup_template_interpolations(js: str) -> list[str]:
+    """The expression of every ``${...}`` inside a template literal that contains an HTML tag."""
+    found: list = []
+    _scan_code(js, 0, found)
+    return [expr for text, exprs in found if re.search(r"<[a-zA-Z]", text) for expr in exprs]
+
+
+@pytest.mark.parametrize("name", ["index.js", "settings.js"])
+class TestEveryInterpolationIntoMarkupIsEscapedOrReviewed:
+    def test_no_unreviewed_raw_interpolation(self, name):
+        exprs = markup_template_interpolations((WEB / name).read_text(encoding="utf-8"))
+        assert exprs, f"{name}: no markup template found; the lint would be vacuous"
+        unreviewed = [e for e in exprs if not e.startswith("escapeHtml(") and e not in REVIEWED_RAW_INTERPOLATIONS[name]]
+        assert not unreviewed, f"{name}: raw interpolation into markup, escape it or review it: {unreviewed}"
+
+    def test_the_reviewed_list_has_no_stale_entries(self, name):
+        exprs = set(markup_template_interpolations((WEB / name).read_text(encoding="utf-8")))
+        assert REVIEWED_RAW_INTERPOLATIONS[name] <= exprs, REVIEWED_RAW_INTERPOLATIONS[name] - exprs
+
+
+class TestTheInterpolationScanner:
+    @pytest.mark.parametrize("js, expected", [
+        ("x = `<b>${a}</b>`;", ["a"]),
+        ("x = `<b>${a ? `<i>${y}</i>` : ''}</b>`;", ["a ? `<i>${y}</i>` : ''", "y"]),
+        ("s.replace(/```(\\w*)/g, (_, c) => `<pre>${c}</pre>`);", ["c"]),
+        ("const q = 'a`b'; x = `<p>${z}</p>`;", ["z"]),
+        ("// a `comment` with ${x}\nx = `<p>${z}</p>`;", ["z"]),
+        ("x = `plain ${a} text`;", []),
+        ("x = `<b class=\"${ok ? 'a' : 'b'}\">${escapeHtml(v)}</b>`;", ["ok ? 'a' : 'b'", "escapeHtml(v)"]),
+        ("x = `<td>${{a: 1}.a}</td>`;", ["{a: 1}.a"]),
+    ])
+    def test_it_finds_exactly_the_interpolations_into_markup(self, js, expected):
+        # A nested template completes before the one around it, so compare without regard to order.
+        assert sorted(markup_template_interpolations(js)) == sorted(expected)
+
+    def test_it_consumes_the_real_page_scripts(self):
+        for name in ("index.js", "settings.js", "auth.js"):
+            found: list = []
+            end = _scan_code((WEB / name).read_text(encoding="utf-8"), 0, found)
+            assert end == len((WEB / name).read_text(encoding="utf-8"))
+
+
+class TestTheReviewedHardening:
+    """Pinned so the review's items cannot quietly regress (the browser harness shows the behaviour)."""
+
+    def test_the_training_url_encodes_the_module_name(self):
+        js = (WEB / "index.js").read_text(encoding="utf-8")
+        assert "/train/${encodeURIComponent(name)}" in js and "/train/${name}" not in js
+
+    def test_the_module_grid_error_is_text_not_markup(self):
+        js = (WEB / "index.js").read_text(encoding="utf-8")
+        assert "failure.textContent = e.message" in js
+        assert not re.search(r"innerHTML[^;\n]*e\.message", js)
+
+    def test_an_http_error_response_is_an_error_not_data(self):
+        # Before: a 401/500 body {"detail": ...} was rendered as a module called "detail" and as an all-off settings page.
+        js = (WEB / "index.js").read_text(encoding="utf-8")
+        assert "!response.ok && !allowHttpError" in js
+        assert "readJsonResponse(r, { allowHttpError: true })" in js   # the one caller that reads the error JSON itself
+
+    def test_module_statistics_are_coerced_to_numbers(self):
+        js = (WEB / "index.js").read_text(encoding="utf-8")
+        for call in ("safePercent(info.maturity_score)", "safeCount(info.kb_chunks)", "safeCount(info.query_count)"):
+            assert call in js
+
+    def test_a_configuration_value_is_escaped_in_its_attribute(self):
+        js = (WEB / "settings.js").read_text(encoding="utf-8")
+        assert 'value="${escapeHtml(val ?? \'\')}"' in js

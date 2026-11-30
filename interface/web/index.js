@@ -79,7 +79,7 @@ function renderInspection() {
     button.dataset.depth = Math.min(depth, 1);
     button.onclick = () => { selectedNodeId = node.id; renderInspection(); };
     const status = document.createElement('span');
-    status.className = `task-status status-${node.status}`;
+    status.className = `task-status status-${String(node.status).replace(/[^a-z0-9_-]/gi, '')}`;
     status.textContent = statusGlyph(node.status);
     const content = document.createElement('span');
     content.textContent = node.title || node.operation_type;
@@ -119,6 +119,10 @@ function formatProgress(node) {
 }
 function formatElapsed(node) { return node.started_at ? `${Math.round((Date.now()/1000 - node.started_at))}s` : ''; }
 function formatLastProgress(node) { return node.last_progress_at ? `${Math.max(0, Math.round(Date.now()/1000 - node.last_progress_at))}s ago` : ''; }
+// Numbers from an API response: never raw data in markup.
+function safeCount(value) { const n = Number(value); return Number.isFinite(n) && n >= 0 ? Math.round(n) : 0; }
+function safePercent(fraction) { const n = Number(fraction); return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n * 100))) : 0; }
+
 // The .stage-* rules in index.html. Anything else renders unstyled, as before.
 const STAGE_CLASSES = ['bootstrap', 'shadow', 'native'];
 
@@ -126,16 +130,23 @@ function escapeHtml(value) { return String(value).replace(/[&<>"']/g, c => ({'&'
 function toggleInspection() { document.getElementById('inspection').classList.toggle('open'); }
 function closeInspection() { document.getElementById('inspection').classList.remove('open'); }
 
-async function readJsonResponse(response) {
+async function readJsonResponse(response, { allowHttpError = false } = {}) {
   const body = await response.text();
   if (!body.trim()) {
     throw new Error(`OCBrain returned an empty response (HTTP ${response.status}).`);
   }
+  let data;
   try {
-    return JSON.parse(body);
+    data = JSON.parse(body);
   } catch {
     throw new Error(`OCBrain returned invalid JSON (HTTP ${response.status}).`);
   }
+  // An HTTP error is an error, not data: its JSON body ({"detail": ...}) must not be rendered as modules or settings.
+  if (!response.ok && !allowHttpError) {
+    const detail = typeof data?.detail === 'string' ? data.detail : body;
+    throw new Error(`OCBrain request failed (HTTP ${response.status}): ${detail.slice(0, 160)}`);
+  }
+  return data;
 }
 
 async function consumeQueryStream(response, message) {
@@ -254,7 +265,9 @@ async function loadModules() {
     const grid = document.getElementById('module-grid');
     grid.innerHTML = '';
     for (const [name, info] of Object.entries(modules)) {
-      const score = Math.round((info.maturity_score||0) * 100);
+      const score = safePercent(info.maturity_score);
+      const chunks = safeCount(info.kb_chunks);
+      const queries = safeCount(info.query_count);
       const stage = info.stage || 'bootstrap';
       const stageClass = `stage-${STAGE_CLASSES.includes(stage) ? stage : 'unknown'}`;  // never raw data in a class attribute
       const card = document.createElement('div');
@@ -265,8 +278,8 @@ async function loadModules() {
         <div class="progress-label">Maturity — ${score}%</div>
         <div class="progress-track"><div class="progress-fill" style="width:${score}%"></div></div>
         <div class="module-stats">
-          <span>📦 ${info.kb_chunks||0} chunks</span>
-          <span>🔄 ${info.query_count||0} queries</span>
+          <span>📦 ${chunks} chunks</span>
+          <span>🔄 ${queries} queries</span>
         </div>
         <button data-action="train-module" data-name="${escapeHtml(name)}" style="margin-top:10px;background:none;border:1px solid var(--border);color:var(--sub);padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px;">▶ Train now</button>
       `;
@@ -278,14 +291,17 @@ async function loadModules() {
     addBtn.onclick = () => document.getElementById('new-module-modal').classList.add('open');
     grid.appendChild(addBtn);
   } catch (e) {
-    document.getElementById('module-grid').innerHTML = `<div style="color:var(--sub)">${e.message}</div>`;
+    const failure = document.createElement('div');
+    failure.style.color = 'var(--sub)';
+    failure.textContent = e.message;   // an exception string is text, never markup
+    document.getElementById('module-grid').replaceChildren(failure);
   }
 }
 
 async function trainModule(name) {
   if (!confirm(`Trigger training for '${name}'?`)) return;
   try {
-    const r = await ocFetch(`${API}/train/${name}`, {method:'POST', headers: {'X-OCBrain-Local': '1'}});
+    const r = await ocFetch(`${API}/train/${encodeURIComponent(name)}`, {method:'POST', headers: {'X-OCBrain-Local': '1'}});
     const d = await readJsonResponse(r);
     alert(d.result);
   } catch (e) { alert(e.message); }
@@ -315,8 +331,8 @@ async function loadSettings() {
       row.className = 'setting-row';
       row.innerHTML = `
         <div class="setting-info">
-          <div class="setting-label">${s.label}</div>
-          <div class="setting-desc">${s.desc}</div>
+          <div class="setting-label">${escapeHtml(s.label)}</div>
+          <div class="setting-desc">${escapeHtml(s.desc)}</div>
         </div>
         <div class="toggle ${enabled ? 'on' : ''}" data-action="toggle-setting" data-key="${escapeHtml(s.key)}"></div>
       `;
@@ -357,7 +373,7 @@ async function createModule() {
       headers: {'Content-Type':'application/json', 'X-OCBrain-Local': '1'},
       body: JSON.stringify({ name, desc, model, keywords, sources }),
     });
-    if (!r.ok) { const e = await readJsonResponse(r); throw new Error(e.detail); }
+    if (!r.ok) { const e = await readJsonResponse(r, { allowHttpError: true }); throw new Error(e.detail); }
     closeModal();
     showView('modules', document.querySelectorAll('.nav-btn')[1]);
   } catch (e) { alert(`Error: ${e.message}`); }

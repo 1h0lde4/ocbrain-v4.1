@@ -1,6 +1,10 @@
 const API = '';
 let cfg = {};
 
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
 const DEFS = {
   privacy: [
     { key: 'privacy.save_history',        label: 'Save conversation history',   desc: 'Store turns in context.sqlite for multi-turn memory', type: 'toggle' },
@@ -44,29 +48,29 @@ function renderSection(title, defs) {
       const on = Boolean(val);
       return `<div class="setting-row">
         <div class="setting-info">
-          <div class="setting-label">${d.label}</div>
-          <div class="setting-desc">${d.desc}</div>
+          <div class="setting-label">${escapeHtml(d.label)}</div>
+          <div class="setting-desc">${escapeHtml(d.desc)}</div>
         </div>
-        <div class="toggle ${on ? 'on' : ''}" data-key="${d.key}" data-action="toggle"></div>
+        <div class="toggle ${on ? 'on' : ''}" data-key="${escapeHtml(d.key)}" data-action="toggle"></div>
       </div>`;
     }
     if (d.type === 'select') {
       const opts = d.options.map(o =>
-        `<option value="${o}" ${o === val ? 'selected' : ''}>${o}</option>`
+        `<option value="${escapeHtml(o)}" ${o === val ? 'selected' : ''}>${escapeHtml(o)}</option>`
       ).join('');
       return `<div class="input-row">
-        <div class="input-label">${d.label}</div>
-        <select data-key="${d.key}" data-dirty><option value="">--</option>${opts}</select>
+        <div class="input-label">${escapeHtml(d.label)}</div>
+        <select data-key="${escapeHtml(d.key)}" data-dirty><option value="">--</option>${opts}</select>
       </div>`;
     }
     return `<div class="input-row">
-      <div class="input-label">${d.label}</div>
-      <input type="${d.type === 'number' ? 'number' : 'text'}" value="${val ?? ''}"
-             data-key="${d.key}" data-dirty step="${d.type === 'number' && String(val).includes('.') ? '0.05' : '1'}">
+      <div class="input-label">${escapeHtml(d.label)}</div>
+      <input type="${d.type === 'number' ? 'number' : 'text'}" value="${escapeHtml(val ?? '')}"
+             data-key="${escapeHtml(d.key)}" data-dirty step="${d.type === 'number' && String(val).includes('.') ? '0.05' : '1'}">
     </div>`;
   }).join('');
 
-  return `<div class="section-title">${title}</div><div class="card">${rows}</div>`;
+  return `<div class="section-title">${escapeHtml(title)}</div><div class="card">${rows}</div>`;
 }
 
 async function load() {
