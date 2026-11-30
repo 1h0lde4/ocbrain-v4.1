@@ -2508,3 +2508,49 @@ def test_no_such_column_is_decided_by_the_result_code_and_only_then_by_the_messa
     elif hasattr(exc, "sqlite_errorcode"):
         del exc.sqlite_errorcode
     assert ss._is_no_such_column(exc) is expected
+
+
+# ── 20. Revision 7.1: identifiers are folded the way SQLite folds them ───────────────────
+# str.lower() folds U+212A KELVIN SIGN to "k"; SQLite compares identifiers case-insensitively
+# for the ASCII letters only. A required column spelled with the sign looked present to the
+# check and was invisible to SQLite, so the marker certified a database the module's own
+# write() cannot use (found in self-review of revision 7, not by the reviewer).
+_KELVIN = "\u212a"
+
+
+def test_identifier_folding_is_ascii_only_like_sqlites():
+    fold = ss._fold_identifier
+    assert fold("Entry_ID") == "entry_id" and fold("ROWID") == "rowid" and fold("W0rker_ID_2") == "w0rker_id_2"
+    assert fold("ABCDEFGHIJKLMNOPQRSTUVWXYZ") == "abcdefghijklmnopqrstuvwxyz"      # the whole alphabet
+    for name in ("worker_id", "workflow_id", "entry_id", "rowid", *ss._REQUIRED_COLUMNS):
+        assert fold(name) == name.lower() == fold(name.upper())      # ASCII names: same as lower()
+    spelled = f"wor{_KELVIN}er_id"
+    assert spelled.lower() == "worker_id"                            # why str.lower() was wrong
+    assert fold(spelled) == spelled != "worker_id"                   # SQLite's view: a different name
+    assert fold("\u0130") == "\u0130" and fold("\u00c9") == "\u00c9"   # nothing outside A-Z is touched
+    assert fold(fold("WorKer_ID")) == fold("WorKer_ID")
+
+
+@pytest.mark.parametrize("column", [c for c in ss._REQUIRED_COLUMNS if "k" in c])
+@pytest.mark.parametrize("marked", [False, True], ids=["unmarked", "marked-current"])
+@pytest.mark.parametrize("migrate", [True, False], ids=["migrating", "verify-only"])
+def test_a_required_column_spelled_with_a_kelvin_sign_counts_as_missing(tmp_path, column, marked, migrate):
+    spelled = column.replace("k", _KELVIN, 1)
+    sql = ss._SQL_TABLE.replace(column, spelled, 1)
+    assert spelled in sql
+    db = str(tmp_path / "k.db")
+    with closing(sqlite3.connect(db)) as con:
+        con.execute(sql)
+        # The premise: SQLite cannot resolve the plain name against that spelling.
+        with pytest.raises(sqlite3.OperationalError, match="no such column"):
+            con.execute(f"SELECT {column} FROM knowledge_entries LIMIT 0")
+        if marked:
+            con.execute(ss._SQL_FTS)
+            for name in ("ke_ai", "ke_au", "ke_ad"):
+                con.execute(ss._TRIGGER_SQL[name])
+            con.execute(f"PRAGMA user_version = {FTS_SCHEMA_VERSION}")
+        con.commit()
+    before = snapshot(db)
+    with pytest.raises(FtsSchemaRefusedError, match=f"lacks required column.*{column}"):
+        SQLiteStorageBackend(db, migrate=migrate)
+    assert snapshot(db) == before

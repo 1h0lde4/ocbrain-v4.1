@@ -226,6 +226,17 @@ _SQLITE_ERROR = 1
 _SQLITE_BUSY = 5
 _SQLITE_LOCKED = 6
 
+# SQLite compares identifiers case-insensitively for the ASCII letters only. str.lower() folds
+# more: U+212A KELVIN SIGN becomes "k", so a column spelled worKer_id with it would look present
+# here while SQLite, and the module's own INSERT, cannot resolve it (a write would fail on a
+# database the marker says is migrated). Column names are therefore folded the way SQLite does.
+_ASCII_LOWER = {c: c + 32 for c in range(ord("A"), ord("Z") + 1)}
+
+
+def _fold_identifier(name: str) -> str:
+    """Lower-case the ASCII letters of an SQLite identifier and nothing else."""
+    return name.translate(_ASCII_LOWER)
+
 
 def _is_no_such_column(exc: sqlite3.Error) -> bool:
     """True for plain SQLITE_ERROR (1, the generic code SQLite uses for "no such column").
@@ -419,17 +430,17 @@ class SQLiteStorageBackend(StorageBackend):
         INSERT cannot write to it)."""
         info = cls._rows(conn, "PRAGMA main.table_xinfo(knowledge_entries)")
         ordinary = [r for r in info if r["hidden"] == 0]
-        present = {r["name"].lower() for r in ordinary}
+        present = {_fold_identifier(r["name"]) for r in ordinary}
         missing = [c for c in _REQUIRED_COLUMNS if c not in present]
         if missing:
             return (f"table knowledge_entries lacks required column(s) "
                     f"{', '.join(missing)}; nothing is migrated or altered")
-        key = sorted(r["name"].lower() for r in ordinary if r["pk"])
+        key = sorted(_fold_identifier(r["name"]) for r in ordinary if r["pk"])
         if key != ["entry_id"]:
             return (f"table knowledge_entries must have entry_id as its only primary "
                     f"key column (found: {', '.join(key) or 'none'}); nothing is "
                     f"migrated or altered")
-        if any(r["name"].lower() == "rowid" for r in info):
+        if any(_fold_identifier(r["name"]) == "rowid" for r in info):
             return ("table knowledge_entries declares a column named rowid, which hides "
                     "the table's real rowid; the FTS index and its triggers address rows "
                     "by that rowid, so the index would be wrong; nothing is migrated or "
