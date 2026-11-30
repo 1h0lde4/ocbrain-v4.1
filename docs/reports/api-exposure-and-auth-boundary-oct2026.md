@@ -112,12 +112,18 @@ Token required (30): `GET /status`, `/health`, `/modules`, `/config`, `/debug`, 
    Script no longer has it: `script-src 'self'`, with each page's script in `/static/index.js` and `settings.js`, so
    the browser blocks an injected inline script or `on*=` attribute. That is a mitigation, not a
    guarantee: injected markup, links and style still render, and the token stays readable by any script that does run
-   from `'self'`. Checked in a real headless Chromium on Linux (a harness outside the repo, not part of CI) and by
-   static tests; no other browser, and not Windows or macOS. Where the inline handlers were replaced, the module name,
-   the stage text and the setting key are now escaped (`escapeHtml`), and the stage *class* comes from an allowlist of
-   the three stages the CSS defines. Still inserted unescaped via `innerHTML` (pre-existing, no longer able to run
-   script): `e.message` in the module-grid error line and config values in the `value=` of `settings.js` inputs.
-   `trainModule` also puts the module name into the URL path without `encodeURIComponent` (unchanged).
+   from `'self'`. CSP does not make HTML interpolation safe, and the pages' delegated `data-action` handlers mean
+   injected markup could take part in the application's own dispatch, so every value that reaches markup in `index.js`
+   and `settings.js` is now handled on purpose: escaped (`escapeHtml`, including every setting label, key and the config
+   `value=`), coerced to a finite number (`safeCount`, `safePercent`), built with `textContent` (the module-grid error),
+   encoded (`encodeURIComponent` in the training URL), reduced to a class token (the status class), or taken from an
+   allowlist (the stage class). `tests/test_web_csp.py` enforces this: it tokenizes the page scripts and fails on any
+   `${...}` inside a markup template that is neither wrapped in `escapeHtml(...)` nor on a short, justified reviewed
+   list, so a new raw interpolation must be reviewed before it can pass. An HTTP error response is now an error, not
+   data: before, a 401 or 500 body `{"detail": ...}` was rendered as a module called "detail" and as an all-off settings
+   page. Checked in a real headless Chromium on Linux (a harness outside the repo, not part of CI) against mocked API
+   responses, with hostile values for each of these paths, and against the real running application (every GET real;
+   mutating calls intercepted). Not checked: another browser, Windows, macOS, a frozen build, or a human click-through.
 3. **No lockout.** Denial logging is bounded; a flood is still answered, at about 400 requests per second measured.
 4. **The `Host` allowlist does not apply under the explicit opt-out.**
 5. **Whether a browser keeps the `#token=` URL in its history** is no longer relevant to the tray (it sends none),
