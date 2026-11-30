@@ -1,0 +1,26 @@
+# Reproduction record — freeze register v5 follow-up (child of the v4 candidate)
+
+Status: documentation-only candidate published on branch `docs/freeze-register-reconciliation-v5`, a child of the v4 candidate `7877854` (which and whose branch are unchanged), for independent review. The review target is the v5 branch's tip commit (its SHA is given in the hand-off message, because a file cannot contain its own commit hash); later changes must go to a new commit or branch, not onto the reviewed SHA. It authorizes nothing: no merge, PR, implementation, ratification of criteria, defect closure, risk acceptance or freeze verdict.
+
+**In this branch:** the register changed in place (same path as on the base), this record, and the patch as a separate artifact (`FREEZE_REGISTER_V5_FOLLOWUP_on_7877854.patch`, same folder as this record). `git diff 7877854…<tip> -- "docs/Bugs Hunt & fix reports/FREEZE_REMEDIATION_REGISTER_NOV2026.md"` is expected to equal the patch file byte for byte.
+
+**Base:** `docs/freeze-register-reconciliation-v4` @ `7877854e64aa2a45cbc879268c26b14190e01e97` (parent `08ba20331ac7006946863e8a5f05cb5bc3583bf4`), file `docs/Bugs Hunt & fix reports/FREEZE_REMEDIATION_REGISTER_NOV2026.md`.
+
+| Artifact | SHA-256 | Git blob |
+|---|---|---|
+| Base register (v4 candidate) | `c46bc930877505cca877094fe678b1e0bc2c1e89dac5a93039d2ac0497dc2e2e` | `88c5800cee26b37521c4af0d86fcb4b241aa968c` |
+| `FREEZE_REGISTER_V5_FOLLOWUP_on_7877854.patch` | `55525ebfcd169c2d250c917486aae218ef6a0d9509ba7695d2cd7fea274dd3fa` | — |
+| `FREEZE_REMEDIATION_REGISTER_NOV2026_v5_draft.md` | `e51a336b0aabeb18a7b26221e9e1cd93178b97fae59415e155f4a55e55cf1fe0` | `223b1679e3786dd6b331a0226f44bd287b057ba2` |
+
+Both files end with a newline (hunk count 5; last hunk `@@ -367,17 +373,17 @@`). A pasted copy without the final newline will not apply as pasted or hash to the values above.
+
+**What v5 changes (19 insertions, 13 deletions, one file):**
+- **§1.3 closure rule (Track A):** the v4 EVG sentence is replaced by "EVG closure references": for each EVG row the Required-to-close cell names (1) the evidence prerequisites and acceptance form that directly determine closure of the gap, (2) each directly related DEF/EVG row with relationship type and reason, (3) any owner decision that directly governs whether the evidence is acceptable or the gap closable. A decision blocking a related defect's implementation, policy, risk disposition or closure is not thereby a blocker of the evidence gap; DEF dependencies are not inherited unless the evidence requirement justifies it; where none is established the cell says so and no relationship is invented. The owner-decision precondition now requires the record's type, effective scope and source verification (§1.9).
+- **§1.9 authority provenance (Track A):** an `RD` record with an unverified source is not represented as an independently verified owner decision; an `OD` record is not applied beyond its recorded effective scope; an `ACC` identifier alone does not establish verified authority.
+- **C2 (Track B):** Required-to-close cells of EVG-02, -03, -04, -05A–D, -06, -07, -08, -09 gain a "Closure references" statement; EVG-01 is unchanged. Every relationship is taken from the register's own text: DEF-10's authentication criterion cites EVG-02/03; DEF-06 `P: DEC-01`; DEF-02 `P: DEC-10`; DEF-14 `P: DEC-07` and the shared subject CTX-AUTH-001b (no typed link to EVG-07 is recorded, and the row says so); ACC-04 is an `OD`, REGISTER-ONLY, scope alerts #1–#4 only; ACC-03 and ACC-07 are `RD` records (ACC-03's external source UNVERIFIED; ACC-07's authority not stated); EVG-09 maps each related defect to its recorded decisions (DEF-13: none recorded).
+- **DEF-13 (Track C):** the `compiler.py` call stays outside DRIFT-10's scan and is not protected by the exception mechanism; the description names the two permitted locations (the Plan Compiler governance boundary and the one authorized `validation_gate()` call) and keeps DRIFT-10's enforcement scope distinct from the compiler's architectural role.
+- **§0:** one note paragraph.
+
+**Executed checks (author-run, one environment):** disposable `git worktree add --detach` at the full base SHA; clean; `git apply --check` OK; `git apply`; `cmp` against the exported draft: byte-identical; `git apply -R --check` OK. Positional comparison of v4 vs v5: only the §0 note, the §1.3 sentence, the §1.9 insertion, DEF-13's acceptance-criteria cell (cell 3) and cell 3 of the 11 EVG rows differ; the 16 DEF rows' status columns are identical; no DEF, DEC or ACC row other than those cells changed. Addendum A: none of v5's change opcodes overlaps or falls inside any of the 7 Addendum A hunks of `08ba203`, and the C1d section is identical. E-1 to E-23 and open questions 1 to 12 each appear once; no table row with a mismatched column count; one "EVG closure references" definition; 11 EVG rows carry "Closure references".
+
+**Not established:** an independent review of v5 or v4; the full repository-wide AST scan (author-reported); that `validation_gate()`'s call is architecturally correct (REGISTER-ONLY); that "no decision is established" for a row means none exists — only that none is recorded in the register. An earlier status check of mine keyed DEF rows by ID and so missed DEF-13's B1 row; the positional comparison above replaces it.
