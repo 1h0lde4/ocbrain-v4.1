@@ -35,6 +35,8 @@ Read-only evidence supporting `FREEZE_REMEDIATION_REGISTER_NOV2026.md`. Baseline
 
 - `def12_concurrent_resume_probe_cc446f8_output.txt` (script: `scripts/def12_concurrent_resume_probe.py`) — two concurrent `resume()` calls on one checkpointed instance at `main` @ `cc446f8`: the node ran twice, both calls succeeded. Single event loop, in-process; author-run, provisional.
 
+- `def04_trace_identity_probe_cc446f8_output.txt` (script: `scripts/def04_trace_identity_probe.py`) — an in-flow capability request through `AdapterRuntime.invoke` does not carry the active trace id (`main` @ `cc446f8`). `def03_pin_tests_cc446f8_output.txt` — the repo's FZ-02 tests that pin the two outcome classes pass. Author-run, provisional.
+
 ## Commands (clean clone, working tree reverted afterwards)
 
 ```

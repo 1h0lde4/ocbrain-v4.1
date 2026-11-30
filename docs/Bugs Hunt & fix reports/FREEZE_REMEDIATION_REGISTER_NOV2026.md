@@ -272,8 +272,8 @@ Stage 2 = static impact over `fbe1ebd..cc446f8`; stage 3 = reproduction at `cc44
 |---|---|---|---|---|---|---|
 | DEF-01 | `fbe1ebd` | `interface/api.py` not in the diff; `core/orchestrator.py` changed (PR #117) — effect on `handle()` **not assessed statically** | **Reproduced** at `cc446f8` at the API layer (mocked `handle()`): `success=True` with the failure text | REPRODUCED | PROVISIONAL | EV-18, EV-25 |
 | DEF-02 | `fbe1ebd` (static, `base.py:293`) | `core/workers/base.py` not in the diff | **Reproduced** at `cc446f8` | REPRODUCED | PROVISIONAL | EV-06 |
-| DEF-03 | `fbe1ebd` | `core/runtime/execution_outcome.py` not in the diff | Not run (code read) | NOT RUN | NONE | — |
-| DEF-04 | `fbe1ebd` | The three construction sites are in files not in the diff | Not run (traced) | NOT RUN | NONE | — |
+| DEF-03 | `fbe1ebd` | `core/runtime/execution_outcome.py` not in the diff | The repo's own tests that pin both classes as `success=True` pass at `cc446f8` (15 passed); no behavioural reproduction applies, the finding is that the contract is unapproved | OBSERVED (pin tests pass) | PROVISIONAL | EV-36 |
+| DEF-04 | `fbe1ebd` | The three construction sites are in files not in the diff | **Reproduced** at `cc446f8` on the `AdapterRuntime.invoke` path: with an active trace id the adapter received two unrelated fresh uuids (the planner and capability-executor sites were not exercised) | REPRODUCED | PROVISIONAL | EV-34, EV-35 |
 | DEF-05 | `fbe1ebd` | `interface/api.py`, `core/runtime/execution_graph.py` not in the diff | **Reproduced** at `cc446f8`: 500 authenticated unknown-ID requests → 500 registry entries; no removal method | REPRODUCED | PROVISIONAL | EV-19, EV-26 |
 | DEF-06 | `fbe1ebd` | `core/events/` not in the diff | Not run (static) | NOT RUN | NONE | — |
 | DEF-07 | `fbe1ebd` | `scripts/ci_test_gate.py` not in the diff | **Reproduced** at `cc446f8` (crafted input) | REPRODUCED | PROVISIONAL | EV-08, EV-16, EV-13 |
@@ -365,7 +365,7 @@ For an `EVG` row, Implementation is `N/A`. Each carries the three evidence conce
 | EVG-06 | **Candidate and merged PR/branch review.** Inventories in C1b and C3; no diff reviewed except files named there. A merged PR is not verification. | See C1b, C3, `EV-24`. | `IR` of each against an immutable head SHA; record head SHA, merge SHA if applicable, tested SHA and reviewer disposition. | NOT RUN | NONE | NOT RUN |
 | EVG-07 | CTX-AUTH-001b live status. | **REGISTER-ONLY**. | Trace the live path and state the finding. | NOT RUN | NONE | NOT RUN |
 | EVG-08 | Retry-after-cancel (DEF-02). | Executed reproduction at `cc446f8` using the repo's own probe (author-run, single environment, faked provider stream): `EV-06`. | Independent re-run at the candidate SHA for DEF-02's `IR`; real-provider termination is a separate claim. | REPRODUCED | PROVISIONAL | INCONCLUSIVE (independent re-run pending) |
-| EVG-09 | **Revalidation coverage:** rows not re-reproduced at `cc446f8` (DEF-03, 04, 06, 11, 14; DEF-10 authorization) remain stage-2 only. | C1a. | Stage-3 reproduction or an explicit statement that none is possible. | NOT RUN | NONE | NOT RUN |
+| EVG-09 | **Revalidation coverage:** rows not re-reproduced at `cc446f8` (DEF-06, 11, 14; DEF-10 authorization; DEF-04's planner and capability-executor sites) remain stage-2 only. | C1a. | Stage-3 reproduction or an explicit statement that none is possible. | NOT RUN | NONE | NOT RUN |
 
 
 ## C3. PR inventory (GitHub API, first read 2026-11-28T00:52Z; re-confirmed 2026-11-28T21:02Z — same 14 open PRs and head SHAs) and unreviewed branches without a PR
@@ -417,7 +417,7 @@ An authoritative **index**: every freeze-relevant `DEF`, `EVG` and `DEC` row app
 | DEF-01 | DEF | `OPEN RISK` | `/query` reports success on workflow failure (reproduced at the API layer). Blocks any freeze verdict until dispositioned (§1.5) | B1, C1a–c |
 | DEF-02 | DEF | `OPEN RISK` | Cancelled work can be retried (reproduced, faked provider). Blocks any freeze verdict until dispositioned (§1.5) | B1, C1a–c |
 | DEF-03 | DEF | `OPEN RISK` | Two outcome classes pinned as success without owner approval. Blocks any freeze verdict until dispositioned (§1.5) | B1, C1a–c |
-| DEF-04 | DEF | `OPEN RISK` | Identity discontinuity weakens replay and audit joins. Blocks any freeze verdict until dispositioned (§1.5) | B1, C1a–c |
+| DEF-04 | DEF | `OPEN RISK` | Identity discontinuity weakens replay and audit joins (reproduced on the `AdapterRuntime.invoke` path). Blocks any freeze verdict until dispositioned (§1.5) | B1, C1a–c |
 | DEF-05 | DEF | `OPEN RISK` | An **authenticated** client can grow server memory (reproduced: +500 entries / 500 requests). Blocks any freeze verdict until dispositioned (§1.5) | B1, C1a–c |
 | DEF-06 | DEF | `OPEN RISK` | Unbounded EventStream growth (register: ~13.4 kB/request, REGISTER-ONLY). Blocks any freeze verdict until dispositioned (§1.5) | B1, C1a–c |
 | DEF-07 | DEF | `OPEN RISK` | CI gate misidentifies `" - "` IDs; hand-truncated allowlist entry yields a false green (reproduced); none present on `main`. Blocks any freeze verdict until dispositioned (§1.5) | B1, C1a–c |

@@ -1,0 +1,4 @@
+# DEF-04 probe at main cc446f87e72d5f8277da3c293a88ee79a7e872bd (throw-away worktree); author-run, PROVISIONAL; in-process
+active trace id in the calling context: ACTIVE-TRACE-ID-FOR-THIS-QUERY
+trace ids the adapter received: ['21278c73-6947-4e82-a642-38ed749a97a8', 'f78c3453-b535-4e2d-b177-49b7c463ba99']
+any equal to the active id: False | distinct ids received: 2
