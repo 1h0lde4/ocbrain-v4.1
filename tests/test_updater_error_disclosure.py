@@ -62,6 +62,8 @@ def test_request_failure_check_error_is_redacted(monkeypatch, no_git_version, ca
     m = re.fullmatch(r"Could not reach GitHub: ConnectionError \(ref ([0-9a-f-]{36})\)",
                      result.check_error)
     assert m, result.check_error
+    if forced_ref:
+        assert m.group(1) == forced_ref, "the forced reference was not the one returned, so this case proved nothing"
     for leaked in ("corp-proxy", "8080", "hunter2", "HTTPSConnectionPool"):
         assert leaked not in _without_ref(result.check_error)
     assert m.group(1) in caplog.text
