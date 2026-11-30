@@ -33,6 +33,8 @@ Read-only evidence supporting `FREEZE_REMEDIATION_REGISTER_NOV2026.md`. Baseline
 
 - `freezebranch_probes_e872e09_output.txt`, `freezebranch_fullsuite_e872e09.txt`, `issue105_probe_freezebranch_e872e09_output.txt` (script: `scripts/fz01_query_success_probe_freezebranch.py`) — the same probes and the full suite run against `origin/fix/freeze-stream-retention-identity` @ `e872e097` in throw-away worktrees. **Candidate observations only** (author-run, provisional; the branch is unreviewed, based on `2ebf76a`, and not a verification of any row).
 
+- `def12_concurrent_resume_probe_cc446f8_output.txt` (script: `scripts/def12_concurrent_resume_probe.py`) — two concurrent `resume()` calls on one checkpointed instance at `main` @ `cc446f8`: the node ran twice, both calls succeeded. Single event loop, in-process; author-run, provisional.
+
 ## Commands (clean clone, working tree reverted afterwards)
 
 ```

@@ -1,0 +1,5 @@
+# DEF-12 probe at main cc446f87e72d5f8277da3c293a88ee79a7e872bd (throw-away worktree); author-run, PROVISIONAL; in-process, single event loop
+two concurrent resume() calls on one instance_id
+results: success = (True, True)
+node invocations recorded: ['a', 'a'] -> 2 execution(s) of node 'a'
+lock/claim attributes on WorkflowRuntime: none
