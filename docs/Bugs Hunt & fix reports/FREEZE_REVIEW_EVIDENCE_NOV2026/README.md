@@ -39,6 +39,8 @@ Read-only evidence supporting `FREEZE_REMEDIATION_REGISTER_NOV2026.md`. Baseline
 
 - `debt043_tests_cc446f8_output.txt` — the repo's DEBT-043 tests at `cc446f8` (167 passed, 1 xfailed). Author-run, provisional. `hosted_run_…` run date: not stated in the stored documentation (see register E-26).
 
+- `ctx_auth_001b_test_cc446f8_output.txt` — the repo's CTX-AUTH tests at `cc446f8` (32 passed); the parser-acceptance class passes. Author-run, provisional; does not establish what CTX-AUTH-001b still requires.
+
 ## Commands (clean clone, working tree reverted afterwards)
 
 ```
