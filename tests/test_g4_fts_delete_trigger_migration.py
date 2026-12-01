@@ -2470,10 +2470,17 @@ class _ProbeRaises:
     (10, "SQLITE_IOERR", "disk I/O error"),
     (14, "SQLITE_CANTOPEN", "unable to open database file"),
     (267, "SQLITE_CORRUPT_VTAB", "no such column: rowid"),          # a lying message
+    (257, "SQLITE_ERROR_MISSING_COLLSEQ", "no such column: rowid"),  # extended code, right words
+    (513, "SQLITE_ERROR_RETRY", "no such column: rowid"),            # extended code, right words
+    (1, "SQLITE_ERROR", "anything"),                                 # generic code, other words (0013)
+    (1, "SQLITE_ERROR", "no such table: main.knowledge_entries"),    # generic code, a dropped table (0013)
+    (1, "SQLITE_ERROR", "no such column: worker_id"),                # generic code, another column (0013)
 ])
 def test_a_probe_that_fails_for_another_reason_is_raised_never_reported_as_a_schema_fact(tmp_path, code, name, message):
-    """'An unsuccessful verification is never evidence of ...': only SQLITE_ERROR (1) is
-    taken to mean the rowid is absent; lock, I/O and corruption errors propagate unchanged."""
+    """'An unsuccessful verification is never evidence of ...': the rowid is taken to be absent
+    only for SQLITE_ERROR (1) WITH the exact message "no such column: rowid"; everything else
+    (lock, I/O, corruption, an extended code, the generic code with other words) propagates
+    unchanged."""
     db = _module_table_db(tmp_path / "p.db")
     exc = _synthetic(code, name, message)
     with closing(sqlite3.connect(db)) as con:
@@ -2492,16 +2499,34 @@ def test_a_probe_error_with_the_generic_code_is_a_refusal_and_keeps_the_engine_t
     assert "has no rowid" in problem and "no such column: rowid" in problem
 
 
+_MISSING_ROWID = "no such column: rowid"
+
+
 @pytest.mark.parametrize("code, message, expected", [
-    (1, "anything", True), (1, "no such column: rowid", True),
-    (257, "no such column: rowid", False),    # SQLITE_ERROR_MISSING_COLLSEQ: another condition
-    (513, "no such column: rowid", False),    # SQLITE_ERROR_RETRY
-    (5, "no such column: rowid", False), (6, "no such column: rowid", False),
-    (10, "no such column: rowid", False), (11, "no such column: rowid", False),
-    (14, "no such column: rowid", False), (267, "no such column: rowid", False),
-    (None, "no such column: rowid", True), (None, "database is locked", False),
+    (1, _MISSING_ROWID, True),                                      # the probe's own failure
+    (1, "anything", False),                                         # generic code alone proves nothing (0013)
+    (1, "no such table: main.knowledge_entries", False),            # a table dropped under us (0013)
+    (1, "no such column: worker_id", False),                        # another column is missing
+    (1, "no such column: rowid2", False), (1, "no such column: main.rowid", False),
+    (1, "No such column: rowid", False), (1, "no such column: ROWID", False),
+    (1, _MISSING_ROWID + " ", False), (1, " " + _MISSING_ROWID, False), (1, "", False),
+    (257, _MISSING_ROWID, False),    # SQLITE_ERROR_MISSING_COLLSEQ: another condition
+    (513, _MISSING_ROWID, False),    # SQLITE_ERROR_RETRY
+    (5, _MISSING_ROWID, False), (6, _MISSING_ROWID, False),
+    (10, _MISSING_ROWID, False), (11, _MISSING_ROWID, False),
+    (14, _MISSING_ROWID, False), (267, _MISSING_ROWID, False),
+    (5, "database is locked", False), (10, "disk I/O error", False),
+    (11, "database disk image is malformed", False),
+    (None, _MISSING_ROWID, True),                                   # no code: the exact message decides
+    (None, "database is locked", False), (None, "anything", False),
+    (None, "no such table: main.knowledge_entries", False), (None, "no such column: worker_id", False),
+    (None, "No such column: rowid", False),
 ])
-def test_no_such_column_is_decided_by_the_result_code_and_only_then_by_the_message(code, message, expected):
+def test_missing_rowid_needs_the_exact_code_and_the_exact_message(code, message, expected):
+    """0013. SQLITE_ERROR (1) is SQLite's generic code, so it is necessary but never sufficient:
+    with a code, BOTH exactly 1 AND the exact message "no such column: rowid" are required;
+    without a code the exact message alone decides. (Revision 7 returned True for
+    (1, "anything"), and the previous version of this test pinned that.)"""
     exc = sqlite3.OperationalError(message)
     if code is not None:
         exc.sqlite_errorcode = code
@@ -2554,3 +2579,114 @@ def test_a_required_column_spelled_with_a_kelvin_sign_counts_as_missing(tmp_path
     with pytest.raises(FtsSchemaRefusedError, match=f"lacks required column.*{column}"):
         SQLiteStorageBackend(db, migrate=migrate)
     assert snapshot(db) == before
+
+
+# ── 21. Corrective order 0013: only the probe's own failure is a missing rowid ───────────
+# SQLITE_ERROR (1) is SQLite's generic code. "no such table" shares it, so a table dropped by
+# another connection between the column read and the rowid probe used to be reported as a
+# WITHOUT ROWID refusal. The exact code AND the exact message are now required.
+
+class _DropBeforeProbe:
+    """Forwards everything to a real connection, except that a SECOND real connection drops the
+    content table immediately before the rowid probe runs (once). Deterministic: no thread,
+    no timing."""
+    def __init__(self, real, path):
+        self.real, self.path, self.dropped = real, path, False
+
+    def execute(self, sql, *args):
+        if sql.lstrip().upper().startswith("SELECT ROWID") and not self.dropped:
+            with closing(sqlite3.connect(self.path)) as other:
+                other.execute("DROP TABLE knowledge_entries")
+                other.commit()
+            self.dropped = True
+        return self.real.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+
+def test_the_real_engine_reports_the_exact_text_and_code_the_classifier_matches(tmp_path):
+    """The premise, on whichever engine runs this: the genuine WITHOUT ROWID failure is code 1
+    with exactly "no such column: rowid" and is recognised; a real missing column, a real
+    missing table and a real syntax error also carry code 1 and are not."""
+    db = _module_table_db(tmp_path / "w.db", without_rowid=True)
+    with closing(sqlite3.connect(db)) as con:
+        with pytest.raises(sqlite3.OperationalError) as genuine:
+            con.execute("SELECT rowid FROM main.knowledge_entries LIMIT 0")
+        assert str(genuine.value) == ss._MISSING_ROWID_MESSAGE == "no such column: rowid"
+        assert genuine.value.sqlite_errorcode == 1
+        assert ss._is_no_such_column(genuine.value)
+        for sql, words in (("SELECT no_such_col FROM main.knowledge_entries LIMIT 0", "no such column: no_such_col"),
+                           ("SELECT rowid FROM main.no_such_table LIMIT 0", "no such table: main.no_such_table"),
+                           ("SELECT rowid FRMO main.knowledge_entries", "syntax error")):
+            with pytest.raises(sqlite3.OperationalError, match=words) as other:
+                con.execute(sql)
+            assert other.value.sqlite_errorcode == 1, sql          # the same generic code ...
+            assert not ss._is_no_such_column(other.value), sql    # ... and still not a missing rowid
+
+
+@pytest.mark.parametrize("message, refused", [
+    (_MISSING_ROWID, True),
+    ("no such table: main.knowledge_entries", False), ("no such column: worker_id", False),
+    ("anything", False), ("database is locked", False), ("No such column: rowid", False),
+])
+def test_without_a_result_code_only_the_exact_missing_rowid_message_is_a_refusal(tmp_path, message, refused):
+    db = _module_table_db(tmp_path / "n.db")
+    exc = sqlite3.OperationalError(message)
+    if hasattr(exc, "sqlite_errorcode"):
+        del exc.sqlite_errorcode
+    with closing(sqlite3.connect(db)) as con:
+        con.row_factory = sqlite3.Row
+        if refused:
+            problem = SQLiteStorageBackend._content_table_problem(_ProbeRaises(con, exc))
+            assert "has no rowid" in problem and _MISSING_ROWID in problem
+        else:
+            with pytest.raises(sqlite3.OperationalError) as info:
+                SQLiteStorageBackend._content_table_problem(_ProbeRaises(con, exc))
+            assert info.value is exc
+
+
+@pytest.mark.parametrize("journal_mode", ["wal", "delete"])
+def test_a_table_dropped_by_another_connection_before_the_probe_propagates_the_real_error(tmp_path, journal_mode):
+    """The schema-change regression: a second connection drops the content table immediately
+    before the rowid probe. The ACTUAL SQLite exception propagates; it is not turned into a
+    missing-rowid verdict."""
+    db = _module_table_db(tmp_path / "d.db", journal_mode=journal_mode)
+    with closing(sqlite3.connect(db)) as con:
+        con.row_factory = sqlite3.Row
+        conn = _DropBeforeProbe(con, db)
+        with pytest.raises(sqlite3.OperationalError) as info:
+            SQLiteStorageBackend._content_table_problem(conn)
+    exc = info.value
+    assert conn.dropped                                                 # the drop really happened first
+    assert type(exc) is sqlite3.OperationalError                        # not a schema refusal
+    assert str(exc) == "no such table: main.knowledge_entries"          # the engine's own words
+    assert exc.sqlite_errorcode == 1                                    # the premise: code 1 could not tell it apart
+    assert not ss._is_no_such_column(exc)
+
+
+@pytest.mark.parametrize("migrate", [False, True], ids=["verify-only", "migrating"])
+def test_a_table_dropped_before_the_probe_is_not_a_schema_refusal_at_construction(tmp_path, monkeypatch, migrate):
+    """The same race through the constructor (both the verify-only path and the migrating
+    process's lock-free first read). The real error reaches the caller, and the constructor
+    itself changed nothing: the database equals a twin that only had the table dropped."""
+    db, twin = str(tmp_path / "c.db"), str(tmp_path / "twin.db")
+    SQLiteStorageBackend(db)
+    SQLiteStorageBackend(twin)
+    with closing(sqlite3.connect(twin)) as con:                         # what the other connection alone does
+        con.execute("DROP TABLE knowledge_entries")
+        con.commit()
+    proxies = []
+    real_connect = SQLiteStorageBackend._connect
+
+    def connect(self):
+        proxies.append(_DropBeforeProbe(real_connect(self), db))
+        return proxies[-1]
+
+    monkeypatch.setattr(SQLiteStorageBackend, "_connect", connect)
+    with pytest.raises(sqlite3.OperationalError) as info:
+        SQLiteStorageBackend(db, migrate=migrate)
+    assert type(info.value) is sqlite3.OperationalError and not isinstance(info.value, FtsSchemaError)
+    assert str(info.value) == "no such table: main.knowledge_entries"
+    assert proxies and proxies[0].dropped
+    assert snapshot(db) == snapshot(twin)

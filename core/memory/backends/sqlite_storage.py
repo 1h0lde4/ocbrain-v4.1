@@ -238,17 +238,27 @@ def _fold_identifier(name: str) -> str:
     return name.translate(_ASCII_LOWER)
 
 
+# The text SQLite gives when the rowid probe, SELECT rowid FROM main.knowledge_entries, finds no
+# column of that name. Identical on every supported engine (3.34.0 to 3.53.1).
+_MISSING_ROWID_MESSAGE = "no such column: rowid"
+
+
 def _is_no_such_column(exc: sqlite3.Error) -> bool:
-    """True for plain SQLITE_ERROR (1, the generic code SQLite uses for "no such column").
-    Decided by the result code, matched exactly: the extended variants of SQLITE_ERROR
-    (missing collation, retry, snapshot) are different conditions. The message is only
-    the fallback when the exception has no code. Lock, I/O and corruption errors are never
-    this: the caller re-raises them, so an unsuccessful read is never reported as a schema
-    fact."""
+    """True only for the rowid probe's own failure: SQLite says the table has no column
+    named rowid. When the exception carries a result code, BOTH conditions must hold: the
+    code is exactly SQLITE_ERROR (1) AND the message is exactly "no such column: rowid".
+    SQLITE_ERROR is SQLite's generic code, shared by "no such table", syntax errors and many
+    other failures, so the code alone proves nothing: a table dropped by another connection
+    between the column read and the probe also fails with code 1 ("no such table:
+    main.knowledge_entries") and must propagate, not become a schema verdict. The extended
+    variants of SQLITE_ERROR (257, 513, ...) are other conditions and never match. Without a
+    code (Python < 3.11) the exact message alone decides. Lock, I/O, corruption and every other
+    error are never this: the caller re-raises them, so an unsuccessful read is never reported
+    as a schema fact."""
     code = getattr(exc, "sqlite_errorcode", None)
-    if code is not None:
-        return code == _SQLITE_ERROR
-    return "no such column" in str(exc).lower()
+    if code is not None and code != _SQLITE_ERROR:
+        return False
+    return str(exc) == _MISSING_ROWID_MESSAGE
 
 
 def _is_lock_contention(exc: sqlite3.Error) -> bool:
