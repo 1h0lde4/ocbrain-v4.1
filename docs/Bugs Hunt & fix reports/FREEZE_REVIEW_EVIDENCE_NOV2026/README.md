@@ -26,7 +26,7 @@ Read-only evidence supporting `FREEZE_REMEDIATION_REGISTER_NOV2026.md`. Baseline
 ## Revision 3 additions
 
 - **Re-reproduction at `main` @ `cc446f8`** (throw-away worktrees): `r1_gate_probe_cc446f8_output.txt`, `api_auth_probe_cc446f8_output.txt`, `fz01_query_success_probe_cc446f8_output.txt`, `fz05a_registry_growth_probe_cc446f8_output.txt`, `debt012b_import_attribution_cc446f8_output.txt`, `fullsuite_cc446f8.txt`, `debt012_config_content_diff_cc446f8.patch` (new scripts: `scripts/fz01_query_success_probe.py`, `scripts/fz05a_registry_growth_probe.py`). The FZ-01 probe mocks the orchestrator, so it shows the API layer's contract, not a real workflow failure.
-- `hosted_run_43644902316_pytest_output.txt` — hosted-runner `-rs` output extracted from the artifact zip stored on `origin/tmp/b03-ci-remediation-handoff-20261112` (path `handoff-evidence/b03-ci-remediation-20261106-hosted-run2/artifacts/run-43644902316-pytest-output.zip`). The zip's SHA-256 (`4c84c860e956…`) matches the branch's own `SHA256SUMS` and `GITHUB_DIGESTS.sha256`. It is **not main** (branch `integration/b03-ci-remediation-20261106`, head `a1aaffc3`, 2026-11-14): all 14 namespace tests skipped.
+- `hosted_run_43644902316_pytest_output.txt` — hosted-runner `-rs` output extracted from the artifact zip stored on `origin/tmp/b03-ci-remediation-handoff-20261112` (path `handoff-evidence/b03-ci-remediation-20261106-hosted-run2/artifacts/run-43644902316-pytest-output.zip`). The zip's SHA-256 (`4c84c860e956…`) matches the branch's own `SHA256SUMS` and `GITHUB_DIGESTS.sha256`. It is **not main** (branch `integration/b03-ci-remediation-20261106`, head `a1aaffc3`; run date not stated in the stored documentation; artifacts supplied 2026-11-17): all 14 namespace tests skipped.
 - `branch_candidates_2026-11-28.tsv` — the 12 branches examined (diffstat, ADR header, commit subjects or stored artifacts); **none reviewed for correctness**; 139 remote branches existed.
 
 ## Addendum A (unreviewed freeze branch)
@@ -36,6 +36,8 @@ Read-only evidence supporting `FREEZE_REMEDIATION_REGISTER_NOV2026.md`. Baseline
 - `def12_concurrent_resume_probe_cc446f8_output.txt` (script: `scripts/def12_concurrent_resume_probe.py`) — two concurrent `resume()` calls on one checkpointed instance at `main` @ `cc446f8`: the node ran twice, both calls succeeded. Single event loop, in-process; author-run, provisional.
 
 - `def04_trace_identity_probe_cc446f8_output.txt` (script: `scripts/def04_trace_identity_probe.py`) — an in-flow capability request through `AdapterRuntime.invoke` does not carry the active trace id (`main` @ `cc446f8`). `def03_pin_tests_cc446f8_output.txt` — the repo's FZ-02 tests that pin the two outcome classes pass. Author-run, provisional.
+
+- `debt043_tests_cc446f8_output.txt` — the repo's DEBT-043 tests at `cc446f8` (167 passed, 1 xfailed). Author-run, provisional. `hosted_run_…` run date: not stated in the stored documentation (see register E-26).
 
 ## Commands (clean clone, working tree reverted afterwards)
 

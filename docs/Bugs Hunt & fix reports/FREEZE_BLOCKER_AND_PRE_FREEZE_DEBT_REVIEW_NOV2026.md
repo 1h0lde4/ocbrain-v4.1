@@ -1,3 +1,5 @@
+> **ERRATA NOTICE (added later; the rest of this report is unchanged).** Several statements below were later found wrong or imprecise — notably the cause of the 8 namespace-test failures (§5.1), the DEBT-043 wording (§3.3), the pinned-outcome citation, and the DEBT-014 / DEBT-012 / DEF-12 framing. Read `FREEZE_REMEDIATION_REGISTER_NOV2026.md` §2 (errata E-1 to E-29) before relying on §§2–5.
+
 # Kernel v1.0 — Remaining Freeze Blockers and Pre-Freeze Debts: Live-Repository Review
 
 **Status of this document:** read-only review report. **No freeze verdict is rendered.** It does not ratify the freeze-manifest criteria, accept any owner decision, close any finding, or authorize any merge, tag or branch-protection change.

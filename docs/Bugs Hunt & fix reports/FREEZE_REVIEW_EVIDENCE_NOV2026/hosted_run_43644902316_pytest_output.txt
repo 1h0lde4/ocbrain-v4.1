@@ -1,6 +1,6 @@
 # HOSTED-RUNNER pytest output (-rs), extracted from the stored artifact bundle on origin/tmp/b03-ci-remediation-handoff-20261112 (tip 8ce4d9e)
 # path in git: handoff-evidence/b03-ci-remediation-20261106-hosted-run2/artifacts/run-43644902316-pytest-output.zip   (zip sha256 4c84c860e9563295cb073ddaae6e71695d738dedc427dbdebbaf6110ea75e018)
-# run 43644902316, event push, branch integration/b03-ci-remediation-20261106, head a1aaffc3088ab70dc69c1de1d3c4f0d59bc37c38, created 2026-11-14 (per the stored README); NOT main, NOT cc446f8
+# run 43644902316, event push, branch integration/b03-ci-remediation-20261106, head a1aaffc3088ab70dc69c1de1d3c4f0d59bc37c38, run date not stated in the stored README (artifacts supplied by the user on 2026-11-17; the README's 2026-11-14 refers to when the python:3.12-slim image tag was resolved); NOT main, NOT cc446f8
 # the artifact reached the repo via a user-supplied bundle (per that README); this review did not download it from GitHub
 
 /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
