@@ -41,6 +41,8 @@ Read-only evidence supporting `FREEZE_REMEDIATION_REGISTER_NOV2026.md`. Baseline
 
 - `ctx_auth_001b_test_cc446f8_output.txt` — the repo's CTX-AUTH tests at `cc446f8` (32 passed); the parser-acceptance class passes. Author-run, provisional; does not establish what CTX-AUTH-001b still requires.
 
+- `def06_event_growth_probe_cc446f8_output.txt` (script: `scripts/def06_event_growth_probe.py`) — 50 stubbed `Orchestrator.handle()` calls against the real SQLite event store: append-only, 2 rows per query, nothing removed; the audit's ~13.4 kB/request is **not** reproduced on this path. Author-run, provisional.
+
 ## Commands (clean clone, working tree reverted afterwards)
 
 ```

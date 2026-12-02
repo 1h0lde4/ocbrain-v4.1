@@ -1,0 +1,6 @@
+# DEF-06 / EVG-04 probe at main cc446f87e72d5f8277da3c293a88ee79a7e872bd (throw-away worktree); author-run, PROVISIONAL; stubbed provider and memory, real SQLite event store
+queries: 50 | rows before/after: 2 -> 102 | rows added: 100 (2.0 per query)
+row payload bytes before/after: 369 -> 20709 | added 20340 (407 B per query)
+on-disk bytes (db+wal+shm) before/after: 32768 -> 65536 | added 32768 (655 B per query)
+event types added (count): {'orchestrator.query_completed': 50, 'orchestrator.query_started': 50}
+rows ever removed: rows after >= rows before -> True
