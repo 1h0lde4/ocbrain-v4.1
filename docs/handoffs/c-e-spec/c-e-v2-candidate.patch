@@ -1,0 +1,479 @@
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -60,8 +60,20 @@
+             python3 scripts/check_packet_ownership.py --packet "$PACKET"
+           fi
+ 
+-  tests:
++  tests_matrix:
++    name: tests (${{ matrix.python-version }})
+     runs-on: ubuntu-latest
++    strategy:
++      fail-fast: false
++      matrix:
++        python-version: ['3.11', '3.12']
++    # Independent per-interpreter completion receipts. Each matrix execution publishes ONLY its own
++    # receipt. The names are unique and static because matrix executions of one job combine their
++    # job outputs and GitHub does not guarantee their order: a shared name would be overwritten by
++    # whichever leg finishes last. The aggregate job `tests` requires both receipts.
++    outputs:
++      python_311_result: ${{ steps.record_result.outputs.python_311_result }}
++      python_312_result: ${{ steps.record_result.outputs.python_312_result }}
+     steps:
+       - name: Checkout code
+         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+@@ -69,7 +81,7 @@
+       - name: Set up Python
+         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+-          python-version: '3.12'
++          python-version: ${{ matrix.python-version }}
+           cache: 'pip'
+ 
+       - name: Install dependencies
+@@ -78,6 +90,7 @@
+           pip install -r requirements.txt
+ 
+       - name: Run test suite
++        id: run_suite
+         # This step records pytest's REAL exit code and never fails by itself;
+         # the gate step below decides. It must not discard the exit code (the
+         # previous `... | tee ... || true` did, which let collection errors,
+@@ -97,12 +110,13 @@
+         if: always()
+         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         with:
+-          name: pytest-output
++          name: pytest-output-${{ matrix.python-version }}
+           path: |
+             /tmp/pytest-output.txt
+             /tmp/pytest-exit-code.txt
+ 
+       - name: Gate on pytest exit code, errors and unlisted failures
++        id: exit_code_gate
+         # Fails on: any pytest exit code other than 0/1, a missing summary
+         # line, ERROR/INTERNALERROR entries, zero passed tests, and any FAILED
+         # test that is not already in the known-failure list. Logic and its
+@@ -114,6 +128,68 @@
+             --exit-code-file /tmp/pytest-exit-code.txt \
+             --allowlist docs/architecture/D10_KNOWN_ENVIRONMENTAL_FAILURES.txt
+ 
++      - name: Record Python completion receipt
++        id: record_result
++        # Runs last and always. Emits exactly ONE receipt, for this leg's own interpreter, and
++        # `success` only if the job is still green, the full-suite step actually ran (success, or
++        # failure only when the existing gate accepts it; skipped/cancelled never counts) and the
++        # existing exit-code gate step itself succeeded. `outcome` is the result BEFORE any
++        # continue-on-error is applied, so a tolerated gate failure can never be reported as
++        # success. Anything else leaves a non-success value; the aggregate rejects it.
++        if: ${{ always() }}
++        env:
++          MATRIX_PYTHON: ${{ matrix.python-version }}
++          JOB_STATUS: ${{ job.status }}
++          SUITE_OUTCOME: ${{ steps.run_suite.outcome }}
++          GATE_OUTCOME: ${{ steps.exit_code_gate.outcome }}
++        run: |
++          set -u
++          case "$MATRIX_PYTHON" in
++            3.11) receipt=python_311_result ;;
++            3.12) receipt=python_312_result ;;
++            *)
++              echo "::error::unexpected matrix Python version '$MATRIX_PYTHON'; no receipt recorded"
++              exit 1
++              ;;
++          esac
++          suite_executed=no
++          case "$SUITE_OUTCOME" in
++            success|failure) suite_executed=yes ;;
++          esac
++          result=failure
++          if [ "$JOB_STATUS" = "success" ] && [ "$suite_executed" = "yes" ] && [ "$GATE_OUTCOME" = "success" ]; then
++            result=success
++          fi
++          echo "Python $MATRIX_PYTHON: job.status=$JOB_STATUS suite=$SUITE_OUTCOME gate=$GATE_OUTCOME -> $receipt=$result"
++          echo "$receipt=$result" >> "$GITHUB_OUTPUT"
++
++  tests:
++    # AGGREGATE: the single required check; the name `tests` is preserved on purpose (no
++    # branch-protection change). Green only if the matrix result AND both independent
++    # per-interpreter receipts are exactly `success`. It never relies on the matrix result alone.
++    name: tests
++    needs: [tests_matrix]
++    if: ${{ always() }}
++    runs-on: ubuntu-latest
++    steps:
++      - name: Require the matrix result and both Python completion receipts to succeed
++        env:
++          MATRIX_RESULT: ${{ needs.tests_matrix.result }}
++          PYTHON_311_RESULT: ${{ needs.tests_matrix.outputs.python_311_result }}
++          PYTHON_312_RESULT: ${{ needs.tests_matrix.outputs.python_312_result }}
++        run: |
++          fail=0
++          check() {
++            if [ "$2" != "success" ]; then
++              echo "::error::$1 is '$2', expected 'success'"
++              fail=1
++            fi
++          }
++          check "tests_matrix result" "$MATRIX_RESULT"
++          check "Python 3.11 completion receipt" "$PYTHON_311_RESULT"
++          check "Python 3.12 completion receipt" "$PYTHON_312_RESULT"
++          exit "$fail"
++
+   token-acl-windows:
+     # DEBT-025: the API token file must be owner-only.  POSIX modes prove nothing on NTFS and
+     # the unit tests stub icacls, so this job runs the real icacls on a Windows runner
+--- a/tests/test_ci_test_gate.py
++++ b/tests/test_ci_test_gate.py
+@@ -16,6 +16,7 @@
+ """
+ from __future__ import annotations
+ 
++import re
+ import shutil
+ import stat
+ import subprocess
+@@ -210,10 +211,14 @@
+ 
+ # ------------------------------------------------------------------ wiring
+ 
++def _workflow() -> dict:
++    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
++
++
+ def _tests_job_steps() -> dict[str, str]:
+-    doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
++    # The pytest + gate steps live in the matrix job; the job named `tests` is only the aggregate.
+     found: dict[str, str] = {}
+-    for st in doc["jobs"]["tests"]["steps"]:
++    for st in _workflow()["jobs"]["tests_matrix"]["steps"]:
+         n = st.get("name", "")
+         if n.startswith("Run test suite"):
+             found["run"] = st["run"]
+@@ -229,8 +234,8 @@
+ )
+ 
+ 
+-def _job_is_red(tmp: Path, pytest_output: str, pytest_rc: int, run_step1: bool = True) -> bool:
+-    """Run the workflow's two real steps with a fake pytest; True if either step fails."""
++def _run_real_steps(tmp: Path, pytest_output: str, pytest_rc: int, run_step1: bool = True) -> tuple[int, int]:
++    """Run the workflow's two real steps with a fake pytest; return their exit codes."""
+     steps = _tests_job_steps()
+     bindir = tmp / "bin"
+     bindir.mkdir()
+@@ -255,6 +260,12 @@
+ 
+     rc1 = run(steps["run"]) if run_step1 else 0
+     rc2 = run(steps["gate"])
++    return rc1, rc2
++
++
++def _job_is_red(tmp: Path, pytest_output: str, pytest_rc: int, run_step1: bool = True) -> bool:
++    """True if either of the workflow's two real steps fails."""
++    rc1, rc2 = _run_real_steps(tmp, pytest_output, pytest_rc, run_step1)
+     return rc1 != 0 or rc2 != 0
+ 
+ 
+@@ -301,3 +312,302 @@
+     assert "|| true" not in steps["run"].replace("PIPESTATUS", "")
+     assert "PIPESTATUS" in steps["run"]
+     assert "ci_test_gate.py" in steps["gate"] and "--exit-code-file" in steps["gate"]
++
++
++# ------------------------------------------------------------------------------------------
++# C-e: Python 3.11/3.12 matrix, independent completion receipts, aggregate `tests` gate.
++# These tests parse the workflow and execute its real bash fragments with simulated inputs.
++# They do NOT reproduce GitHub's hosted matrix-output aggregation; that needs a real PR run.
++# ------------------------------------------------------------------------------------------
++
++PYTHONS = ["3.11", "3.12"]
++RECEIPTS = {"3.11": "python_311_result", "3.12": "python_312_result"}
++MATRIX_EXPR = "${{ matrix.python-version }}"
++ALLOWLIST_ARG = "--allowlist docs/architecture/D10_KNOWN_ENVIRONMENTAL_FAILURES.txt"
++GATE_COMMAND = (
++    "python3 scripts/ci_test_gate.py --output /tmp/pytest-output.txt "
++    "--exit-code-file /tmp/pytest-exit-code.txt " + ALLOWLIST_ARG
++)
++EXPR_RE = re.compile(r"^\$\{\{\s*(.+?)\s*\}\}$")
++
++
++def _matrix_job() -> dict:
++    return _workflow()["jobs"]["tests_matrix"]
++
++
++def _step(job: dict, step_id: str) -> dict:
++    found = [st for st in job["steps"] if st.get("id") == step_id]
++    assert len(found) == 1, f"expected exactly one step with id {step_id!r}, found {len(found)}"
++    return found[0]
++
++
++def _always(cond: object) -> bool:
++    if not isinstance(cond, str):
++        return False
++    m = EXPR_RE.match(cond.strip())
++    return (m.group(1) if m else cond.strip()) == "always()"
++
++
++def _tolerates_failure(node: dict) -> bool:
++    return node.get("continue-on-error") not in (None, False)
++
++
++def _expand(value: object, ctx: dict[str, str]) -> str:
++    """Evaluate a workflow env value against the simulated contexts; unmodelled expressions fail loudly."""
++    text = str(value)
++    m = EXPR_RE.match(text.strip())
++    if m is None:
++        return text  # a literal (a hard-coded value is caught by the structural tests)
++    assert m.group(1) in ctx, f"unmodelled expression in workflow env: {m.group(1)!r}"
++    return ctx[m.group(1)]
++
++
++def _bash(tmp: Path, name: str, script: str, env: dict[str, str]) -> subprocess.CompletedProcess:
++    d = tmp / name
++    d.mkdir()
++    f = d / "step.sh"
++    f.write_text(script, encoding="utf-8")
++    full = {"PATH": "/usr/bin:/bin", **env}
++    # `bash -e` == GitHub's default shell for run: without `shell:` (no pipefail).
++    return subprocess.run(["bash", "-e", str(f)], cwd=d, env=full, capture_output=True, timeout=30)
++
++
++def _recorder(tmp: Path, name: str, python: str, job_status: str, suite: str, gate_outcome: str):
++    step = _step(_matrix_job(), "record_result")
++    ctx = {
++        "matrix.python-version": python,
++        "job.status": job_status,
++        "steps.run_suite.outcome": suite,
++        "steps.exit_code_gate.outcome": gate_outcome,
++    }
++    env = {k: _expand(v, ctx) for k, v in step["env"].items()}
++    out = tmp / f"{name}.github_output"
++    out.write_text("")
++    proc = _bash(tmp, name, step["run"], {**env, "GITHUB_OUTPUT": str(out)})
++    lines = [ln for ln in out.read_text().splitlines() if ln]
++    return proc.returncode, lines
++
++
++def _aggregate_passes(tmp: Path, name: str, matrix: str, r311: str, r312: str) -> bool:
++    steps = _workflow()["jobs"]["tests"]["steps"]
++    assert len(steps) == 1
++    ctx = {
++        "needs.tests_matrix.result": matrix,
++        "needs.tests_matrix.outputs.python_311_result": r311,
++        "needs.tests_matrix.outputs.python_312_result": r312,
++    }
++    env = {k: _expand(v, ctx) for k, v in steps[0]["env"].items()}
++    return _bash(tmp, name, steps[0]["run"], env).returncode == 0
++
++
++# ------------------------------------------------------------------ structure of the workflow
++
++
++def test_ci_job_set_and_permissions_are_the_expected_ones() -> None:
++    doc = _workflow()
++    assert set(doc["jobs"]) == {"drift-and-ownership", "tests_matrix", "tests", "token-acl-windows"}
++    assert doc["permissions"] == {"contents": "read"}
++
++
++def test_ci_matrix_is_exactly_python_311_and_312_without_fail_fast() -> None:
++    job = _matrix_job()
++    versions = job["strategy"]["matrix"]["python-version"]
++    assert versions == PYTHONS and all(isinstance(v, str) for v in versions)  # unquoted 3.10 would be a float
++    assert job["strategy"]["fail-fast"] is False
++    assert job["name"] == "tests (" + MATRIX_EXPR + ")"
++
++
++def test_ci_each_leg_sets_up_its_own_interpreter_and_uploads_a_unique_artifact() -> None:
++    steps = _matrix_job()["steps"]
++    setup = next(st for st in steps if st.get("name") == "Set up Python")
++    assert setup["with"]["python-version"] == MATRIX_EXPR and setup["with"]["cache"] == "pip"
++    upload = next(st for st in steps if str(st.get("uses", "")).startswith("actions/upload-artifact@"))
++    expanded = {upload["with"]["name"].replace(MATRIX_EXPR, v) for v in PYTHONS}
++    assert len(expanded) == len(PYTHONS) and MATRIX_EXPR in upload["with"]["name"]
++    assert upload.get("if") == "always()"
++
++
++def test_ci_suite_and_gate_steps_are_the_unchanged_existing_ones() -> None:
++    job = _matrix_job()
++    run, gate_step = _step(job, "run_suite"), _step(job, "exit_code_gate")
++    assert run["name"].startswith("Run test suite") and "pytest tests/ -q --tb=short" in run["run"]
++    assert gate_step["name"].startswith("Gate on")
++    assert " ".join(gate_step["run"].replace("\\\n", " ").split()) == GATE_COMMAND
++
++
++def test_ci_job_outputs_are_two_distinct_version_specific_receipts() -> None:
++    outs = _matrix_job()["outputs"]
++    assert outs == {name: "${{ steps.record_result.outputs." + name + " }}" for name in RECEIPTS.values()}
++    assert len(set(outs)) == len(PYTHONS)  # unique static names, no shared result key
++
++
++def test_ci_recorder_is_last_unconditional_and_reads_actual_outcomes() -> None:
++    job = _matrix_job()
++    steps = job["steps"]
++    rec = _step(job, "record_result")
++    ids = [st.get("id") for st in steps]
++    upload_at = next(i for i, st in enumerate(steps) if str(st.get("uses", "")).startswith("actions/upload-artifact@"))
++    assert steps[-1] is rec  # after the suite, artifact and gate steps
++    assert ids.index("run_suite") < upload_at < ids.index("exit_code_gate") < ids.index("record_result")
++    assert _always(rec["if"])
++    assert rec["env"] == {
++        "MATRIX_PYTHON": MATRIX_EXPR,
++        "JOB_STATUS": "${{ job.status }}",
++        "SUITE_OUTCOME": "${{ steps.run_suite.outcome }}",
++        "GATE_OUTCOME": "${{ steps.exit_code_gate.outcome }}",
++    }
++    # only the pre-continue-on-error `outcome` counts; the post-tolerance `conclusion` must never be used
++    assert "conclusion" not in str(rec)
++
++
++def test_ci_nothing_tolerates_failure_or_can_skip_the_suite_gate_or_recorder() -> None:
++    job, agg = _matrix_job(), _workflow()["jobs"]["tests"]
++    assert not _tolerates_failure(job) and "if" not in job
++    assert not _tolerates_failure(agg)
++    for sid in ("run_suite", "exit_code_gate", "record_result"):
++        assert not _tolerates_failure(_step(job, sid)), sid
++    for sid in ("run_suite", "exit_code_gate"):
++        assert "if" not in _step(job, sid), sid  # the existing gate must never be conditionally skipped
++    assert all(not _tolerates_failure(st) for st in agg["steps"]) and all("if" not in st for st in agg["steps"])
++
++
++def test_ci_aggregate_is_named_tests_and_consumes_the_matrix_result_and_both_receipts() -> None:
++    agg = _workflow()["jobs"]["tests"]
++    assert agg["name"] == "tests"
++    assert (agg["needs"] if isinstance(agg["needs"], list) else [agg["needs"]]) == ["tests_matrix"]
++    assert _always(agg["if"])
++    assert len(agg["steps"]) == 1
++    assert agg["steps"][0]["env"] == {
++        "MATRIX_RESULT": "${{ needs.tests_matrix.result }}",
++        "PYTHON_311_RESULT": "${{ needs.tests_matrix.outputs.python_311_result }}",
++        "PYTHON_312_RESULT": "${{ needs.tests_matrix.outputs.python_312_result }}",
++    }
++
++
++# --------------------------------------------------------------- completion-recorder behaviour
++
++# job.status, full-suite step outcome, existing gate outcome, expected receipt
++RECORDER_CASES = [
++    ("success", "success", "success", "success"),
++    ("success", "failure", "success", "success"),  # an outcome the existing gate accepted is not overridden
++    ("failure", "failure", "success", "failure"),
++    ("success", "skipped", "success", "failure"),
++    ("success", "cancelled", "success", "failure"),
++    ("success", "success", "failure", "failure"),
++    ("cancelled", "cancelled", "cancelled", "failure"),
++    ("failure", "success", "success", "failure"),  # job.status alone vetoes
++    ("success", "success", "skipped", "failure"),
++    ("success", "success", "cancelled", "failure"),
++    ("success", "success", "", "failure"),
++    ("success", "", "success", "failure"),
++    ("", "success", "success", "failure"),
++    ("success", "success", "Success", "failure"),  # exact match only
++]
++
++
++@_NEEDS_BASH
++@pytest.mark.parametrize("python", PYTHONS)
++@pytest.mark.parametrize("job_status,suite,gate_outcome,expected", RECORDER_CASES)
++def test_ci_recorder_emits_exactly_one_own_receipt(
++    tmp_path: Path, python: str, job_status: str, suite: str, gate_outcome: str, expected: str
++) -> None:
++    rc, lines = _recorder(tmp_path, "rec", python, job_status, suite, gate_outcome)
++    assert rc == 0
++    assert lines == [f"{RECEIPTS[python]}={expected}"]  # one line, only this interpreter's key
++
++
++@_NEEDS_BASH
++@pytest.mark.parametrize("python", ["3.13", "3.1", "", "3.11 "])
++def test_ci_recorder_records_nothing_for_an_unexpected_python(tmp_path: Path, python: str) -> None:
++    rc, lines = _recorder(tmp_path, "rec", python, "success", "success", "success")
++    assert rc != 0 and lines == []
++
++
++@_NEEDS_BASH
++@pytest.mark.parametrize(
++    "name,output,rc,accepted",
++    [
++        ("clean", f"{OK_SUMMARY}\n", 0, True),
++        ("listed-known-failure-exit-1", None, 1, True),  # the existing gate accepts it: receipt must stay success
++        ("listed-known-failure-exit-2", None, 2, False),
++        ("unlisted-failure", _failed("tests/test_new.py::test_x") + "1 failed, 1787 passed in 1.0s\n", 1, False),
++        ("collection-error", "ERROR collecting tests/a.py\n1 error in 0.1s\n", 2, False),
++        ("internalerror", "INTERNALERROR> boom\n", 3, False),
++        ("nothing-collected", "no tests ran in 0.01s\n", 5, False),
++        ("killed", "....\n", 137, False),
++        ("no-pytest", "bash: pytest: command not found\n", 127, False),
++        ("segfault-clean-output", f"{OK_SUMMARY}\n", 139, False),
++    ],
++)
++def test_ci_receipt_agrees_with_the_existing_gate_on_the_real_steps(
++    tmp_path: Path, name: str, output: str | None, rc: int, accepted: bool
++) -> None:
++    if output is None:  # a real entry of the committed known-failure list (not hard-coded, not modified)
++        entry = sorted(gate.parse_allowlist(ALLOWLIST_FILE.read_bytes().decode("utf-8")))[0]
++        output = _failed(entry) + "1 failed, 1787 passed in 1.0s\n"
++    (tmp_path / "steps").mkdir()
++    rc1, rc2 = _run_real_steps(tmp_path / "steps", output, rc)
++    assert (rc1 == 0 and rc2 == 0) is accepted  # the existing gate's own verdict, unchanged
++    # GitHub semantics for the recorder inputs: the gate is skipped when the suite step failed
++    suite = "success" if rc1 == 0 else "failure"
++    gate_outcome = "skipped" if rc1 != 0 else ("success" if rc2 == 0 else "failure")
++    job_status = "success" if rc1 == 0 and rc2 == 0 else "failure"
++    for python in PYTHONS:
++        code, lines = _recorder(tmp_path, f"rec{python}", python, job_status, suite, gate_outcome)
++        assert code == 0 and lines == [f"{RECEIPTS[python]}={'success' if accepted else 'failure'}"]
++
++
++# ------------------------------------------------------------------ aggregate-gate behaviour
++
++AGGREGATE_CASES = [
++    ("success", "success", "success", True),
++    ("failure", "success", "success", False),
++    ("cancelled", "success", "success", False),
++    ("success", "failure", "success", False),
++    ("success", "success", "failure", False),
++    ("success", "", "success", False),
++    ("success", "success", "", False),
++    ("success", "cancelled", "success", False),
++    ("success", "skipped", "success", False),
++    ("success", "unexpected", "success", False),
++    ("success", "", "", False),  # a green matrix summary with no receipts at all
++    ("success", "success", "cancelled", False),
++    ("skipped", "success", "success", False),
++    ("", "success", "success", False),
++    ("success", "Success", "success", False),
++    ("success", "success", "success ", False),
++]
++
++
++@_NEEDS_BASH
++@pytest.mark.parametrize("matrix,r311,r312,passes", AGGREGATE_CASES)
++def test_ci_aggregate_passes_only_when_matrix_and_both_receipts_are_exactly_success(
++    tmp_path: Path, matrix: str, r311: str, r312: str, passes: bool
++) -> None:
++    assert _aggregate_passes(tmp_path, "agg", matrix, r311, r312) is passes
++
++
++@_NEEDS_BASH
++def test_ci_two_leg_model_requires_both_independent_receipts_in_any_order(tmp_path: Path) -> None:
++    """Model (not GitHub): job outputs of all legs are combined; empty values never overwrite a populated one."""
++
++    def leg(python: str, suite: str, gate_outcome: str, job_status: str) -> dict[str, str]:
++        _, lines = _recorder(tmp_path, f"leg{python}{suite}{gate_outcome}{job_status}", python, job_status, suite, gate_outcome)
++        return dict(ln.split("=", 1) for ln in lines)
++
++    def combine(*legs: dict[str, str]) -> dict[str, str]:
++        merged: dict[str, str] = {}
++        for out in legs:
++            merged.update({k: v for k, v in out.items() if v})
++        return merged
++
++    ok311, ok312 = leg("3.11", "success", "success", "success"), leg("3.12", "success", "success", "success")
++    bad311 = leg("3.11", "success", "failure", "failure")
++    for i, legs in enumerate(((ok311, ok312), (ok312, ok311))):  # execution order is not guaranteed
++        merged = combine(*legs)
++        assert _aggregate_passes(tmp_path, f"m1-{i}", "success", merged.get("python_311_result", ""), merged.get("python_312_result", ""))
++    merged = combine(bad311, ok312)  # failed 3.11 leg: matrix result is failure, receipt is non-success
++    assert not _aggregate_passes(tmp_path, "m2", "failure", merged.get("python_311_result", ""), merged.get("python_312_result", ""))
++    # reported GitHub anomaly: matrix result "success" although the 3.11 leg never ran (no receipt at all)
++    merged = combine(ok312)
++    assert not _aggregate_passes(tmp_path, "m3", "success", merged.get("python_311_result", ""), merged.get("python_312_result", ""))
