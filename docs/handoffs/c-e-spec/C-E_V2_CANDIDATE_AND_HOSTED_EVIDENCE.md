@@ -1,6 +1,6 @@
 # C-e v2 — corrected candidate (independent completion receipts) and hosted evidence
 
-Status: **IMPLEMENTED and VERIFIED (local + hosted, scope below) on draft PR #122. NOT MERGED. Merge needs a separate owner decision.** C-e is not declared accepted.
+Status: **MERGED** (squash, owner-approved) into `main` as `e08f77e8f138f50d265a74ed4cc0157ad4cc2102` on 2026-12-02; VERIFIED local + hosted on PR #122 and by the post-merge CI run on `main` (section 9). The merge is the owner's decision ("You can merge"); residual evidence gaps (section 7) were accepted with it.
 
 Governing inputs: `C-E_BASELINE_DECISION_VERBATIM.md` (re-freeze) and `C-E_V2_CORRECTIVE_ASSIGNMENT_VERBATIM.md` (this assignment). Evidence tags: [FACT] observed directly, [API] read from the GitHub API, [INFER] inferred from a passing step.
 
@@ -57,3 +57,10 @@ Commits: candidate `54cfb665a3db8a1515a6a18a9e8cb55699d6e2f2` (tree `813e02ad671
 ## 8. Handling notes
 - The push credential came from the owner's preferences field; it was used transiently through a one-off `http.extraheader` (never written to `.git/config`; verified after each push) and is not reproduced anywhere in the repository. It sits in plaintext in the preferences field — **rotate it**.
 - One slip, harmless: the first commit attempt forgot `git add`, so the PR branch briefly pointed at `main`'s own commit (`cc446f8`) before the real commit was pushed (fast-forward).
+
+## 9. Merge (version 5)
+- Owner approval: "You can merge" (after an independent review was pasted; its claims were re-verified read-only first: ahead 3 / behind 0, three unsigned commits with `required_signatures: false`, no rulesets, required reviews or CODEOWNERS, `enforce_admins: true`, squash allowed).
+- Actions: PR retitled and its body rewritten (evidence complete; the do-not-merge text removed), marked ready, **squash-merged** pinned to head `c5d8a71260526f570fa193096c340680c3a1e4eb` with an explicit commit message (the E5 experiment commit `abc748fa` and its revert stay in the PR history only).
+- Result [FACT, `git`]: `main` = `e08f77e8f138f50d265a74ed4cc0157ad4cc2102`, parent `cc446f87e72d5f8277da3c293a88ee79a7e872bd`, tree `813e02ad671d21595f575558b85b6cc816882213` (identical to the PR's final tree); changed files `.github/workflows/ci.yml` (`eca71c50…`) and `tests/test_ci_test_gate.py` (`9413c633…`) only; gate, allowlist, requirements and pyproject blobs unchanged.
+- Post-merge CI [API]: push-triggered run `46868405540` on `e08f77e8…` — `tests (3.11)`, `tests (3.12)`, aggregate `tests`, `drift-and-ownership`, `token-acl-windows` all success.
+- Not done (by design): branch `ci/c-e-matrix-completion-receipts-dec2026` not deleted; no setting, ruleset, branch protection or other PR touched. The token still needs rotating.
