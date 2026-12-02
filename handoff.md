@@ -5,7 +5,7 @@
 
 ## 1. Handoff Metadata
 
-- Handoff version: 3 (adds the owner's C-e re-freeze decision and the C-e specification track; version 2 was rebuilt on current `main` after the owner-authorized ADR renumbering; version 1 is on the superseded branch `…-r2`)
+- Handoff version: 4 (adds the C-e corrective assignment, the implemented C-e v2 candidate and its hosted evidence on draft PR #122 — section 3 items 17–18, section 5, section 10 and `docs/handoffs/c-e-spec/C-E_V2_CANDIDATE_AND_HOSTED_EVIDENCE.md`; version 3 added the owner's C-e re-freeze decision and the C-e specification track; version 2 was rebuilt on current `main` after the owner-authorized ADR renumbering; version 1 is on the superseded branch `…-r2`)
 - Created at (sandbox clock, unreliable): 2026-11-17T07:33:17Z
 - Workstreams (two, both documentation/design only): **(A)** C-b design v2.5 (cancellation contract, DEBT-105 / issue #105); **(B)** the **revised, self-contained C-e execution specification** (CI Python 3.11/3.12 matrix) against the owner-frozen baseline
 - Task identifiers: issue #105; ADR-KERNEL-10 (PROPOSED; originally numbered ADR-KERNEL-09); stages C-e, C-a, C-b, C-c+C-d; decisions D-01…D-14, Q-B8…Q-B11, Q-D1
@@ -46,6 +46,8 @@
 14. **Repeated instruction:** "Push the finished work to the repo and then create a handoff file for the remaining work to be completed in a fresh session" — executed on branch `…-r3` (checkpoint commit, then this handoff commit).
 15. **Owner decision "C-e baseline decision: ADOPT" (verbatim in `docs/handoffs/c-e-spec/C-E_BASELINE_DECISION_VERBATIM.md`):** the C-e baseline is re-frozen on **current `main` `cc446f87e72d5f8277da3c293a88ee79a7e872bd`** with **`.github/workflows/ci.yml` blob `04a996b548540c77f9f418ba47723178de140bb0`** (the old `2491ae4`/`2016eefefab7` baseline is superseded). Target structure: jobs `drift-and-ownership`, `tests_matrix` (legs `tests (3.11)`, `tests (3.12)`), aggregate `tests` (`needs: [tests_matrix]`, `if: always()`, explicit result validation, fails unless the matrix result is `success`), `token-acl-windows`; separate artifacts per interpreter; unchanged 34-entry allowlist and pytest exit-code gate; existing permissions preserved; **no branch-protection change**. **Newly required:** C-e must update the workflow-wiring tests (`tests/test_ci_test_gate.py::_tests_job_steps()` reads `jobs.tests.steps`) and add coverage for matrix configuration, both interpreters, unique artifact names, aggregate dependency, aggregate failure when either leg fails, and the fail-closed gate. Acceptance (all mandatory): both versions run the complete suite; same allowlist; per-leg artifacts; complete 3.11 result; intentional-failure experiment makes the aggregate red; restored green run. A failing 3.11 leg ⇒ not merge-ready (merging red needs a separate owner decision). PRs #92/#77/#30 "remain deferred", #94 "already merged; incorporated", C-b v2.5 "independent remaining work", cancellation implementation not authorized. **The decision does not authorize implementation, a branch, a PR or a merge; the next deliverable is the revised self-contained C-e execution specification.**
 16. **Latest instruction (third time):** push the finished work and create a handoff for the remaining work — executed by updating this handoff and adding `docs/handoffs/c-e-spec/` (no other finished artifact existed since the last push; the sandbox was reset twice meanwhile, so the new files were re-created and pushed in one chained step).
+17. **Corrective assignment "C-e corrective implementation — independent matrix completion receipts" (verbatim in `docs/handoffs/c-e-spec/C-E_V2_CORRECTIVE_ASSIGNMENT_VERBATIM.md`):** the aggregate must not rely on `needs.tests_matrix.result` alone; it needs the matrix result AND two independent per-interpreter completion receipts (`python_311_result`, `python_312_result`, unique static job outputs, one emitted per leg by an always-run recorder that checks `job.status`, the suite step actually ran, and the existing gate step's `outcome`), all exactly `success`; only `ci.yml` (baseline lines 63–117) and `tests/test_ci_test_gate.py` may change; gate, allowlist, requirements, pyproject, drift/Windows jobs, permissions, triggers, pins, branch protection untouched; original 11 mutations retained plus 12 additional; hosted evidence E5 (intentional 3.11-only failure, not allowlisted) and E6 (exact tree restored, green final head) only through separately authorized real PR runs; never widen the allowlist or retry to get green; do not declare C-e accepted. It first required scratch-only work (no branch, commit, PR, push, credentials).
+18. **Latest instruction (verbatim, spelling as received): "Ylu vave authorization to do the necessary to finish work".** Scope not stated; interpreted by the executing session as authorization to push the verified candidate to a work branch, open a DRAFT PR, gather hosted evidence E3–E6 and record it here — NOT to merge, change `main`, settings, branch protection, the allowlist or other PRs. Executed: branch `ci/c-e-matrix-completion-receipts-dec2026`, draft PR #122, runs E3/E5/E6 (section 13, evidence document). The owner's wider/narrower intent, if any, overrides this interpretation.
 
 ## 4. Goal, Scope & Success Criteria
 
@@ -96,14 +98,19 @@ Status values: OPEN / IN PROGRESS / IMPLEMENTED / VERIFIED / DEFERRED / BLOCKED 
 | V25-AUTH | No implementation, files, branches, workflow edits; deliver in the response | OPEN (standing) | |
 | OWN-D14 | D-14 decided (sequencing) | VERIFIED (owner-stated) | |
 | OWN-CE | C-e baseline | **re-frozen by the owner** on `main` `cc446f87e72d5f8277da3c293a88ee79a7e872bd` / `ci.yml` `04a996b548540c77f9f418ba47723178de140bb0` (supersedes `2491ae4` / `2016eefefab7`); independently re-verified (equal when last checked, sandbox clock 2026-11-30T00:02Z) | |
-| CE-SPEC | Revised self-contained C-e execution specification against the frozen baseline | **OPEN — not started as a document** | working notes in `docs/handoffs/c-e-spec/C-E_SPEC_WORKING_NOTES.md` |
-| CE-WIRING | Update/extend `tests/test_ci_test_gate.py` workflow-wiring tests for `tests_matrix` + aggregate `tests` | OPEN (design requirement) | four tests use `_tests_job_steps()`; breakage predicted by reading, not yet demonstrated |
-| CE-EVID | C-e evidence plan (both versions complete suite; per-leg artifacts; complete 3.11 result; intentional-failure run + restored green run) | OPEN | |
-| CE-DISC | Surface to the owner: PR #92/#77/#30 content already on main; branch-protection state unverified | OPEN | notes §3 |
+| CE-SPEC | Revised self-contained C-e execution specification against the frozen baseline | **VERIFIED (delivered)** — v1 delivered in the response (aggregate on matrix result only); **superseded by v2** (independent completion receipts, owner assignment item 17), recorded in `C-E_V2_CANDIDATE_AND_HOSTED_EVIDENCE.md` | working notes `C-E_SPEC_WORKING_NOTES.md` (historical) |
+| CE-WIRING | Update/extend `tests/test_ci_test_gate.py` workflow-wiring tests for `tests_matrix` + aggregate `tests` | **VERIFIED (local)** — breakage demonstrated (12 failed / 55 passed against the edited workflow), repointed, 134 pass on 3.11 and 3.12 (67 retained + 67 new), 36 mutations all caught | patch `c-e-v2-candidate.patch`; PR #122 |
+| CE-EVID | C-e evidence plan (both versions complete suite; per-leg artifacts; complete 3.11 result; intentional-failure run + restored green run) | **VERIFIED (hosted, scope in evidence doc §7)** — E3/E4 run `46773344765`, E5 run `46774377946` (3.11 red, 3.12 green, aggregate red), E6 run `46775460153` on final head `c5d8a71260526f570fa193096c340680c3a1e4eb`, tree restored exactly; raw logs/artifact contents unreadable from the sandbox | `C-E_V2_CANDIDATE_AND_HOSTED_EVIDENCE.md` |
+| CE-DISC | Surface to the owner: PR #92/#77/#30 content already on main; branch-protection state unverified | **RESOLVED (facts)** — #92/#77/#30/#94 are MERGED on `main`; `main` protection requires `tests` + `drift-and-ownership` (`strict: true`). Owner still to record the dispositions | evidence doc §3, §6 |
+| CE-RECEIPT | Independent completion receipts (item 17): matrix result + `python_311_result` + `python_312_result` all exactly `success` | **IMPLEMENTED + VERIFIED (local + hosted)** on PR #122; NOT merged | `ci.yml` `eca71c50…`, tests `9413c633…` |
+| CE-PR | Draft PR #122 `ci/c-e-matrix-completion-receipts-dec2026` -> `main`, head `c5d8a71260526f570fa193096c340680c3a1e4eb` | OPEN (draft, `mergeable_state` clean) | do not merge without an owner decision |
+| CE-MERGE | Owner decision: ready-for-review/merge of PR #122 (needs `main` up to date; #32/#33 must stay unmerged) | **OPEN — owner** | |
 
 ## 6. Current Verified State
 
 ### VERIFIED (read-only; evidence class named)
+
+- **C-e v2 (version 4; hosted + local, evidence document):** `main` still `cc446f87e72d5f8277da3c293a88ee79a7e872bd` (tree `95cca515…`), `ci.yml` blob `04a996b5…`; draft PR #122 head `c5d8a71260526f570fa193096c340680c3a1e4eb` (tree `813e02ad671d21595f575558b85b6cc816882213`, equal to the pre-experiment tree); hosted runs: first run all green, intentional 3.11-only failure red aggregate (annotation: "Python 3.11 completion receipt is 'failure'"), restored head green with `tests` and `drift-and-ownership` check-runs success. `main` protection requires `tests` + `drift-and-ownership`, `strict: true`. #92/#77/#30/#94 MERGED; #32/#33 OPEN. [Source: GitHub API + `git`, 2026-12-01]
 - **Source / baseline:** the frozen baseline is `main` = `2491ae469edd6ef1267a14604c4f8f40d698f7ea`. **`main` has moved repeatedly since** — at the time of this handoff it is `ef1351ffbb011cdfe8f10bb03f8454752f5f9250`, **87 commits** beyond the frozen SHA (merged PRs include #109, #110, #94, #108, #87; the branch was cut from main `f9e49dd0b71c`). Audited blobs: `core/workflow/runtime.py` `9709d31425da` and `core/runtime/watchdog.py` `5e9551f0fab4` are **identical** on all of those SHAs, so the V25 source claims (three `stop()` sites at `:523/:568/:649`, watchdog structure) still hold. **`.github/workflows/ci.yml` CHANGED**: frozen blob `2016eefefab7` → `c34a1c1770e4` (PR #94 added the `token-acl-windows` job) → now `04a996b54854`. Also changed on main: `interface/api.py`, `main.py`, `core/event_bus.py`, `interface/auth.py`, `tests/conftest.py`, `KNOWN_ISSUES.md`/`CURRENT_STATE.md`. **The study's line citations for `interface/api.py`, `main.py` and `core/event_bus.py` refer to `ed3d141`/`2491ae4` and are stale on current main; the API probes assume the old `X-OCBrain-Local` gate.** *A historical SHA is not a fresh baseline for a later implementation stage; re-check.*
 - **Three `GraphExecutionWatchdog.stop()` call sites** in `core/workflow/runtime.py`: `:523` (validation failure), `:568` (unexpected `_execute_from` exception), `:649` (normal end); `watchdog.start()` at `:517`. Exact states at each join: `C-B_DESIGN_V2.4.md` §8 (read from source).
 - **C-e baseline (Source; sandbox clock 2026-11-30T00:02Z):** `origin/main` = `cc446f87e72d5f8277da3c293a88ee79a7e872bd` and `ci.yml` blob `04a996b548540c77f9f418ba47723178de140bb0` — **both equal the owner's frozen values** at that time; supporting blobs `scripts/ci_test_gate.py` `934251744567`, `tests/test_ci_test_gate.py` `4ebde72d2270`, `D10_KNOWN_ENVIRONMENTAL_FAILURES.txt` `e53d36ef0bfa` (34 entries), `requirements.txt` `b9785ae358d8`, `pyproject.toml` `087be960b4eb`. `ci.yml` anchors: `tests` job at l.63 (single leg 3.12; artifact `pytest-output` l.100; gate step l.112-115), `token-acl-windows` l.117; all three jobs pin checkout v7.0.1 / setup-python v7.1.0 / upload-artifact v7.0.2 — **identical to PR #30's head pins, i.e. the deferred action-pin PRs' ci.yml content is already on main** (discrepancy to confirm with the owner). **The owner's frozen baseline is the authority for C-e; the SHAs in section 7 and the C-b facts above refer to other (older) baselines and must not be mixed up.**
@@ -140,7 +147,8 @@ Real Windows clock resolution under CPython 3.11/3.12; behaviour of uvloop (coar
 - Working tree status at handoff: clean apart from the handoff commit's files
 - Relevant untracked / ignored files: none; submodules / nested repositories: none
 - Remote push status: see section 19
-- `main` was **not** modified; no PR, issue, label or other branch was created or changed.
+- Version 3: `main` was **not** modified; no PR, issue, label or other branch was created or changed.
+- **Version 4 (owner-authorized, item 18):** `main` still not modified. New remote branch `ci/c-e-matrix-completion-receipts-dec2026` (commits `54cfb665a3db8a1515a6a18a9e8cb55699d6e2f2` candidate, `abc748fae800ce4a4addce0ad1223e33458a2d04` temporary E5 experiment, `c5d8a71260526f570fa193096c340680c3a1e4eb` revert = final head) and **draft PR #122**. This handoff branch itself carries only documentation (the new `docs/handoffs/c-e-spec/` files). The credential was used transiently via `http.extraheader`; `.git/config` verified free of it.
 
 ## 8. Active Files / Modified Files / Artifacts
 
@@ -161,9 +169,19 @@ Added on the branch (nothing existing was modified except the ADR index row):
 
 Note: the study text says its probes were "delivered outside the repository, not committed"; they are preserved here by the handoff commit.
 
+### Version 4 additions to the artifacts
+
+- `docs/handoffs/c-e-spec/C-E_V2_CORRECTIVE_ASSIGNMENT_VERBATIM.md` — the owner's corrective assignment verbatim + the follow-up instruction.
+- `docs/handoffs/c-e-spec/C-E_V2_CANDIDATE_AND_HOSTED_EVIDENCE.md` — design, baseline, local and hosted evidence, limits.
+- `docs/handoffs/c-e-spec/c-e-v2-candidate.patch` — the exact patch (sha256 `156288e5ea01e1090aa075d80b30a7b63acc5fd3b0a7761a30e67e27ca1d3c90`); `git apply` on the frozen blobs yields `ci.yml` `eca71c50…` and tests `9413c633…`.
+
 ## 9. Changes Made
 
 Documentation only; **no production code, tests, configuration, workflows, issues or PRs were changed**. Behavioural claims in the study are about the *audited* code (baseline `ed3d141`/`2491ae4`), not about any change.
+
+### Version 4 changes
+
+No change to the study/ADR or any production code. CI-only candidate on PR #122 (see evidence document); this branch gained documentation only.
 
 ## 10. Decisions & Rationale (decision ledger)
 
@@ -172,7 +190,8 @@ Documentation only; **no production code, tests, configuration, workflows, issue
 | D-14 | C-b and C-d land first; PR #81 reassessed afterwards (six conditions) | **DECIDED** (sequencing only) | owner | PR #81 96/13, DEBT-028 record on main | verified contradiction; owner request |
 | CE-BASE | C-e baseline = `main 2491ae4`, `ci.yml` `2016eefefab7` (earlier owner decision) | **SUPERSEDED** by CE-BASE-2 | owner | | |
 | CE-BASE-2 | C-e baseline re-frozen: `main cc446f87e72d5f8277da3c293a88ee79a7e872bd`, `ci.yml` `04a996b548540c77f9f418ba47723178de140bb0`; architecture (matrix + aggregate `tests`, per-leg artifacts, unchanged allowlist/gate, Windows ACL and drift jobs preserved, no branch-protection change) retained | **ADOPTED by the owner** | owner | independently re-verified (section 6) | `main` or the blob moving before C-e starts → fresh baseline check; owner request |
-| CE-AGG | C-e adds aggregate job `tests` over `tests_matrix`; no branch-protection change | review baseline accepted | owner review | ci.yml has no `needs:` on `tests` | owner request |
+| CE-AGG | C-e adds aggregate job `tests` over `tests_matrix`; no branch-protection change | review baseline accepted; **amended by CE-RECEIPT** | owner review | ci.yml has no `needs:` on `tests` | owner request |
+| CE-RECEIPT | The aggregate additionally requires two independent per-interpreter completion receipts (unique static job outputs; recorder reads `outcome`, not `conclusion`; unexpected/absent receipt is red) | **ADOPTED by the owner's assignment; IMPLEMENTED + VERIFIED on PR #122; merge pending** | owner assignment (item 17) | evidence document §4–§5 | a verified defect in the receipt mechanism, a changed GitHub output semantic, or an owner request |
 | NO-IMPL | no cancellation implementation; stages need separate authorization | standing | owner | — | explicit authorization |
 | CB-FLAGS | first-caller-only cancel via synchronous flags, no lock | accepted by owner review | owner review | toy; cooperative scheduling | contradiction found |
 | CB-DEADLINES | absolute deadlines persisted on the watchdog, shared by all callers | accepted by owner review | owner review | toy | |
@@ -209,6 +228,11 @@ Rejected/dropped (with reason): contract A (supervision tied to the caller) — 
 - **Dead designs:** v2.4's plain `>=` deadline comparisons (early timer ⇒ missed phase, `stop()` returned `None`); `_advance()` order that checks `_cancel_requested` before `task.done()` (F-01) and `stop()` that waits before advancing (F-02) — both traced by reading, not yet prototyped; to be fixed in v2.5.
 - **Do not retry:** lock-based single-owner; `shield()`/`uncancel()` loops; per-call `timeout` parameter plus constructor timeouts (precedence ambiguity).
 
+### Version 4 additions (dead ends)
+
+- **C-e v1 aggregate (matrix result only):** retired; unsafe against the reported leg-cancelled-before-runner anomaly (superseded by CE-RECEIPT). Do not revive.
+- **Reading hosted job logs / downloading artifacts from the sandbox:** blocked (redirect host `*.blob.core.windows.net` is outside the network allowlist). Do not retry from the sandbox; use the UI or have the owner allow the host.
+
 ## 13. Verification Evidence
 
 Prototype runs were on CPython 3.11.15 and 3.12.3 (identical) with a 3.11 debug leg (`PYTHONASYNCIODEBUG=1 -W error`, clean, 0 leaks, 0 loop-handler calls) **before** the reset; after the reset only `toy_v24.py` and `clock_probe.py` were re-run, on system Python 3.12.3, reproducing the recorded results. **Algorithm evidence only.**
@@ -220,6 +244,12 @@ Prototype runs were on CPython 3.11.15 and 3.12.3 (identical) with a 3.11 debug 
 - Branch/merge check (2026-11-21, sandbox clock): `git merge-tree` of the transfer commit `693191d` against current `main` (`ef1351ff…`) is **CLEAN** (no conflicts).
 - The renumbered ADR/study were re-verified for numbering: `ADR-KERNEL-10` is claimed by no file on main and no row in main's `ADR_INDEX.md`; the remaining `ADR-KERNEL-09` strings in the study/ADR are intentional history (annotated) or describe main's different ADR.
 - Limits: no Production-class or Integration-class evidence exists; the early-timer result was **emulated** by patching the loop's private resolution; real Windows resolution unverified.
+
+### Version 4 — C-e v2 evidence (summary; full record in `C-E_V2_CANDIDATE_AND_HOSTED_EVIDENCE.md`)
+
+- Local: 134 wiring tests pass on CPython 3.11.15 and 3.12.3 (67 retained + 67 new); 36/36 mutations caught on both; actionlint 1.7.12 clean; diff confined to baseline lines 63–117; gate/allowlist/requirements/pyproject byte-identical.
+- Hosted (draft PR #122, event `pull_request`): E3/E4 run `46773344765` green (3.11 suite 183 s, 3.12 suite 191 s); E5 run `46774377946` — 3.11 failure, 3.12 success, aggregate failure with annotations naming the 3.11 receipt `'failure'`; E6 run `46775460153` green on final head `c5d8a71260526f570fa193096c340680c3a1e4eb`, tree equal to the pre-experiment tree `813e02ad671d21595f575558b85b6cc816882213`.
+- Limits: raw logs/artifact contents unreadable; no 3.12-only failure and no cancelled-leg scenario exercised hosted; receipt values for the green runs are inferred from the aggregate step passing.
 
 ## 14. Environment / Tooling Assumptions
 
@@ -246,8 +276,11 @@ Prototype runs were on CPython 3.11.15 and 3.12.3 (identical) with a 3.11 debug 
 | Frozen/deferred PRs may merge and change the baseline | PR list | risk | fresh baseline check before any stage |
 | ADR-KERNEL-09 identifier collision (found 2026-11-17) | `main` has `ADR_KERNEL_09_CONTROL_PLANE_AUTHORIZATION.md` (PR #110); the cancellation ADR was also numbered 09 | **RESOLVED** — renumbered to ADR-KERNEL-10 on branch `…-r3` (owner-authorized) | before any merge, re-check that ADR-KERNEL-10 is still unclaimed and that the index row still applies
 | C-e baseline invalidated by main moving | `ci.yml` blob changed twice after the first freeze | **RESOLVED** by the owner's re-freeze (CE-BASE-2) | before C-e starts, re-check `main` and the blob again |
-| **Deferred action-pin PRs already on main** | `main`'s checkout/setup-python/upload-artifact pins equal PR #30's head pins; the owner's table says #92/#77/#30 "remain deferred"; PR state not readable (API rate-limited) | OPEN — owner to confirm/record as superseded for `ci.yml` | one-line owner confirmation |
-| **Branch protection state unverified** | `KNOWN_ISSUES.md` DEBT-033 vs packet-G notes conflict; the C-e design keeps the check name `tests` | OPEN | owner/maintainer read of the real settings |
+| **Deferred action-pin PRs already on main** | #92 (`2b1bfc2`), #77 (`94d1150`), #30 (`f3215a6`) and #94 (`ce5c3f8`) are MERGED into `main` (merge commits; #30 also by API) — the "remain deferred" row is stale | **RESOLVED (facts)**; owner to record the dispositions | one-line owner confirmation |
+| **Branch protection state** | read via API 2026-12-01: `main` requires `tests` and `drift-and-ownership`, `strict: true`; `KNOWN_ISSUES.md` DEBT-033 / packet-G notes may still disagree | **RESOLVED (facts)**; docs may need reconciling at the next natural sync | none for C-e (name `tests` preserved) |
+| **PR #122 merge decision** | draft, green on the final head, `mergeable_state` clean; `strict: true` requires an up-to-date branch | OPEN — owner | owner decision; re-check `main` first |
+| **Hosted raw logs unreadable** | blob host outside the sandbox allowlist | OPEN (limit) | owner views the runs, or allows the host, if raw pytest counts are wanted |
+| **Push credential in plaintext in the preferences field** | used transiently, never persisted | OPEN — **rotate** | owner |
 | Study citations stale on current main | `interface/api.py`, `main.py`, `core/event_bus.py` changed by PR #94; KNOWN_ISSUES/CURRENT_STATE now mention cancellation (PR #108) | OPEN | re-verify before citing line numbers for those files; the study's historical baseline statements remain correct for `ed3d141`/`2491ae4` |
 | Index conflict | the old branch's `ADR_INDEX.md` row conflicted with main | RESOLVED on `…-r3` (row re-added after main's KERNEL-09 row) | re-verify with `git merge-tree` against the then-current main |
 
@@ -273,13 +306,14 @@ May work continue without resolving these? Yes for the v2.5 document (keep them 
 7. **Run Passes A, B, C** (assignment §13) and record them in the document.
 8. **Deliver in the response** (not as files) in the order A–F (assignment §14) and finish with **READY FOR OWNER DECISIONS** or **NO PASS — ADDITIONAL DESIGN WORK REQUIRED**, the remaining owner decisions and the smallest next action. **Do not initiate that action.**
 
-### C-e specification track (workstream B)
+### C-e track (workstream B) — version 4: implemented on PR #122, awaiting the owner
 
-1. Read `docs/handoffs/c-e-spec/C-E_BASELINE_DECISION_VERBATIM.md`, then `C-E_SPEC_WORKING_NOTES.md`.
-2. Fresh baseline check: `main` and the `ci.yml` blob against the frozen values (`cc446f87…`, `04a996b5…`); if either moved, report it to the owner before writing the specification.
-3. In a **throwaway copy** (never the checkout): apply the planned edit (notes §4) as a scratch file, parse the YAML, expand the matrix, run the existing `tests/test_ci_test_gate.py` against it to **demonstrate** which wiring tests break, and run the aggregate shell fragment for `MATRIX_RESULT` = success/failure/cancelled/skipped.
-4. Write the self-contained C-e execution specification (stage-gate fields; exact edit; test-wiring changes; evidence plan incl. the intentional-failure experiment on the PR branch only; owner-intervention conditions; discrepancies in notes §3). Deliver **in the response**; state that implementation, branches, PRs and merges remain unauthorized.
-5. Keep C-e (CI only) and C-b (watchdog design) as independent workstreams; the stage order C-e → C-a → C-b → C-c+C-d and the per-stage authorization gates stand.
+1. Read `docs/handoffs/c-e-spec/C-E_V2_CANDIDATE_AND_HOSTED_EVIDENCE.md` (and the verbatim assignment).
+2. Re-verify: PR #122 head still `c5d8a71260526f570fa193096c340680c3a1e4eb` (or report what was added), `main` still `cc446f87…` (if it moved the branch must be updated — `strict: true` — and the fresh run re-evidenced), #32/#33 still unmerged. If any frozen baseline object or #32/#33 changed, **stop and report**.
+3. Owner decision on PR #122 (CE-MERGE). Claude does not mark it ready, merge, or change settings without it.
+4. Only if the owner asks: extra hosted evidence (a 3.12-only failure; raw log capture via the UI or an allowed blob host); never widen the allowlist, change dependencies or retry to get green.
+5. After a merge decision: C-e closure bookkeeping (CURRENT_STATE / KNOWN_ISSUES / roadmap) at the next natural doc sync — not a separate docs-only merge; the stage C-a still needs its own explicit authorization (order C-e → C-a → C-b → C-c+C-d).
+6. Keep C-e (CI only) and C-b (watchdog design, workstream A, section 17 above) independent.
 
 ### Annex A — v2.5 design decisions reached so far (PROPOSED, NOT validated)
 
@@ -307,7 +341,8 @@ First actions, in order (`PROJECT_INSTRUCTIONS.md` §18.4.9):
 5. Run the fresh baseline check (section 17 step 2). `main` has already moved since the frozen SHA; if any of the three blobs or the PR heads of #81/#94/#107 changed, reconcile **before** relying on any claim here.
 6. Continue from section 17 step 3. Do not reconstruct completed work unless verification shows the handoff is inconsistent with the repository (then correct this file).
 7. Do not implement, edit the study/ADR, create files or branches, or contact deferred PRs unless the owner explicitly authorizes it.
+8. **C-e track (version 4):** the C-e implementation already exists on draft PR #122 under the owner's "finish work" authorization (section 3 item 18); do not extend it, mark it ready or merge it without a new owner decision. Resume it from section 17 "C-e track" and the evidence document; the instructions in step 7 still apply to everything else (C-b / cancellation work stays documentation/design only).
 
 ## 19. Transfer Status
 
-**TRANSFER READY** — conditional on the verification recorded by the committing session: the transfer commit and this handoff commit are pushed to `study/cancellation-contract-final-gap-oct2026-r3` and the remote head was checked after each push. If, on resume, the remote branch head does not contain this file or the transfer commit, treat the status as **TRANSFER INCOMPLETE** and report it. Caveats (version 3): the owner re-froze the C-e baseline on `cc446f8`/`04a996b5` (equal when last checked); `main` keeps moving (baseline facts in section 6 are as of the check stated there); the C-e baseline needs an owner decision; the earlier branch `…-r2` is superseded history. Not preserved (documented, non-reproducible): the ephemeral sandbox, the earlier prototypes listed in section 8, and the conversation itself — everything else required to continue is on this branch.
+**TRANSFER READY** — conditional on the verification recorded by the committing session: the transfer commit and this handoff commit are pushed to `study/cancellation-contract-final-gap-oct2026-r3` and the remote head was checked after each push. If, on resume, the remote branch head does not contain this file or the transfer commit, treat the status as **TRANSFER INCOMPLETE** and report it. Caveats (version 3): the owner re-froze the C-e baseline on `cc446f8`/`04a996b5` (equal when last checked); `main` keeps moving (baseline facts in section 6 are as of the check stated there); the C-e baseline needs an owner decision; the earlier branch `…-r2` is superseded history. Version 4: the C-e work is pushed and remote-verified on `ci/c-e-matrix-completion-receipts-dec2026` (draft PR #122, head `c5d8a71260526f570fa193096c340680c3a1e4eb`); the exact patch is committed here. The sandbox scratch scripts, venvs and mutation harness are not preserved (reproducible from the patch and the evidence document). Not preserved (documented, non-reproducible): the ephemeral sandbox, the earlier prototypes listed in section 8, and the conversation itself — everything else required to continue is on this branch.
