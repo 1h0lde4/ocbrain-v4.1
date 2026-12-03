@@ -89,6 +89,25 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Record the SQLite runtime this leg loads (print-only)
+        # Evidence only; it never gates and never fails the job. The G4 migration's support floor
+        # (SQLite >= 3.34.0, D-2) is a statement about the engine the interpreter actually loads, so
+        # the CI log records it per interpreter: Python version, sqlite3.sqlite_version,
+        # sqlite_source_id() and whether FTS5 is compiled in.
+        run: |
+          python - <<'PY'
+          import sqlite3
+          import sys
+          con = sqlite3.connect(":memory:")
+          fts5 = con.execute(
+              "SELECT count(*) FROM pragma_compile_options WHERE compile_options = 'ENABLE_FTS5'"
+          ).fetchone()[0]
+          print("python", sys.version.split()[0])
+          print("sqlite3.sqlite_version", sqlite3.sqlite_version)
+          print("sqlite_source_id()", con.execute("SELECT sqlite_source_id()").fetchone()[0])
+          print("FTS5 compiled in:", bool(fts5))
+          PY
+
       - name: Run test suite
         id: run_suite
         # This step records pytest's REAL exit code and never fails by itself;
