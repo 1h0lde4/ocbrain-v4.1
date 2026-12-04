@@ -1,0 +1,25 @@
+# Reproduction record — freeze register formal integrated candidate (Step 4)
+
+Status: documentation-only candidate published on branch `docs/freeze-register-final-candidate`, a child of the owner-selected base `a25f200d7c9fadd843d6b036b902c15b3a2f24e9`, for the final independent review. The review target is that branch's tip commit (its SHA is given in the hand-off message, because a file cannot contain its own commit hash); later changes must go to a new commit, not onto the reviewed SHA. It authorizes nothing: no merge, PR, implementation, ratification of criteria, defect closure, risk acceptance or freeze verdict. Author-run verification only; the final independent review is the last step before author-side work stops.
+
+**In this branch:** the register changed in place (same path as on the base), this record, and the patch as a separate artifact (`FREEZE_FORMAL_CANDIDATE_on_a25f200.patch`, same folder as this record). `git diff a25f200…<tip> -- "docs/Bugs Hunt & fix reports/FREEZE_REMEDIATION_REGISTER_NOV2026.md"` is expected to equal the patch file byte for byte.
+
+**Selected integration base (owner's selection):** `docs/freeze-blocker-debt-review-nov2026` @ `a25f200d7c9fadd843d6b036b902c15b3a2f24e9`, the branch tip when this was built. File: `docs/Bugs Hunt & fix reports/FREEZE_REMEDIATION_REGISTER_NOV2026.md`. Valid against this SHA only. `main` was `9e50e37fbdacaaab63988b87a07a1e74ab319ad4` when checked (18 commits after `cc446f8`: G4 memory work and CI changes, PRs #122, #124, #125); none of the files the added text cites (`scripts/check_drift.py`, `core/cognitive/learning.py`, `core/cognitive/compiler.py`) changed.
+
+| Artifact | SHA-256 | Git blob |
+|---|---|---|
+| Base register at `a25f200` | `f832b647f9fd4530212407b23b2b9c4c5cef5bff334d218e154b07bff0af5e06` | `f1b6c0712310566adb0b4b034dadd5393be3c6eb` |
+| `FREEZE_FORMAL_CANDIDATE_on_a25f200.patch` | `b7f8ac5ab094905d100864664036a3aebbbf96ea2e05c5a264d49871950adddb` | — |
+| `FREEZE_REMEDIATION_REGISTER_NOV2026_formal_candidate.md` | `5ad7c399abb8f33fd8c86f399ac320f5294fe4b6984c769b0d3d6145e25d098f` | `86977b6e47ac6a1c2639bffccdc670c2069cf598` |
+
+Both files end with a newline (8 hunks); a pasted copy without it will not apply as pasted or hash to these values.
+
+**What it contains (one file, 36 insertions, 16 deletions, 9 change blocks):** one §0 paragraph (states that the DEF-08 and DEF-13 criteria are clarified and expanded but remain PROPOSED); §1.3 closure preconditions and EVG closure references, now requiring the relationship type in the `H`/`P`/`V`/`C`/`S` vocabulary where the register records one and an explicit "no typed relationship is recorded" where it does not; §1.6 re-run provenance; §1.9 precedence and authority provenance; DEF-08 criteria (cell 3); DEF-13 criteria (cell 3, normative wording) and evidence row (cell 1); EVG-01 to EVG-09 Required-to-close cells (cell 3); C3 merge-base paragraph (states that `main` has since advanced).
+
+**Findings from the independent v5 review, as applied:** (1) §0 no longer says no acceptance criterion changed; (2) every EVG closure reference now states its relationship type or that none is typed in the register: only EVG-01 → DEF-15 is typed (`V`); for EVG-02/03, -04, -07, -08 and -09 the generator asserts that the related DEF row's dependency cell lists no typed link to the EVG row before the text says so; sibling and candidate relationships (EVG-05A–D, EVG-06) are stated as untyped.
+
+**Base-selection constraint honoured:** the base's EVG-04 requirement ("a measurement on a representative real workflow path … before and after any retention change (DEC-01)"), EVG-07's owner-statement requirement (DEC-07) and EVG-09's Gap field (with the DEF-06 per-request-size wording) are preserved byte for byte; the closure references are re-derived from `a25f200` (EVG-07 now records that the owner statement it requires is DEC-07's; EVG-04 records DEC-01 as the retention change to straddle, not a prerequisite). EV-39 and EV-40 mentions are unchanged (3 before, 3 after).
+
+**Executed checks (author-run, one environment):** disposable worktree at the full base SHA, clean; `git apply --check` OK; apply; byte-identical to the exported draft; reverse-apply OK. Against the base: all E, EV, ACC, DEC, DOC ids and all open questions identical (none added); DEC, ACC, E and DOC rows byte-identical; only DEF-08 and DEF-13 differ among B1 rows, in cell 3; every status column of all 16 DEF rows identical; EVG rows differ in cell 3 only, the original text appended-to unchanged everywhere except EVG-08's intentional re-run-provenance insertion; no table column mismatch; no "CONFIRMED" or "AST rule" claim in anything added.
+
+**Not established:** an independent review of this candidate; the v5 reviewer did not execute the apply, byte-identity or reverse-apply checks; that `validation_gate()`'s call is architecturally correct (REGISTER-ONLY); that "no typed relationship is recorded" means none exists, only that the register records none.
