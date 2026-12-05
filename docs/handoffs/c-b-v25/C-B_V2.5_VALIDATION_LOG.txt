@@ -1,0 +1,170 @@
+C-b v2.5 — algorithm-validation log (TOY prototype outside the repository; NOT production evidence)
+generated: 2026-12-04T00:16Z  main=e08f77e8f138f50d265a74ed4cc0157ad4cc2102
+
+######## scenarios, python 312 (normal)
+PASS  T-B1               prompt child; stop()
+PASS  T-B2               held cleanup; caller cancelled during the join (long bounds)
+PASS  T-B3               outer try/finally: await stop(), cancelled twice
+PASS  T-B4               cancel-suppressing child; small bounds -> TIMED_OUT, ABANDONED once
+PASS  T-B5               3 concurrent callers; child swallows the first cancel only
+PASS  T-B6               2 concurrent callers; child held in cleanup
+PASS  T-B7               child raises in cleanup; and after TIMED_OUT
+PASS  T-B8               already done child: returned / raised / cancelled
+PASS  T-B9               IDLE stop then start; double start; start after completion/stop
+PASS  T-B14/T-B29        abandoned child later returns / raises: finalization, retrieval, sticky TIMED_OUT, collectable
+PASS  T-B15/T-B32        late callers (white-box: timers cancelled, deadlines moved into the past); no extra scheduling turn
+PASS  T-B16              task/timer accounting: no task created by stop(); <= 2 watchdog timers
+PASS  T-B17/T-B31        natural completion BEFORE the done callback, then stop() (F-01)
+PASS  T-B18              completion before / between / after the deadlines (wide margins)
+PASS  T-B20              configuration validation
+PASS  T-B22              non-finite computed deadline (patched loop.time)
+PASS  T-B23              stop() immediately after start()
+PASS  T-B24              child calls stop() on its own watchdog (I12)
+PASS  T-B26              slow cleanup interrupted by escalation (documented as intended)
+PASS  T-B28              cleanup child, SOLE caller cancelled; supervision continues by timers (B2)
+PASS  T-B33              first call_at() fails: no state change, no cancellation
+PASS  T-B34              second call_at() fails: rollback of timer 1; rollback-cancel failure is inert
+PASS  T-B35              initial task.cancel() fails: timers rolled back; never recorded as requested; retry works
+PASS  T-B36              finalizer fault injection: every operation that can fail
+PASS  T-B38              same-time completion vs timer callbacks: outcomes restricted to the documented set (no ordering asserted)
+        note: [('stopped', 'stopped'), ('timed_out', 'timed_out')]
+PASS  T-B40              indefinitely pending abandoned child: ABANDONED, TIMED_OUT, retained, not finalized, observable
+PASS  T-B42              caller cancelled during asyncio.wait: propagates, no extra cancel, child not cancelled by the wait, timers stay active
+PASS  T-B44              wrong-loop / stopped lifecycle matrix incl. run_coroutine_threadsafe
+PASS  F-10               cancellation accounting: watchdog never calls uncancel(); cancelling() reflects requests
+        note: {'propagates first': ('stopped', 1, 1, 'STOPPED'), 'suppresses first': ('stopped', 2, 2, 'STOPPED'), 'suppresses both': ('timed_out', 2, 2, 'STOPPED')}
+PASS  F-09               start(): creation failure closes the coroutine; state restored
+PASS  T-B37              eager task factory (3.12+): start invariants and ownership
+PASS  T-B46              stop_timeout == 0: escalation elided (F-14); the coalescing is demonstrated on the real event loop
+        note: {'no-elide': ('timed_out', 'cancel() calls=2', 'cancelling()=2', 'CancelledError deliveries=1'), 'elide': ('timed_out', 'cancel() calls=1', 'cancelling()=1', 'CancelledError deliveries=1')}
+PASS  F-01/F-02/F-03 repro v2.4 defects reproduced on the toy; fixed in v2.5
+        note: {'F-01 v2.4': 'timed_out', 'F-01 v2.5': 'stopped', 'F-02 v2.4': 'cancel_calls 50 ms after the late caller arrived = 1 (escalation overdue)', 'F-02 v2.4 (final)': 'cancel_calls=2', 'F-02 v2.5': 'cancel_calls 50 ms after the late caller arrived = 2 (escalation overdue)', 'F-02 v2.5 (final)': 'cancel_calls=2', 'F-03 v2.4 plain >=': ('timed_out', 'STOPPING', 'cancel_calls=2'), 'F-03 v2.5 Model B': ('timed_out', 'ABANDONED', 'cancel_calls=2')}
+python 3.12: 33 passed, 0 failed
+######## scenarios, python 311 (normal)
+PASS  T-B1               prompt child; stop()
+PASS  T-B2               held cleanup; caller cancelled during the join (long bounds)
+PASS  T-B3               outer try/finally: await stop(), cancelled twice
+PASS  T-B4               cancel-suppressing child; small bounds -> TIMED_OUT, ABANDONED once
+PASS  T-B5               3 concurrent callers; child swallows the first cancel only
+PASS  T-B6               2 concurrent callers; child held in cleanup
+PASS  T-B7               child raises in cleanup; and after TIMED_OUT
+PASS  T-B8               already done child: returned / raised / cancelled
+PASS  T-B9               IDLE stop then start; double start; start after completion/stop
+PASS  T-B14/T-B29        abandoned child later returns / raises: finalization, retrieval, sticky TIMED_OUT, collectable
+PASS  T-B15/T-B32        late callers (white-box: timers cancelled, deadlines moved into the past); no extra scheduling turn
+PASS  T-B16              task/timer accounting: no task created by stop(); <= 2 watchdog timers
+PASS  T-B17/T-B31        natural completion BEFORE the done callback, then stop() (F-01)
+PASS  T-B18              completion before / between / after the deadlines (wide margins)
+PASS  T-B20              configuration validation
+PASS  T-B22              non-finite computed deadline (patched loop.time)
+PASS  T-B23              stop() immediately after start()
+PASS  T-B24              child calls stop() on its own watchdog (I12)
+PASS  T-B26              slow cleanup interrupted by escalation (documented as intended)
+PASS  T-B28              cleanup child, SOLE caller cancelled; supervision continues by timers (B2)
+PASS  T-B33              first call_at() fails: no state change, no cancellation
+PASS  T-B34              second call_at() fails: rollback of timer 1; rollback-cancel failure is inert
+PASS  T-B35              initial task.cancel() fails: timers rolled back; never recorded as requested; retry works
+PASS  T-B36              finalizer fault injection: every operation that can fail
+PASS  T-B38              same-time completion vs timer callbacks: outcomes restricted to the documented set (no ordering asserted)
+        note: [('stopped', 'stopped'), ('timed_out', 'timed_out')]
+PASS  T-B40              indefinitely pending abandoned child: ABANDONED, TIMED_OUT, retained, not finalized, observable
+PASS  T-B42              caller cancelled during asyncio.wait: propagates, no extra cancel, child not cancelled by the wait, timers stay active
+PASS  T-B44              wrong-loop / stopped lifecycle matrix incl. run_coroutine_threadsafe
+PASS  F-10               cancellation accounting: watchdog never calls uncancel(); cancelling() reflects requests
+        note: {'propagates first': ('stopped', 1, 1, 'STOPPED'), 'suppresses first': ('stopped', 2, 2, 'STOPPED'), 'suppresses both': ('timed_out', 2, 2, 'STOPPED')}
+PASS  F-09               start(): creation failure closes the coroutine; state restored
+SKIP  T-B37              eager task factory (3.12+): start invariants and ownership  (requires Python 3.12+)
+PASS  T-B46              stop_timeout == 0: escalation elided (F-14); the coalescing is demonstrated on the real event loop
+        note: {'no-elide': ('timed_out', 'cancel() calls=2', 'cancelling()=2', 'CancelledError deliveries=1'), 'elide': ('timed_out', 'cancel() calls=1', 'cancelling()=1', 'CancelledError deliveries=1')}
+PASS  F-01/F-02/F-03 repro v2.4 defects reproduced on the toy; fixed in v2.5
+        note: {'F-01 v2.4': 'timed_out', 'F-01 v2.5': 'stopped', 'F-02 v2.4': 'cancel_calls 50 ms after the late caller arrived = 1 (escalation overdue)', 'F-02 v2.4 (final)': 'cancel_calls=2', 'F-02 v2.5': 'cancel_calls 50 ms after the late caller arrived = 2 (escalation overdue)', 'F-02 v2.5 (final)': 'cancel_calls=2', 'F-03 v2.4 plain >=': ('timed_out', 'STOPPING', 'cancel_calls=2'), 'F-03 v2.5 Model B': ('timed_out', 'ABANDONED', 'cancel_calls=2')}
+python 3.11: 32 passed, 0 failed
+######## scenarios, python 312, PYTHONASYNCIODEBUG=1 -X dev -W error
+python 3.12: 33 passed, 0 failed
+######## scenarios, python 311, PYTHONASYNCIODEBUG=1 -X dev -W error
+SKIP  T-B37              eager task factory (3.12+): start invariants and ownership  (requires Python 3.12+)
+python 3.11: 32 passed, 0 failed
+
+
+######## experiments (Model A/B matrix), python 312
+== Model A vs Model B, emulated 30 ms clock (python 3.12); min over 6 runs; seconds
+model  stop_timeout   grace  min esc elapsed  min eff. grace  min total
+A                 0       0           0.0000          0.0000     0.0000
+A               0.1       0           0.0713          0.0000     0.0713
+A               0.1   0.005           0.0713          0.0102     0.0816
+A               0.1    0.03           0.0714          0.0306     0.1020
+A               0.1     0.1           0.0714          0.1021     0.1735
+B                 0       0           0.0000          0.0000     0.0000
+B               0.1       0           0.1019          0.0000     0.1019
+B               0.1   0.005           0.1018          0.0102     0.1120
+B               0.1    0.03           0.1019          0.0306     0.1325
+B               0.1     0.1           0.1020          0.1020     0.2040
+######## experiments (Model A/B matrix), python 311
+== Model A vs Model B, emulated 30 ms clock (python 3.11); min over 6 runs; seconds
+model  stop_timeout   grace  min esc elapsed  min eff. grace  min total
+A                 0       0           0.0000          0.0000     0.0000
+A               0.1       0           0.0716          0.0000     0.0716
+A               0.1   0.005           0.0715          0.0102     0.0818
+A               0.1    0.03           0.0713          0.0306     0.1019
+A               0.1     0.1           0.0713          0.1020     0.1733
+B                 0       0           0.0000          0.0000     0.0000
+B               0.1       0           0.1017          0.0000     0.1018
+B               0.1   0.005           0.1020          0.0102     0.1122
+B               0.1    0.03           0.1020          0.0306     0.1326
+B               0.1     0.1           0.1021          0.1020     0.2041
+
+######## coalescing probe (two task.cancel() calls: same turn vs separated)
+python 3.12.3
+  two cancel() calls in the SAME turn (stop_timeout=0): CancelledError deliveries to the child = 1; task done = False; cancelling() = 2
+  a loop turn between the calls: CancelledError deliveries to the child = 2; task done = True; cancelling() = 2
+  10 ms between the calls: CancelledError deliveries to the child = 2; task done = True; cancelling() = 2
+python 3.11.15
+  two cancel() calls in the SAME turn (stop_timeout=0): CancelledError deliveries to the child = 1; task done = False; cancelling() = 2
+  a loop turn between the calls: CancelledError deliveries to the child = 2; task done = True; cancelling() = 2
+  10 ms between the calls: CancelledError deliveries to the child = 2; task done = True; cancelling() = 2
+
+######## shutdown probe (asyncio.run / Runner with an abandoned cancel-suppressing child; 4 s hard timeout)
+python 3.12 mode=hang    -> HUNG: killed after the 4 s hard timeout
+      | [hang] stop() -> timed_out; state=ABANDONED; main() is returning now
+python 3.12 mode=runner  -> HUNG: killed after the 4 s hard timeout
+      | [runner] stop() -> timed_out; state=ABANDONED; main() is returning now
+python 3.12 mode=late    -> exit code 0 after 1.08 s
+      | [late] stop() -> timed_out; state=ABANDONED; main() is returning now
+      | [late] interpreter shutdown completed after 1.02 s
+python 3.12 mode=report  -> exit code 3 after 0.17 s
+      | [report] stop() -> timed_out; state=ABANDONED; main() is returning now
+      | [report] owner shutdown report: 1 abandoned child(ren); terminating the process explicitly
+python 3.11 mode=hang    -> HUNG: killed after the 4 s hard timeout
+      | [hang] stop() -> timed_out; state=ABANDONED; main() is returning now
+python 3.11 mode=runner  -> HUNG: killed after the 4 s hard timeout
+      | [runner] stop() -> timed_out; state=ABANDONED; main() is returning now
+python 3.11 mode=late    -> exit code 0 after 1.08 s
+      | [late] stop() -> timed_out; state=ABANDONED; main() is returning now
+      | [late] interpreter shutdown completed after 1.02 s
+python 3.11 mode=report  -> exit code 3 after 0.16 s
+      | [report] stop() -> timed_out; state=ABANDONED; main() is returning now
+      | [report] owner shutdown report: 1 abandoned child(ren); terminating the process explicitly
+
+######## experiments (fuzz / liveness / retention), python 312
+== fuzz python 3.12: 120 randomized scenarios, 24240 invariant samples, violations=[], leaked tasks=0, loop-handler calls=[]
+   outcomes by child kind: {('done_early', 'stopped'): 15, ('finish_alone', 'stopped'): 12, ('finish_alone', 'timed_out'): 1, ('held', 'stopped'): 8, ('held', 'timed_out'): 8, ('prompt', 'stopped'): 19, ('prompt', 'timed_out'): 2, ('raise_cleanup', 'child_error'): 12, ('raise_cleanup', 'timed_out'): 1, ('swallow_first', 'stopped'): 11, ('swallow_first', 'timed_out'): 8, ('swallower', 'timed_out'): 23}
+== liveness (python 3.12)
+   a blocked loop -> deadline 0.20 s, ABANDONED observed after 0.55 s (loop blocked 0.5 s): not hard real-time
+   b loop not running -> after 0.3 s with the loop stopped: state=STOPPING, timers pending=2
+   c loop.close() -> after loop.close(): state=STOPPING, outcome=None, timers cancelled flags=[False, False] (timers were discarded, not run)
+   c2 stop() from a new loop -> RuntimeError: watchdog is bound to another event loop
+== retention / GC (python 3.12)
+   unreachable -> ('timed_out', 'watchdog collected', 'task collected', 'loop handler: Task was destroyed but it is pending!')
+   timer-reachable -> ('timed_out', 'watchdog retained', 'task retained', 'loop handler: none')
+
+######## experiments (fuzz / liveness / retention), python 311
+== fuzz python 3.11: 120 randomized scenarios, 24120 invariant samples, violations=[], leaked tasks=0, loop-handler calls=[]
+   outcomes by child kind: {('done_early', 'stopped'): 15, ('finish_alone', 'stopped'): 12, ('finish_alone', 'timed_out'): 1, ('held', 'stopped'): 8, ('held', 'timed_out'): 8, ('prompt', 'stopped'): 19, ('prompt', 'timed_out'): 2, ('raise_cleanup', 'child_error'): 12, ('raise_cleanup', 'timed_out'): 1, ('swallow_first', 'stopped'): 11, ('swallow_first', 'timed_out'): 8, ('swallower', 'timed_out'): 23}
+== liveness (python 3.11)
+   a blocked loop -> deadline 0.20 s, ABANDONED observed after 0.55 s (loop blocked 0.5 s): not hard real-time
+   b loop not running -> after 0.3 s with the loop stopped: state=STOPPING, timers pending=2
+   c loop.close() -> after loop.close(): state=STOPPING, outcome=None, timers cancelled flags=[False, False] (timers were discarded, not run)
+   c2 stop() from a new loop -> RuntimeError: watchdog is bound to another event loop
+== retention / GC (python 3.11)
+   unreachable -> ('timed_out', 'watchdog collected', 'task collected', 'loop handler: Task was destroyed but it is pending!')
+   timer-reachable -> ('timed_out', 'watchdog retained', 'task retained', 'loop handler: none')
