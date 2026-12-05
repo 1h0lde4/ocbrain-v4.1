@@ -1,0 +1,14 @@
+# command: python3 analyze_r02.py <repo> 2491ae4 origin/main   (run 2026-12-04T21:24:53Z)
+base 2491ae469edd6ef1267a14604c4f8f40d698f7ea
+head 9e50e37fbdacaaab63988b87a07a1e74ab319ad4
+
+finding | file | located baseline lines | file changed base..head | overlapping hunks (old start,len) | preliminary classification
+RV-C1 registry / GET /executions/{id} | core/runtime/execution_graph.py | 9 lines, 141..191 | no | none | UNCHANGED (file not changed)
+RV-C1 registry / GET /executions/{id} | interface/api.py | 2 lines, 212..226 | yes, 6 hunks | none | UNCHANGED at the located code (file changed elsewhere)
+RV-D4 /query handlers, execution_id | interface/api.py | 6 lines, 161..380 | yes, 6 hunks | none | UNCHANGED at the located code (file changed elsewhere)
+RV-D5 ambient trace id | core/cognitive/intent.py | 8 lines, 49..1419 | no | none | UNCHANGED (file not changed)
+RV-D5 ambient trace id | core/cognitive/planner.py | 8 lines, 56..1627 | no | none | UNCHANGED (file not changed)
+RV-D5 ambient trace id | core/observability/tracer.py | 15 lines, 5..92 | no | none | UNCHANGED (file not changed)
+RV-E1 outcome reporting (FZ-01) | core/orchestrator.py | 9 lines, 532..902 | yes, 5 hunks | none | UNCHANGED at the located code (file changed elsewhere)
+RV-D3 interaction_id derivation | core/orchestrator.py | 2 lines, 65..221 | yes, 5 hunks | none | UNCHANGED at the located code (file changed elsewhere)
+# exit status: 0
