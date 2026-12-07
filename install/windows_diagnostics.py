@@ -12,7 +12,6 @@ import os
 import sqlite3
 import sys
 import tempfile
-import traceback
 from pathlib import Path
 
 
@@ -25,7 +24,6 @@ def _probe_writable(directory: Path) -> None:
 
 def main() -> int:
     errors: list[str] = []
-    warnings: list[str] = []
 
     def check(label: str, action) -> None:
         try:
@@ -55,7 +53,7 @@ def main() -> int:
     check("PyInstaller frozen resources", check_frozen_resources)
 
     def check_user_paths() -> None:
-        from core.paths import DATA_DIR, RUNTIME_DIR, MODULES_DIR, MODULE_CODE_DIRS
+        from core.paths import APP_VERSION_FILE, DATA_DIR, RUNTIME_DIR, MODULES_DIR, MODULE_CODE_DIRS
         from core.config import CONFIG_DIR
 
         for name, path in (
@@ -73,7 +71,7 @@ def main() -> int:
                 continue
             Path(root).mkdir(parents=True, exist_ok=True)
 
-        version = Path(__import__("core.paths", fromlist=["APP_VERSION_FILE"]).APP_VERSION_FILE)
+        version = Path(APP_VERSION_FILE)
         if not version.is_file():
             raise FileNotFoundError(f"Version file missing: {version}")
 
