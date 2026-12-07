@@ -74,12 +74,13 @@ def reload_module(module_name: str, existing: dict) -> Optional[BaseModule]:
     """Hot-reload a single module after weight update."""
     # Preserve the explicit bundled root as the first lookup boundary; this
     # also keeps callers that supply an isolated module root working.
-    try:
-        path = module_child(MODULES_DIR, module_name) / "module.py"
-        if not path.is_file():
+    # Validate the caller-supplied component before catching a missing module.
+    path = module_child(MODULES_DIR, module_name) / "module.py"
+    if not path.is_file():
+        try:
             path = module_code_dir(module_name) / "module.py"
-    except (FileNotFoundError, ValueError):
-        return None
+        except FileNotFoundError:
+            return None
     if not path.exists():
         return None
     try:
