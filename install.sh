@@ -152,25 +152,29 @@ install_from_apt() {
 
     local temporary_key actual_fingerprint expected_fingerprint architecture candidate
     temporary_key="$(mktemp)"
-    trap 'rm -f "$temporary_key"' RETURN
 
     info "Checking the signed OCBrain APT repository..."
     if ! curl --fail --silent --show-error --location "$APT_KEY_URL" --output "$temporary_key"; then
+        rm -f "$temporary_key"
         warn "The OCBrain APT signing key is not published yet."
         return 1
     fi
     if ! gpg --batch --show-keys "$temporary_key" >/dev/null 2>&1; then
+        rm -f "$temporary_key"
         warn "The downloaded APT key is not a valid OpenPGP public key."
         return 1
     fi
 
     actual_fingerprint="$(gpg --batch --with-colons --show-keys "$temporary_key" | awk -F: '$1 == "fpr" { print toupper($10); exit }')"
-    [[ -n "$actual_fingerprint" ]] || {
+    if [[ -z "$actual_fingerprint" ]]; then
+        rm -f "$temporary_key"
         warn "Could not read the APT key fingerprint."
         return 1
-    }
+    fi
     expected_fingerprint="${OCBRAIN_APT_KEY_FINGERPRINT:-}"
-    if [[ -n "$expected_fingerprint" && "$actual_fingerprint" != "${expected_fingerprint// /}" ]]; then
+    expected_fingerprint="$(printf '%s' "${expected_fingerprint// /}" | tr '[:lower:]' '[:upper:]')"
+    if [[ -n "$expected_fingerprint" && "$actual_fingerprint" != "$expected_fingerprint" ]]; then
+        rm -f "$temporary_key"
         warn "APT signing-key fingerprint mismatch; refusing to configure the repository."
         return 1
     fi
@@ -178,13 +182,26 @@ install_from_apt() {
     architecture="$(dpkg --print-architecture)"
     case "$architecture" in
         amd64|arm64) ;;
-        *) warn "The OCBrain APT repository does not publish architecture '$architecture'."; return 1 ;;
+        *)
+            rm -f "$temporary_key"
+            warn "The OCBrain APT repository does not publish architecture '$architecture'."
+            return 1
+            ;;
     esac
 
-    sudo_cmd install -D -m 0644 "$temporary_key" "$APT_KEYRING"
-    printf 'deb [arch=%s signed-by=%s] %s stable main\n' \
+    if ! sudo_cmd install -D -m 0644 "$temporary_key" "$APT_KEYRING"; then
+        rm -f "$temporary_key"
+        warn "Could not install the OCBrain APT keyring."
+        return 1
+    fi
+    rm -f "$temporary_key"
+
+    if ! printf 'deb [arch=%s signed-by=%s] %s stable main\n' \
         "$architecture" "$APT_KEYRING" "$APT_REPO" |
-        sudo_cmd tee "$APT_SOURCE" >/dev/null
+        sudo_cmd tee "$APT_SOURCE" >/dev/null; then
+        warn "Could not configure the OCBrain APT source."
+        return 1
+    fi
 
     if ! sudo_cmd apt-get update -qq; then
         warn "APT could not refresh the OCBrain repository."
@@ -200,8 +217,8 @@ install_from_apt() {
     fi
 
     if ! sudo_cmd apt-get install -y ocbrain; then
-        warn "APT could not install the published OCBrain package."
-        return 1
+        warn "A package candidate exists, but apt could not install it. No pip fallback will be attempted."
+        return 2
     fi
     ok "Installed OCBrain $candidate from the signed APT repository."
     if [[ "$START_SERVICE" -eq 1 ]]; then
@@ -297,8 +314,17 @@ main() {
         install_from_apt || die "APT installation is unavailable. The signed repository/key must be published and enabled first."
     elif [[ "$INSTALL_MODE" == "pip" ]]; then
         install_from_source
-    elif is_debian_family && install_from_apt; then
-        :
+    elif is_debian_family; then
+        apt_status=0
+        install_from_apt || apt_status=$?
+        case "$apt_status" in
+            0) ;;
+            1)
+                info "APT packages are not published yet; using the isolated Python installation path."
+                install_from_source
+                ;;
+            *) die "APT package installation failed. Resolve the APT error and retry." ;;
+        esac
     else
         info "Using the isolated Python installation path."
         install_from_source
