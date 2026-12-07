@@ -1,0 +1,125 @@
+name: Publish APT repository
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing GitHub Release tag to publish (for example v2.1.1)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Install Debian repository tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils dpkg-dev gnupg
+
+      - name: Download the release .deb
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ocbrain-debs"
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern 'ocbrain_*_amd64.deb' \
+            --dir "$RUNNER_TEMP/ocbrain-debs"
+          test -n "$(find "$RUNNER_TEMP/ocbrain-debs" -maxdepth 1 -name '*.deb' -print -quit)" || {
+            echo "::error::No amd64 OCBrain .deb asset exists on release $RELEASE_TAG"
+            exit 1
+          }
+
+      - name: Build and sign the APT repository
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+          APT_GPG_FINGERPRINT: ${{ vars.APT_GPG_FINGERPRINT }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$APT_GPG_PRIVATE_KEY" ]]; then
+            echo "::error::Configure the APT_GPG_PRIVATE_KEY Actions secret before publishing."
+            exit 1
+          fi
+
+          GNUPGHOME="$RUNNER_TEMP/ocbrain-gnupg"
+          export GNUPGHOME
+          install -d -m 0700 "$GNUPGHOME"
+          printf '%s' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+
+          FINGERPRINT="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print toupper($10); exit }')"
+          test -n "$FINGERPRINT" || {
+            echo "::error::The APT signing secret contains no usable private key."
+            exit 1
+          }
+          if [[ -n "$APT_GPG_FINGERPRINT" && "$FINGERPRINT" != "${APT_GPG_FINGERPRINT// /}" ]]; then
+            echo "::error::Imported signing key fingerprint does not match APT_GPG_FINGERPRINT."
+            exit 1
+          fi
+
+          GPG_ARGS=(--batch --yes --pinentry-mode loopback)
+          if [[ -n "$APT_GPG_PASSPHRASE" ]]; then
+            GPG_ARGS+=(--passphrase "$APT_GPG_PASSPHRASE")
+          fi
+
+          PAGES="$RUNNER_TEMP/ocbrain-pages"
+          mkdir -p "$PAGES"
+          git -C "$PAGES" init
+          git -C "$PAGES" config user.name "github-actions[bot]"
+          git -C "$PAGES" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$PAGES" remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git -C "$PAGES" ls-remote --exit-code origin refs/heads/gh-pages >/dev/null 2>&1; then
+            git -C "$PAGES" fetch origin gh-pages
+            git -C "$PAGES" checkout -B gh-pages FETCH_HEAD
+          else
+            git -C "$PAGES" checkout --orphan gh-pages
+          fi
+
+          APT_ROOT="$PAGES/apt"
+          mkdir -p "$APT_ROOT/pool/main/o/ocbrain" \
+                   "$APT_ROOT/dists/stable/main/binary-amd64"
+          cp "$RUNNER_TEMP"/ocbrain-debs/*.deb "$APT_ROOT/pool/main/o/ocbrain/"
+
+          cd "$APT_ROOT"
+          dpkg-scanpackages --multiversion --arch amd64 pool /dev/null \
+            > dists/stable/main/binary-amd64/Packages
+          gzip -9 -c dists/stable/main/binary-amd64/Packages \
+            > dists/stable/main/binary-amd64/Packages.gz
+
+          apt-ftparchive \
+            -o APT::FTPArchive::Release::Origin="OCBrain" \
+            -o APT::FTPArchive::Release::Label="OCBrain" \
+            -o APT::FTPArchive::Release::Suite="stable" \
+            -o APT::FTPArchive::Release::Codename="stable" \
+            -o APT::FTPArchive::Release::Architectures="amd64" \
+            -o APT::FTPArchive::Release::Components="main" \
+            release dists/stable > dists/stable/Release
+
+          gpg "${GPG_ARGS[@]}" --local-user "$FINGERPRINT" \
+            --clearsign --output dists/stable/InRelease dists/stable/Release
+          gpg "${GPG_ARGS[@]}" --local-user "$FINGERPRINT" \
+            --armor --detach-sign --output dists/stable/Release.gpg dists/stable/Release
+          gpg --batch --export-options export-minimal --export "$FINGERPRINT" \
+            > "$APT_ROOT/ocbrain-archive-keyring.gpg"
+
+          cd "$PAGES"
+          git add apt
+          if git diff --cached --quiet; then
+            echo "APT repository is already current."
+            exit 0
+          fi
+          git commit -m "Publish OCBrain APT repository for ${{ inputs.tag }}"
+          git push origin HEAD:gh-pages
+
+          {
+            echo "APT repository updated for ${{ inputs.tag }}."
+            echo "Signing-key fingerprint: $FINGERPRINT"
+            echo "Repository URL: https://1h0lde4.github.io/ocbrain-v4.1/apt"
+          } >> "$GITHUB_STEP_SUMMARY"
