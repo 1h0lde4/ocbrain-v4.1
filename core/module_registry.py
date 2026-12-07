@@ -10,8 +10,7 @@ from typing import Optional
 
 from core.module_paths import module_child
 from modules.base import BaseModule
-
-MODULES_DIR = Path(__file__).parent.parent / "modules"
+from core.paths import MODULES_DIR
 _SKIP = {"__pycache__", "_template", "base"}
 
 
