@@ -1,6 +1,9 @@
 name: Publish APT repository
 
 on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       tag:
@@ -9,46 +12,88 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: ocbrain-apt-pages
+  cancel-in-progress: false
 
 jobs:
   publish:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-22.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Check APT signing key configuration
+        id: signing
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$APT_GPG_PRIVATE_KEY" ]]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::APT_GPG_PRIVATE_KEY is not configured; no APT repository was published."
+            echo "Add the signing key secret and rerun this workflow after configuring GitHub Pages."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install Debian repository tools
+        if: steps.signing.outputs.configured == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y apt-utils dpkg-dev gnupg
 
-      - name: Download the release .deb
+      - name: Download Debian packages from all published releases
+        if: steps.signing.outputs.configured == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ocbrain-debs"
-          gh release download "$RELEASE_TAG" \
-            --repo "$GITHUB_REPOSITORY" \
-            --pattern 'ocbrain_*_amd64.deb' \
-            --dir "$RUNNER_TEMP/ocbrain-debs"
-          test -n "$(find "$RUNNER_TEMP/ocbrain-debs" -maxdepth 1 -name '*.deb' -print -quit)" || {
-            echo "::error::No amd64 OCBrain .deb asset exists on release $RELEASE_TAG"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            RELEASE_TAG="$INPUT_TAG"
+          else
+            RELEASE_TAG="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName')"
+          fi
+          [[ -n "$RELEASE_TAG" ]] || {
+            echo "::error::Could not determine the release tag to publish."
             exit 1
           }
+          echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+
+          tags="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName')"
+          for tag in $tags; do
+            destination="$RUNNER_TEMP/ocbrain-debs/$tag"
+            mkdir -p "$destination"
+            if gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
+                --pattern 'ocbrain_*_amd64.deb' --dir "$destination" 2>/dev/null; then
+              find "$destination" -maxdepth 1 -type f -name '*.deb' -exec cp {} "$RUNNER_TEMP/ocbrain-debs/" \;
+            else
+              rmdir "$destination" 2>/dev/null || true
+            fi
+          done
+
+          test -n "$(find "$RUNNER_TEMP/ocbrain-debs" -maxdepth 1 -type f -name '*.deb' -print -quit)" || {
+            echo "::error::No amd64 OCBrain .deb assets were found in published releases."
+            exit 1
+          }
+          echo "Collected Debian package assets for the APT index."
 
       - name: Build and sign the APT repository
+        if: steps.signing.outputs.configured == 'true'
         env:
           APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
           APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
           APT_GPG_FINGERPRINT: ${{ vars.APT_GPG_FINGERPRINT }}
-          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [[ -z "$APT_GPG_PRIVATE_KEY" ]]; then
-            echo "::error::Configure the APT_GPG_PRIVATE_KEY Actions secret before publishing."
-            exit 1
-          fi
-
           GNUPGHOME="$RUNNER_TEMP/ocbrain-gnupg"
           export GNUPGHOME
           install -d -m 0700 "$GNUPGHOME"
@@ -59,7 +104,8 @@ jobs:
             echo "::error::The APT signing secret contains no usable private key."
             exit 1
           }
-          if [[ -n "$APT_GPG_FINGERPRINT" && "$FINGERPRINT" != "${APT_GPG_FINGERPRINT// /}" ]]; then
+          expected="$(printf '%s' "$APT_GPG_FINGERPRINT" | tr -d ' ' | tr '[:lower:]' '[:upper:]')"
+          if [[ -n "$expected" && "$FINGERPRINT" != "$expected" ]]; then
             echo "::error::Imported signing key fingerprint does not match APT_GPG_FINGERPRINT."
             exit 1
           fi
@@ -69,22 +115,21 @@ jobs:
             GPG_ARGS+=(--passphrase "$APT_GPG_PASSPHRASE")
           fi
 
-          PAGES="$RUNNER_TEMP/ocbrain-pages"
-          mkdir -p "$PAGES"
-          git -C "$PAGES" init
-          git -C "$PAGES" config user.name "github-actions[bot]"
-          git -C "$PAGES" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git -C "$PAGES" remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if git -C "$PAGES" ls-remote --exit-code origin refs/heads/gh-pages >/dev/null 2>&1; then
-            git -C "$PAGES" fetch origin gh-pages
-            git -C "$PAGES" checkout -B gh-pages FETCH_HEAD
-          else
-            git -C "$PAGES" checkout --orphan gh-pages
-          fi
-
-          APT_ROOT="$PAGES/apt"
-          mkdir -p "$APT_ROOT/pool/main/o/ocbrain" \
+          SITE="$RUNNER_TEMP/ocbrain-apt-site"
+          APT_ROOT="$SITE/apt"
+          mkdir -p "$SITE" "$APT_ROOT/pool/main/o/ocbrain" \
                    "$APT_ROOT/dists/stable/main/binary-amd64"
+          touch "$SITE/.nojekyll"
+          cat > "$SITE/index.html" <<'HTML'
+          <!doctype html>
+          <html lang="en">
+            <meta charset="utf-8">
+            <title>OCBrain APT repository</title>
+            <h1>OCBrain APT repository</h1>
+            <p>Signed Debian packages for Debian and Ubuntu amd64 systems.</p>
+            <p>Repository: <code>https://1h0lde4.github.io/ocbrain-v4.1/apt</code></p>
+          </html>
+          HTML
           cp "$RUNNER_TEMP"/ocbrain-debs/*.deb "$APT_ROOT/pool/main/o/ocbrain/"
 
           cd "$APT_ROOT"
@@ -109,17 +154,22 @@ jobs:
           gpg --batch --export-options export-minimal --export "$FINGERPRINT" \
             > "$APT_ROOT/ocbrain-archive-keyring.gpg"
 
-          cd "$PAGES"
-          git add apt
-          if git diff --cached --quiet; then
-            echo "APT repository is already current."
-            exit 0
-          fi
-          git commit -m "Publish OCBrain APT repository for ${{ inputs.tag }}"
-          git push origin HEAD:gh-pages
-
           {
-            echo "APT repository updated for ${{ inputs.tag }}."
+            echo "Release selected: $RELEASE_TAG"
+            echo "Packages indexed: $(grep -c '^Package: ' dists/stable/main/binary-amd64/Packages)"
             echo "Signing-key fingerprint: $FINGERPRINT"
-            echo "Repository URL: https://1h0lde4.github.io/ocbrain-v4.1/apt"
+            echo "APT base URL: https://1h0lde4.github.io/ocbrain-v4.1/apt"
           } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "SITE=$SITE" >> "$GITHUB_ENV"
+
+      - name: Upload GitHub Pages artifact
+        if: steps.signing.outputs.configured == 'true'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/ocbrain-apt-site
+
+      - name: Deploy signed APT repository to GitHub Pages
+        if: steps.signing.outputs.configured == 'true'
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
