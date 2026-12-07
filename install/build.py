@@ -179,7 +179,7 @@ def build_nsis():
 !define INSTALL_DIR "$PROGRAMFILES64\\OCBrain"
 
 Name "${{APP_NAME}} ${{APP_VERSION}}"
-OutFile "ocbrain-{VERSION}-setup.exe"
+OutFile "dist\\ocbrain-{VERSION}-setup.exe"
 InstallDir "${{INSTALL_DIR}}"
 RequestExecutionLevel admin
 
@@ -187,8 +187,8 @@ Section "Install"
   SetOutPath "$INSTDIR"
   File "dist\\ocbrain.exe"
   File "dist\\ocbrain-start.exe"
-  CreateShortCut "$DESKTOP\\OCBrain.lnk" "$INSTDIR\\ocbrain.exe"
-  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "OCBrain" "$INSTDIR\\ocbrain.exe"
+  CreateShortCut "$DESKTOP\\OCBrain.lnk" "$INSTDIR\\ocbrain-start.exe"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "OCBrain" "$INSTDIR\\ocbrain-start.exe"
   WriteUninstaller "$INSTDIR\\uninstall.exe"
 SectionEnd
 
