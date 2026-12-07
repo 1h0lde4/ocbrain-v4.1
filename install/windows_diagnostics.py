@@ -116,6 +116,29 @@ def main() -> int:
 
     check("Core runtime and API imports", check_runtime_imports)
 
+    def check_offline_embedding_fallback() -> None:
+        from unittest.mock import patch
+        from chromadb.utils import embedding_functions
+        from modules import embedding_fn
+
+        embedding_fn._cache.clear()
+        try:
+            with patch.object(
+                embedding_functions,
+                "SentenceTransformerEmbeddingFunction",
+                side_effect=OSError("offline smoke test"),
+            ):
+                embedder = embedding_fn.get_embedding_function("coding")
+                if not isinstance(embedder, embedding_fn.HashEmbeddingFunction):
+                    raise RuntimeError("offline model failure did not select the hash embedder")
+                vector = embedder(["offline startup check"])[0]
+                if len(vector) != 384:
+                    raise RuntimeError("hash embedding returned an unexpected vector size")
+        finally:
+            embedding_fn._cache.clear()
+
+    check("Offline embedding-model fallback", check_offline_embedding_fallback)
+
     def check_dynamic_expert_modules() -> None:
         from core.paths import MODULES_DIR, MODULE_CODE_DIRS
 
