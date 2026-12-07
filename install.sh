@@ -148,7 +148,17 @@ install_from_apt() {
     is_debian_family || return 1
     command -v apt-get >/dev/null 2>&1 || return 1
     command -v curl >/dev/null 2>&1 || return 1
-    command -v gpg >/dev/null 2>&1 || return 1
+    if ! command -v gpg >/dev/null 2>&1; then
+        info "Installing GnuPG to verify the OCBrain APT repository..."
+        sudo_cmd apt-get update -qq || {
+            warn "APT could not refresh package indexes to install GnuPG."
+            return 1
+        }
+        sudo_cmd apt-get install -y gnupg ca-certificates || {
+            warn "Could not install GnuPG; the APT route is unavailable."
+            return 1
+        }
+    fi
 
     local temporary_key actual_fingerprint expected_fingerprint architecture candidate
     temporary_key="$(mktemp)"
