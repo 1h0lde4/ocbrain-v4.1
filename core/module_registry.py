@@ -10,7 +10,7 @@ from typing import Optional
 
 from core.module_paths import module_child
 from modules.base import BaseModule
-from core.paths import MODULE_CODE_DIRS, module_code_dir
+from core.paths import MODULE_CODE_DIRS, MODULES_DIR, module_code_dir
 _SKIP = {"__pycache__", "_template", "base"}
 
 
@@ -72,8 +72,12 @@ def load_all() -> dict[str, BaseModule]:
 
 def reload_module(module_name: str, existing: dict) -> Optional[BaseModule]:
     """Hot-reload a single module after weight update."""
+    # Preserve the explicit bundled root as the first lookup boundary; this
+    # also keeps callers that supply an isolated module root working.
     try:
-        path = module_code_dir(module_name) / "module.py"
+        path = module_child(MODULES_DIR, module_name) / "module.py"
+        if not path.is_file():
+            path = module_code_dir(module_name) / "module.py"
     except (FileNotFoundError, ValueError):
         return None
     if not path.exists():
