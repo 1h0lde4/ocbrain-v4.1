@@ -77,6 +77,26 @@ def build_binary() -> None:
     print("[build] Both executables are ready.")
 
 
+def debian_user_service_unit() -> str:
+    """Return a user service that follows the user's XDG data directory."""
+    return """[Unit]
+Description=OCBrain local cognitive service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ocbrain-start
+WorkingDirectory=%h
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target
+"""
+
+
 def build_deb() -> Path:
     """Build an amd64/arm64 Debian package containing the CLI and user service."""
     if not sys.platform.startswith("linux"):
@@ -118,23 +138,7 @@ def build_deb() -> Path:
     os.chmod(bin_dir / "ocbrain-start", 0o755)
 
     (unit_dir / "ocbrain.service").write_text(
-        """[Unit]
-Description=OCBrain local cognitive service
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-ExecStart=/usr/bin/ocbrain-start
-WorkingDirectory=%h
-Environment=OCBRAIN_DATA_DIR=%h/.local/share/ocbrain
-Restart=on-failure
-RestartSec=5
-UMask=0077
-
-[Install]
-WantedBy=default.target
-""",
+        debian_user_service_unit(),
         encoding="utf-8",
     )
 
