@@ -324,11 +324,16 @@ This ambition does not override the Kernel Constitution or the Future Research V
 
 ### Debian / Ubuntu (amd64)
 
-The recommended installer uses the signed OCBrain APT repository when it has been published. Until the first signed package release is available, it falls back to an isolated Python virtual environment; it never installs dependencies into system Python.
+The installer uses the signed OCBrain APT repository only after the signing key has been independently pinned. Before the first signed package release, or when the APT repository is not configured, it falls back to an isolated Python virtual environment; it never installs dependencies into system Python.
+
+After the APT publisher workflow has run successfully, copy the full signing-key fingerprint from its GitHub Actions run summary and provide it to the bootstrap installer:
 
 ```bash
+export OCBRAIN_APT_KEY_FINGERPRINT='<published 40-character signing-key fingerprint>'
 curl -fsSL https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/main/install.sh | bash
 ```
+
+Without this fingerprint, the installer refuses to trust a newly downloaded repository key and uses the isolated Python fallback instead. Once the signed source is configured, ordinary upgrades and installs use APT without needing to provide the fingerprint again.
 
 Once the repository has been configured, upgrades and new installations use APT:
 
@@ -349,7 +354,7 @@ The package installs two commands: `ocbrain` (the CLI) and `ocbrain-start` (the 
 systemctl --user enable --now ocbrain.service
 ```
 
-The Debian package is currently built for amd64 on Ubuntu 22.04 (glibc 2.35). The signed repository is not live until the first release is built and published and the repository's GitHub Pages and signing-key settings are configured. The APT publisher requires the Actions secret `APT_GPG_PRIVATE_KEY`; `APT_GPG_PASSPHRASE` is optional, and the Actions variable `APT_GPG_FINGERPRINT` is recommended. In **Settings → Pages**, set the build/deployment source to **GitHub Actions**. Keep the private key only in Actions secrets; never commit it. The installer checks the downloaded key and supports an additional fingerprint pin through `OCBRAIN_APT_KEY_FINGERPRINT`.
+The Debian package is currently built for amd64 on Ubuntu 22.04 (glibc 2.35); the installer therefore refuses the APT route on other architectures or older glibc releases. The signed repository is not live until a release is built and published and the repository's GitHub Pages and signing-key settings are configured. The APT publisher requires the Actions secret `APT_GPG_PRIVATE_KEY` and the repository variable `APT_GPG_FINGERPRINT`; `APT_GPG_PASSPHRASE` is optional. In **Settings → Pages**, set the build/deployment source to **GitHub Actions**. Keep the private key only in Actions secrets; never commit it. The publisher verifies the configured fingerprint against the signing key, and the installer requires the same independently published fingerprint in `OCBRAIN_APT_KEY_FINGERPRINT` before accepting the key.
 
 ### Other Linux distributions and source installs
 
