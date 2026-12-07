@@ -89,6 +89,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Validate installer and Python package metadata
+        run: |
+          bash -n install.sh
+          python -m pip install --upgrade build
+          python -m build --wheel --sdist
+          python -m pip install --dry-run --no-deps dist/*.whl
+
       - name: Record the SQLite runtime this leg loads (print-only)
         # Evidence only; it never gates and never fails the job. The G4 migration's support floor
         # (SQLite >= 3.34.0, D-2) is a statement about the engine the interpreter actually loads, so
