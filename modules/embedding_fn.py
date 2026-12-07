@@ -8,8 +8,11 @@ keeps a deterministic hash embedding fallback with the same ChromaDB contract.
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 import re
+
+log = logging.getLogger(__name__)
 
 _cache: dict[str, object] = {}
 
@@ -32,7 +35,18 @@ def get_embedding_function(module_name: str):
             _cache[model_name] = ef.SentenceTransformerEmbeddingFunction(
                 model_name=model_name
             )
-        except (ImportError, ValueError):
+        except Exception as exc:
+            # Constructing this embedder may download weights from Hugging
+            # Face. Offline installs, blocked TLS/proxies, or an unavailable
+            # model must not prevent the expert module (and the whole daemon)
+            # from starting. The deterministic fallback keeps ChromaDB's
+            # embedding contract available until a trained embedder can load.
+            log.warning(
+                "Could not initialize embedding model %s (%s); using the "
+                "deterministic hash embedder instead.",
+                model_name,
+                type(exc).__name__,
+            )
             _cache[model_name] = HashEmbeddingFunction()
     return _cache[model_name]
 
