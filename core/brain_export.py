@@ -23,8 +23,26 @@ from core.paths import APP_ROOT, DATA_DIR, MODULE_DATA_DIR, MODULES_DIR, module_
 
 ROOT    = APP_ROOT
 MODULES = MODULES_DIR
+_DEFAULT_MODULES = MODULES
 DATA    = DATA_DIR
 EXPORTS = DATA / "exports"
+
+
+def _module_code_path(name: str, *, required: bool = True) -> Path:
+    """Resolve module source, while honoring an explicitly redirected module root."""
+    if MODULES != _DEFAULT_MODULES:
+        candidate = module_child(MODULES, name)
+        if required and not candidate.is_dir():
+            raise ValueError(f"Module '{name}' not found.")
+        return candidate
+    return module_code_dir(name, required=required)
+
+
+def _module_data_path(name: str) -> Path:
+    """Use a redirected source/data root in checkout mode and XDG data when installed."""
+    if MODULES != _DEFAULT_MODULES and MODULE_DATA_DIR == MODULES_DIR:
+        return module_child(MODULES, name)
+    return module_child(MODULE_DATA_DIR, name)
 
 
 # ── /import boundary (CTX-EXPORT-001, issue #54) ──────────────────────────────
@@ -131,7 +149,7 @@ def export_module(module_name: str, output_path: Optional[Path] = None) -> Path:
 
     # .isidentifier() above is the naming rule; module_child() is the
     # filesystem boundary (single component, resolved path inside the root).
-    mod_dir = module_code_dir(module_name)
+    mod_dir = _module_code_path(module_name)
     if not mod_dir.exists():
         raise ValueError(f"Module '{module_name}' not found.")
 
@@ -164,7 +182,7 @@ def export_module(module_name: str, output_path: Optional[Path] = None) -> Path:
         )
 
         # 2. LoRA weights (active only)
-        module_data_dir = module_child(MODULE_DATA_DIR, module_name)
+        module_data_dir = _module_data_path(module_name)
         weights_src = module_data_dir / "weights" / "active"
         if weights_src.exists() and any(weights_src.iterdir()):
             shutil.copytree(weights_src, tmp_path / "weights")
@@ -287,7 +305,7 @@ def import_module(bundle_path: Path, overwrite: bool = False) -> str:
                 f"Use only letters, digits, underscores."
             )
 
-        mod_dir = module_code_dir(name, required=False)
+        mod_dir = _module_code_path(name, required=False)
 
         if mod_dir.exists() and not overwrite:
             raise ValueError(
@@ -296,7 +314,7 @@ def import_module(bundle_path: Path, overwrite: bool = False) -> str:
             )
 
         # Create/replace module directory
-        module_data_dir = module_child(MODULE_DATA_DIR, name)
+        module_data_dir = _module_data_path(name)
         # Source checkouts store code and data side by side; never remove the
         # module's Python package when replacing its persisted knowledge.
         for item in ("weights", "knowledge.db"):
