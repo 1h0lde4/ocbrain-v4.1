@@ -180,6 +180,8 @@ def test_release_workflow_uses_android_artifact_subdirectory():
     workflow = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
     assert "release-dist/android/ocbrain-android-termux.tar.gz" in workflow
     assert "release-dist/ocbrain-android-termux.tar.gz" not in workflow
+    assert "Validate release asset sizes" in workflow
+    assert "max_asset_bytes=2147483647" in workflow
 
 
 def test_apt_publisher_requires_signing_fingerprint_pin():
@@ -287,3 +289,8 @@ def test_debian_package_supports_libssl3_and_t64_runtime_names(tmp_path, monkeyp
     control = (package.parent / "DEBIAN" / "control").read_text(encoding="utf-8")
 
     assert "libssl3 | libssl3t64" in control
+
+
+def test_debian_package_supports_the_openssl_t64_transition():
+    builder = Path("install/build.py").read_text(encoding="utf-8")
+    assert "libssl3 | libssl3t64" in builder
