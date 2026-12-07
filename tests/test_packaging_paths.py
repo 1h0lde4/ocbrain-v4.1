@@ -166,3 +166,23 @@ def test_source_runtime_directory_retains_existing_relative_location():
     from core.paths import resolve_runtime_dir
 
     assert resolve_runtime_dir(installed=False) == Path(".data")
+
+def test_debian_user_service_respects_xdg_data_directory():
+    from install.build import debian_user_service_unit
+
+    unit = debian_user_service_unit()
+    assert "ExecStart=/usr/bin/ocbrain-start" in unit
+    assert "WorkingDirectory=%h" in unit
+    assert "OCBRAIN_DATA_DIR=" not in unit
+
+
+def test_release_workflow_uses_android_artifact_subdirectory():
+    workflow = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert "release-dist/android/ocbrain-android-termux.tar.gz" in workflow
+    assert "release-dist/ocbrain-android-termux.tar.gz" not in workflow
+
+
+def test_apt_publisher_requires_signing_fingerprint_pin():
+    workflow = Path(".github/workflows/apt-publish.yml").read_text(encoding="utf-8")
+    assert 'if [[ -z "$APT_GPG_FINGERPRINT" ]]' in workflow
+    assert 'if [[ "$FINGERPRINT" != "$expected" ]]' in workflow
