@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Optional, Union
 
 from core.module_paths import module_child
-from core.paths import APP_ROOT, DATA_DIR, IS_INSTALLED, MODULE_DATA_DIR, MODULES_DIR
+from core.paths import APP_ROOT, DATA_DIR, MODULE_DATA_DIR, MODULES_DIR, module_code_dir
 
 ROOT    = APP_ROOT
 MODULES = MODULES_DIR
@@ -131,7 +131,7 @@ def export_module(module_name: str, output_path: Optional[Path] = None) -> Path:
 
     # .isidentifier() above is the naming rule; module_child() is the
     # filesystem boundary (single component, resolved path inside the root).
-    mod_dir = module_child(MODULES, module_name)
+    mod_dir = module_code_dir(module_name)
     if not mod_dir.exists():
         raise ValueError(f"Module '{module_name}' not found.")
 
@@ -287,7 +287,7 @@ def import_module(bundle_path: Path, overwrite: bool = False) -> str:
                 f"Use only letters, digits, underscores."
             )
 
-        mod_dir = module_child(MODULES, name)
+        mod_dir = module_code_dir(name, required=False)
 
         if mod_dir.exists() and not overwrite:
             raise ValueError(
