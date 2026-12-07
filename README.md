@@ -326,14 +326,25 @@ This ambition does not override the Kernel Constitution or the Future Research V
 
 The installer uses the signed OCBrain APT repository only after the signing key has been independently pinned. Before the first signed package release, or when the APT repository is not configured, it falls back to an isolated Python virtual environment; it never installs dependencies into system Python.
 
-After the APT publisher workflow has run successfully, copy the full signing-key fingerprint from its GitHub Actions run summary and provide it to the bootstrap installer:
+Configure the APT signing key before running the publisher. Select the key you intend to use with GnuPG, then derive its full fingerprint and store the private key and fingerprint in the repository's Actions settings. The following commands require the GitHub CLI (`gh`) to be authenticated for this repository:
 
 ```bash
-export OCBRAIN_APT_KEY_FINGERPRINT='<published 40-character signing-key fingerprint>'
+gpg --list-secret-keys --keyid-format LONG
+KEY_ID='<the signing key ID shown above>'
+FINGERPRINT="$(gpg --with-colons --fingerprint "$KEY_ID" | awk -F: '$1 == "fpr" { print $10; exit }')"
+test -n "$FINGERPRINT"
+gpg --armor --export-secret-keys "$KEY_ID" | gh secret set APT_GPG_PRIVATE_KEY --repo 1h0lde4/ocbrain-v4.1
+gh variable set APT_GPG_FINGERPRINT --body "$FINGERPRINT" --repo 1h0lde4/ocbrain-v4.1
+```
+
+Keep the private key only in the Actions secret. Do not commit it or paste it into the repository. After Pages is configured and a release has published its package, provide that same fingerprint to the bootstrap installer:
+
+```bash
+export OCBRAIN_APT_KEY_FINGERPRINT="$FINGERPRINT"
 curl -fsSL https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/main/install.sh | bash
 ```
 
-Without this fingerprint, the installer refuses to trust a newly downloaded repository key and uses the isolated Python fallback instead. Once the signed source is configured, ordinary upgrades and installs use APT without needing to provide the fingerprint again.
+The installer refuses to trust a newly downloaded key unless its fingerprint exactly matches this independently supplied value. Once the signed APT source is configured, ordinary upgrades and `sudo apt install ocbrain` use APT without needing to provide the fingerprint again.
 
 Once the repository has been configured, upgrades and new installations use APT:
 
