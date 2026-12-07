@@ -16,11 +16,12 @@ from typing import Optional
 
 import requests
 
+from core.paths import APP_VERSION_FILE
+
 log = logging.getLogger("ocbrain")
 
 GITHUB_REPO   = "1h0lde4/ocbrain-v4.1"
 PROJECT_ROOT  = Path(__file__).parent.parent
-from core.paths import APP_VERSION_FILE
 VERSION_FILE  = APP_VERSION_FILE
 ROLLBACK_FILE = PROJECT_ROOT / ".rollback_commit"
 
