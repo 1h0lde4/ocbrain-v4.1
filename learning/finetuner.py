@@ -6,9 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from core.config import config
 from core.module_paths import module_child
-
-MODULES_DIR = Path(__file__).parent.parent / "modules"
-
+from core.paths import MODULE_DATA_DIR
 
 def train(module_name: str, data_path: Path) -> Path | None:
     """
@@ -19,7 +17,7 @@ def train(module_name: str, data_path: Path) -> Path | None:
         print("[finetuner] Training disabled in settings.")
         return None
 
-    pending = module_child(MODULES_DIR, module_name) / "weights" / "pending"
+    pending = module_child(MODULE_DATA_DIR, module_name) / "weights" / "pending"
     pending.mkdir(parents=True, exist_ok=True)
 
     state      = config.get_module_state(module_name)
