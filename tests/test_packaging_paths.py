@@ -188,6 +188,15 @@ def test_apt_publisher_requires_signing_fingerprint_pin():
     assert 'if [[ "$FINGERPRINT" != "$expected" ]]' in workflow
 
 
+def test_apt_publisher_only_hosts_selected_release_and_guards_pages_size():
+    workflow = Path(".github/workflows/apt-publish.yml").read_text(encoding="utf-8")
+    assert "Download the selected Debian package release" in workflow
+    assert 'gh release download "$RELEASE_TAG"' in workflow
+    assert "gh release list --repo \"$GITHUB_REPOSITORY\" --limit 1000" not in workflow
+    assert "max_package_size=900000000" in workflow
+    assert "GitHub Pages" in workflow
+
+
 def test_installed_module_factory_separates_source_from_writable_weights(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from core import module_factory
