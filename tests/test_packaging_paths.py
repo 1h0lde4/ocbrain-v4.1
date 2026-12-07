@@ -186,3 +186,43 @@ def test_apt_publisher_requires_signing_fingerprint_pin():
     workflow = Path(".github/workflows/apt-publish.yml").read_text(encoding="utf-8")
     assert 'if [[ -z "$APT_GPG_FINGERPRINT" ]]' in workflow
     assert 'if [[ "$FINGERPRINT" != "$expected" ]]' in workflow
+
+
+def test_installed_module_factory_separates_source_from_writable_weights(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from core import module_factory
+
+    bundled_modules = tmp_path / "bundle" / "modules"
+    custom_modules = tmp_path / "user-data" / "custom_modules"
+    module_data = tmp_path / "user-data" / "modules"
+    template = bundled_modules / "_template"
+    template.mkdir(parents=True)
+    (template / "module.py").write_text(
+        "NAME = {{NAME}}\nDESCRIPTION = {{DESC}}\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(module_factory, "MODULES_DIR", bundled_modules)
+    monkeypatch.setattr(module_factory, "MODULE_CODE_DIRS", (bundled_modules, custom_modules))
+    monkeypatch.setattr(module_factory, "USER_MODULES_DIR", custom_modules)
+    monkeypatch.setattr(module_factory, "MODULE_DATA_DIR", module_data)
+    monkeypatch.setattr(module_factory, "TEMPLATE_DIR", template)
+    monkeypatch.setattr(
+        module_factory,
+        "config",
+        SimpleNamespace(get=lambda key, default=None: True, register_module=lambda *args: None),
+    )
+
+    created = module_factory.create(
+        name="finance_helper",
+        desc="Persistent test module",
+        model="local-test",
+        keywords=[],
+        sources=[],
+    )
+
+    assert created == custom_modules / "finance_helper"
+    assert (created / "module.py").is_file()
+    assert not (created / "weights").exists()
+    for subdir in ("active", "previous", "pending"):
+        assert (module_data / "finance_helper" / "weights" / subdir).is_dir()
