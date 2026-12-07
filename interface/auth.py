@@ -55,6 +55,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Iterable, Mapping, MutableMapping, Optional
 
 from interface.headers import SECURITY_HEADERS
+from core.paths import data_path
 
 log = logging.getLogger(__name__)
 
@@ -69,7 +70,7 @@ ENV_ALLOWED_HOSTS = "OCBRAIN_API_ALLOWED_HOSTS"
 MIN_TOKEN_LENGTH = 32
 # Token location for a source checkout.  Frozen (PyInstaller) builds use a per-user
 # directory instead: see default_token_path().
-DEFAULT_TOKEN_PATH = Path(__file__).resolve().parent.parent / "data" / "api_token"
+DEFAULT_TOKEN_PATH = data_path("api_token")
 
 _IS_WINDOWS = os.name == "nt"  # a module constant so tests can exercise both branches
 
