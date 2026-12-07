@@ -150,7 +150,7 @@ Priority: optional
 Architecture: {architecture}
 Maintainer: OCBrain Team <hello@ocbrain.io>
 Homepage: https://github.com/1h0lde4/ocbrain-v4.1
-Depends: libc6 (>= 2.35), libstdc++6, libgcc-s1, libgomp1, libssl3, libffi8, libsqlite3-0, libbz2-1.0, liblzma5, zlib1g, ca-certificates
+Depends: libc6 (>= 2.35), libstdc++6, libgcc-s1, libgomp1, libssl3 | libssl3t64, libffi8, libsqlite3-0, libbz2-1.0, liblzma5, zlib1g, ca-certificates
 Description: OCBrain local-first cognitive system
  OCBrain is a local-first cognitive runtime with a command-line client
  and a separate user-scoped background service.
