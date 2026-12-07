@@ -35,12 +35,10 @@ jobs:
           APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
         run: |
           if [[ -z "$APT_GPG_PRIVATE_KEY" ]]; then
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::APT_GPG_PRIVATE_KEY is not configured; no APT repository was published."
-            echo "Add the signing key secret and rerun this workflow after configuring GitHub Pages."
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "::error::APT_GPG_PRIVATE_KEY is not configured; refusing to report an unpublished APT repository as successful."
+            exit 1
           fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
 
       - name: Install Debian repository tools
         if: steps.signing.outputs.configured == 'true'
