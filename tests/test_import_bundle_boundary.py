@@ -427,3 +427,15 @@ async def test_routes_still_return_the_import_result(root, monkeypatch, which):
     out = await endpoint(request_model(bundle_path="b.ocbrain", overwrite=True))
     assert out == {"status": "imported", "module": "finance_helper"}
     assert seen["args"] == (Path("b.ocbrain"), True)
+
+
+def test_installed_relative_import_root_uses_persistent_data_dir(tmp_path, monkeypatch):
+    import core.brain_export as be
+
+    user_data = tmp_path / "user-data"
+    monkeypatch.setattr(be, "IS_INSTALLED", True)
+    monkeypatch.setattr(be, "DATA_DIR", user_data)
+    monkeypatch.setattr(be, "ROOT", tmp_path / "pyinstaller-temp")
+    _config_returns(monkeypatch, "data/exports")
+
+    assert be.import_root() == os.path.realpath(user_data / "exports")
