@@ -122,6 +122,7 @@ Type=simple
 ExecStart=$venv_dir/bin/ocbrain-start
 WorkingDirectory=$data_home/ocbrain
 Environment=OCBRAIN_CONFIG_DIR=$config_home/ocbrain
+Environment=OCBRAIN_DATA_DIR=$data_home/ocbrain
 Restart=on-failure
 RestartSec=5
 UMask=0077
