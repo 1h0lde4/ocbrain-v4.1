@@ -131,10 +131,10 @@ WantedBy=default.target
 EOF
 
     ok "Installed OCBrain in an isolated Python environment."
-    export PATH="$bin_dir:$PATH"
     if [[ ":$PATH:" != *":$bin_dir:"* ]]; then
         warn "Add $bin_dir to PATH to use 'ocbrain' and 'ocbrain-start' in new shells."
     fi
+    export PATH="$bin_dir:$PATH"
 
     if [[ "$START_SERVICE" -eq 1 ]]; then
         enable_user_service "$unit_dir"
@@ -198,7 +198,10 @@ install_from_apt() {
         return 1
     fi
 
-    sudo_cmd apt-get install -y ocbrain
+    if ! sudo_cmd apt-get install -y ocbrain; then
+        warn "APT could not install the published OCBrain package."
+        return 1
+    fi
     ok "Installed OCBrain $candidate from the signed APT repository."
     if [[ "$START_SERVICE" -eq 1 ]]; then
         enable_user_service ""
