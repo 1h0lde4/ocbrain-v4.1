@@ -91,6 +91,16 @@ jobs:
       - name: Build Binary
         run: python install/build.py binary
 
+      - name: Smoke-test frozen Windows executables
+        shell: pwsh
+        run: |
+          $env:OCBRAIN_DATA_DIR = Join-Path $env:RUNNER_TEMP "ocbrain-release-smoke-data"
+          $env:OCBRAIN_CONFIG_DIR = Join-Path $env:RUNNER_TEMP "ocbrain-release-smoke-config"
+          & ".\dist\ocbrain.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "Frozen CLI --help failed with exit code $LASTEXITCODE" }
+          & ".\dist\ocbrain-start.exe" --check-install
+          if ($LASTEXITCODE -ne 0) { throw "Frozen service package diagnostics failed with exit code $LASTEXITCODE" }
+
       - name: Build Windows Installer
         run: |
           python install/build.py windows
