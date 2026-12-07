@@ -264,6 +264,16 @@ def test_installed_api_token_follows_explicit_data_directory(monkeypatch, tmp_pa
         home="/home/alice",
     ) == tmp_path / "ocbrain-state" / "api_token"
 
+def test_installed_python_token_follows_explicit_data_directory(tmp_path):
+    from interface.auth import default_token_path
+
+    assert default_token_path(
+        frozen=False,
+        platform="linux",
+        env={"OCBRAIN_DATA_DIR": str(tmp_path / "ocbrain-state")},
+        home="/home/alice",
+    ) == tmp_path / "ocbrain-state" / "api_token"
+
 
 
 def test_debian_package_supports_libssl3_and_t64_runtime_names(tmp_path, monkeypatch):
