@@ -331,3 +331,10 @@ def test_frozen_windows_diagnostics_checks_real_packaged_modules_and_api():
         "Dynamically discovered expert modules",
     ):
         assert required in source
+
+
+def test_readme_documents_non_circular_apt_signing_key_bootstrap():
+    readme = Path("README.md").read_text(encoding="utf-8")
+    assert "gh secret set APT_GPG_PRIVATE_KEY" in readme
+    assert "gh variable set APT_GPG_FINGERPRINT" in readme
+    assert 'export OCBRAIN_APT_KEY_FINGERPRINT="$FINGERPRINT"' in readme
