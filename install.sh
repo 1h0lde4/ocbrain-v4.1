@@ -1,236 +1,305 @@
 #!/usr/bin/env bash
-# install.sh — OCBrain one-liner installer
-# Usage: curl -fsSL https://raw.githubusercontent.com/1h0lde4/OCBrain/main/install.sh | bash
-#
-# Supports: Debian/Ubuntu (apt), Fedora/RHEL (dnf),
-#           Arch Linux (AUR), macOS (Homebrew), any OS (pip)
+# OCBrain installer
+# Usage:
+#   curl -fsSL https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/main/install.sh | bash -s -- --apt
+#   curl -fsSL https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/main/install.sh | bash -s -- --pip
+set -Eeuo pipefail
 
-set -euo pipefail
+readonly GITHUB_REPO="1h0lde4/ocbrain-v4.1"
+readonly GITHUB_RAW="https://raw.githubusercontent.com/${GITHUB_REPO}/main"
+readonly APT_REPO="${OCBRAIN_APT_REPO:-https://1h0lde4.github.io/ocbrain-v4.1/apt}"
+readonly APT_KEY_URL="${APT_REPO%/}/ocbrain-archive-keyring.gpg"
+readonly APT_KEYRING="/usr/share/keyrings/ocbrain-archive-keyring.gpg"
+readonly APT_SOURCE="/etc/apt/sources.list.d/ocbrain.list"
 
-GITHUB_REPO="1h0lde4/OCBrain"
-GITHUB_RAW="https://raw.githubusercontent.com/${GITHUB_REPO}/main"
-GITHUB_API="https://api.github.com/repos/${GITHUB_REPO}/releases/latest"
-APT_REPO="https://1h0ld4r.github.io/ocbrain/apt"
-GPG_KEY_URL="https://1h0lde4.github.io/ocbrain/apt/ocbrain.gpg"
+INSTALL_MODE="auto"
+START_SERVICE=1
+PYTHON_BIN=""
 
-RED='\033[0;31m'; GRN='\033[0;32m'; YLW='\033[1;33m'; BLU='\033[0;34m'; NC='\033[0m'
-info()  { echo -e "${BLU}[ocbrain]${NC} $*"; }
-ok()    { echo -e "${GRN}[ocbrain]${NC} ✓ $*"; }
-warn()  { echo -e "${YLW}[ocbrain]${NC} ⚠ $*"; }
-die()   { echo -e "${RED}[ocbrain]${NC} ✗ $*"; exit 1; }
+# ---------- Output ----------
 
-banner() {
-    echo ""
-    echo "  ╔══════════════════════════════════════╗"
-    echo "  ║   OCBrain  Installer  v2.0   ║"
-    echo "  ║   github.com/${GITHUB_REPO}  ║"
-    echo "  ╚══════════════════════════════════════╝"
-    echo ""
+info()  { printf '\033[0;34m[OCBrain]\033[0m %s\n' "$*"; }
+ok()    { printf '\033[0;32m[  OK  ]\033[0m %s\n' "$*"; }
+warn()  { printf '\033[0;33m[ WARN ]\033[0m %s\n' "$*" >&2; }
+error() { printf '\033[0;31m[ERROR ]\033[0m %s\n' "$*" >&2; }
+die()   { error "$*"; exit 1; }
+
+sudo_cmd() {
+    if [[ "${EUID}" -eq 0 ]]; then
+        "$@"
+    else
+        command -v sudo >/dev/null 2>&1 || die "sudo is required to install system packages."
+        sudo "$@"
+    fi
 }
 
-detect_os() {
-    if [[ "$OSTYPE" == "darwin"* ]]; then echo "macos"; return; fi
-    [[ -f /etc/os-release ]] || die "Cannot detect OS"
+is_debian_family() {
+    [[ -f /etc/os-release ]] || return 1
+    # shellcheck disable=SC1091
     . /etc/os-release
-    local id="${ID:-linux}" like="${ID_LIKE:-}"
-    for s in "$id" $like; do
-        case "${s,,}" in
-            arch|manjaro|endeavouros) echo "arch";  return ;;
-            fedora|rhel|centos|rocky|alma) echo "rpm"; return ;;
+    case "${ID:-}" in
+        debian|ubuntu|linuxmint|pop|elementary) return 0 ;;
+    esac
+    case " ${ID_LIKE:-} " in
+        *" debian "*|*" ubuntu "*) return 0 ;;
+    esac
+    return 1
+}
+
+# ---------- Python source installation fallback ----------
+
+find_python() {
+    local candidate version
+    for candidate in python3.14 python3.13 python3.12 python3.11 python3; do
+        command -v "$candidate" >/dev/null 2>&1 || continue
+        version="$("$candidate" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
+        case "$version" in
+            3.11|3.12|3.13|3.14)
+                PYTHON_BIN="$(command -v "$candidate")"
+                return 0
+                ;;
         esac
     done
-    echo "deb"
+    return 1
 }
 
-check_python() {
-    command -v python3 &>/dev/null || die "Python 3 not found. Install Python 3.11+ first."
-    local ver major minor
-    ver=$(python3 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')")
-    major=$(echo "$ver" | cut -d. -f1)
-    minor=$(echo "$ver" | cut -d. -f2)
-    [[ "$major" -ge 3 && "$minor" -ge 11 ]] || die "Python 3.11+ required (found $ver)"
-    ok "Python $ver"
-}
-
-get_latest_version() {
-    curl -fsSL "$GITHUB_API" 2>/dev/null \
-        | grep '"tag_name"' | cut -d'"' -f4 | tr -d 'v' \
-        || echo "2.0.0"
-}
-
-# ── Installation methods ──────────────────────────────────────
-
-install_pip() {
-    info "Installing via pip from GitHub..."
-    pip3 install --upgrade pip --quiet
-    pip3 install "git+https://github.com/${GITHUB_REPO}.git" --quiet
-    ok "Installed via pip"
-}
-
-install_pip_release() {
-    local ver="$1"
-    info "Installing release v${ver} via pip..."
-    pip3 install --upgrade pip --quiet
-    pip3 install "https://github.com/${GITHUB_REPO}/archive/refs/tags/v${ver}.tar.gz" --quiet
-    ok "Installed v${ver} via pip"
-}
-
-install_deb() {
-    info "Installing via apt (Debian/Ubuntu)..."
-    sudo apt-get update -qq
-    sudo apt-get install -y curl gnupg python3 python3-pip
-
-    if curl -fsSL "$GPG_KEY_URL" &>/dev/null; then
-        curl -fsSL "$GPG_KEY_URL" | sudo gpg --dearmor -o /usr/share/keyrings/ocbrain.gpg
-        echo "deb [signed-by=/usr/share/keyrings/ocbrain.gpg] $APT_REPO stable main" \
-            | sudo tee /etc/apt/sources.list.d/ocbrain.list > /dev/null
-        sudo apt-get update -qq
-        if sudo apt-get install -y ocbrain 2>/dev/null; then
-            ok "Installed via apt"; return
-        fi
+ensure_python() {
+    if find_python; then
+        return 0
     fi
-    warn "APT repo not ready — falling back to pip"
-    install_pip
-    _post_install_linux
+
+    if is_debian_family && command -v apt-get >/dev/null 2>&1; then
+        info "Installing Python venv prerequisites..."
+        sudo_cmd apt-get update -qq
+        sudo_cmd apt-get install -y python3 python3-venv python3-pip ca-certificates
+    fi
+
+    find_python || die "Python 3.11 or newer is required for the source install. Install Python 3.11+ and python3-venv, then retry."
 }
 
-install_rpm() {
-    info "Installing via dnf (Fedora/RHEL)..."
-    if command -v dnf &>/dev/null; then
-        if sudo dnf copr enable -y "${GITHUB_REPO/\//\/}" 2>/dev/null; then
-            sudo dnf install -y ocbrain 2>/dev/null && { ok "Installed via dnf"; return; }
-        fi
-    fi
-    warn "COPR repo not ready — falling back to pip"
-    sudo dnf install -y python3 python3-pip 2>/dev/null || true
-    install_pip
-    _post_install_linux
-}
+install_from_source() {
+    ensure_python
 
-install_arch() {
-    info "Installing via AUR (Arch Linux)..."
-    if command -v yay &>/dev/null; then
-        yay -S --noconfirm ocbrain 2>/dev/null && { ok "Installed via yay"; return; }
-    elif command -v paru &>/dev/null; then
-        paru -S --noconfirm ocbrain 2>/dev/null && { ok "Installed via paru"; return; }
-    fi
-    warn "AUR package not ready — falling back to pip"
-    install_pip
-    _post_install_linux
-}
+    local data_home config_home venv_dir bin_dir unit_dir
+    data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+    config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+    venv_dir="${OCBRAIN_VENV_DIR:-$data_home/ocbrain/venv}"
+    bin_dir="$HOME/.local/bin"
+    unit_dir="$config_home/systemd/user"
 
-install_macos() {
-    info "Installing on macOS..."
-    if ! command -v brew &>/dev/null; then
-        info "Installing Homebrew..."
-        /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    info "Creating isolated Python environment at $venv_dir..."
+    mkdir -p "$(dirname "$venv_dir")" "$bin_dir" "$unit_dir" "$data_home/ocbrain" "$config_home/ocbrain"
+    if [[ ! -x "$venv_dir/bin/python" ]]; then
+        "$PYTHON_BIN" -m venv "$venv_dir" || {
+            if is_debian_family; then
+                sudo_cmd apt-get install -y python3-venv
+                "$PYTHON_BIN" -m venv "$venv_dir"
+            else
+                die "Could not create a Python virtual environment. Install your OS venv package and retry."
+            fi
+        }
     fi
-    if brew tap "YOUR_USERNAME/ocbrain" 2>/dev/null && \
-       brew install --cask ocbrain 2>/dev/null; then
-        ok "Installed via Homebrew"
-    else
-        warn "Homebrew tap not ready — falling back to pip"
-        install_pip
-    fi
-    # LaunchAgent autostart
-    local plist="$HOME/Library/LaunchAgents/io.ocbrain.plist"
-    if [[ ! -f "$plist" ]]; then
-        curl -fsSL "${GITHUB_RAW}/install/io.ocbrain.plist" -o "$plist" 2>/dev/null || true
-        launchctl load "$plist" 2>/dev/null || true
-    fi
-}
 
-_post_install_linux() {
-    # Install systemd user service if available
-    if command -v systemctl &>/dev/null; then
-        local svc_dir="$HOME/.config/systemd/user"
-        mkdir -p "$svc_dir"
-        cat > "$svc_dir/ocbrain.service" << 'SVC'
+    "$venv_dir/bin/python" -m pip install --upgrade pip
+    "$venv_dir/bin/python" -m pip install --upgrade \
+        "https://github.com/${GITHUB_REPO}/archive/refs/heads/main.tar.gz"
+
+    [[ -x "$venv_dir/bin/ocbrain" ]] || die "The package installed without producing the 'ocbrain' command."
+    [[ -x "$venv_dir/bin/ocbrain-start" ]] || die "The package installed without producing the 'ocbrain-start' service command."
+
+    ln -sfn "$venv_dir/bin/ocbrain" "$bin_dir/ocbrain"
+    ln -sfn "$venv_dir/bin/ocbrain-start" "$bin_dir/ocbrain-start"
+
+    cat > "$unit_dir/ocbrain.service" <<EOF
 [Unit]
-Description=OCBrain
-After=network.target
+Description=OCBrain local cognitive service
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=ocbrain-start
+ExecStart=$venv_dir/bin/ocbrain-start
+WorkingDirectory=$data_home/ocbrain
+Environment=OCBRAIN_CONFIG_DIR=$config_home/ocbrain
 Restart=on-failure
 RestartSec=5
+UMask=0077
 
 [Install]
 WantedBy=default.target
-SVC
-        systemctl --user daemon-reload 2>/dev/null || true
-        systemctl --user enable ocbrain 2>/dev/null || true
-        ok "Systemd service enabled (ocbrain.service)"
+EOF
+
+    ok "Installed OCBrain in an isolated Python environment."
+    export PATH="$bin_dir:$PATH"
+    if [[ ":$PATH:" != *":$bin_dir:"* ]]; then
+        warn "Add $bin_dir to PATH to use 'ocbrain' and 'ocbrain-start' in new shells."
+    fi
+
+    if [[ "$START_SERVICE" -eq 1 ]]; then
+        enable_user_service "$unit_dir"
     fi
 }
 
-check_ollama() {
-    echo ""
-    if command -v ollama &>/dev/null; then
-        ok "Ollama found"
-        if ! ollama list 2>/dev/null | grep -qE "mistral|llama|gemma"; then
-            info "Pulling mistral model (may take a few minutes)..."
-            ollama pull mistral && ok "mistral model ready"
+# ---------- Signed APT repository ----------
+
+install_from_apt() {
+    is_debian_family || return 1
+    command -v apt-get >/dev/null 2>&1 || return 1
+    command -v curl >/dev/null 2>&1 || return 1
+    command -v gpg >/dev/null 2>&1 || return 1
+
+    local temporary_key actual_fingerprint expected_fingerprint architecture candidate
+    temporary_key="$(mktemp)"
+    trap 'rm -f "$temporary_key"' RETURN
+
+    info "Checking the signed OCBrain APT repository..."
+    if ! curl --fail --silent --show-error --location "$APT_KEY_URL" --output "$temporary_key"; then
+        warn "The OCBrain APT signing key is not published yet."
+        return 1
+    fi
+    if ! gpg --batch --show-keys "$temporary_key" >/dev/null 2>&1; then
+        warn "The downloaded APT key is not a valid OpenPGP public key."
+        return 1
+    fi
+
+    actual_fingerprint="$(gpg --batch --with-colons --show-keys "$temporary_key" | awk -F: '$1 == "fpr" { print toupper($10); exit }')"
+    [[ -n "$actual_fingerprint" ]] || {
+        warn "Could not read the APT key fingerprint."
+        return 1
+    }
+    expected_fingerprint="${OCBRAIN_APT_KEY_FINGERPRINT:-}"
+    if [[ -n "$expected_fingerprint" && "$actual_fingerprint" != "${expected_fingerprint// /}" ]]; then
+        warn "APT signing-key fingerprint mismatch; refusing to configure the repository."
+        return 1
+    fi
+
+    architecture="$(dpkg --print-architecture)"
+    case "$architecture" in
+        amd64|arm64) ;;
+        *) warn "The OCBrain APT repository does not publish architecture '$architecture'."; return 1 ;;
+    esac
+
+    sudo_cmd install -D -m 0644 "$temporary_key" "$APT_KEYRING"
+    printf 'deb [arch=%s signed-by=%s] %s stable main\n' \
+        "$architecture" "$APT_KEYRING" "$APT_REPO" |
+        sudo_cmd tee "$APT_SOURCE" >/dev/null
+
+    if ! sudo_cmd apt-get update -qq; then
+        warn "APT could not refresh the OCBrain repository."
+        sudo_cmd rm -f "$APT_SOURCE" "$APT_KEYRING"
+        return 1
+    fi
+
+    candidate="$(apt-cache policy ocbrain 2>/dev/null | awk '/Candidate:/ {print $2; exit}')"
+    if [[ -z "$candidate" || "$candidate" == "(none)" ]]; then
+        warn "No OCBrain .deb package is published for this architecture yet."
+        sudo_cmd rm -f "$APT_SOURCE" "$APT_KEYRING"
+        return 1
+    fi
+
+    sudo_cmd apt-get install -y ocbrain
+    ok "Installed OCBrain $candidate from the signed APT repository."
+    if [[ "$START_SERVICE" -eq 1 ]]; then
+        enable_user_service ""
+    fi
+    return 0
+}
+
+enable_user_service() {
+    local unit_dir="${1:-}"
+    command -v systemctl >/dev/null 2>&1 || {
+        warn "systemd was not found. Start the service with 'ocbrain-start' when needed."
+        return 0
+    }
+    systemctl --user daemon-reload >/dev/null 2>&1 || {
+        warn "No active systemd user manager. Enable the service after login with: systemctl --user enable --now ocbrain.service"
+        return 0
+    }
+    if systemctl --user enable --now ocbrain.service; then
+        ok "OCBrain user service enabled and started."
+    else
+        warn "The package is installed, but the service did not start. Inspect: systemctl --user status ocbrain.service"
+    fi
+}
+
+# ---------- Post-install checks ----------
+
+check_local_provider() {
+    local ollama_host
+    ollama_host="${OLLAMA_HOST:-http://127.0.0.1:11434}"
+    if command -v ollama >/dev/null 2>&1; then
+        if curl --fail --silent --max-time 2 "$ollama_host/api/tags" >/dev/null 2>&1; then
+            ok "A local Ollama endpoint is responding."
         else
-            ok "Ollama model(s) ready"
+            warn "Ollama is installed but not responding at $ollama_host. OCBrain is installed; configure an available local model provider before querying."
         fi
     else
-        warn "Ollama not installed — required for bootstrap stage"
-        warn "Install from: https://ollama.ai"
-        warn "Then run: ollama pull mistral && ollama pull codestral"
+        warn "No Ollama executable was detected. OCBrain does not install a model server or download model weights automatically."
     fi
 }
 
 post_install() {
-    echo ""
-    if command -v ocbrain &>/dev/null || python3 -c "import interface.cli" 2>/dev/null; then
-        ok "OCBrain installed successfully!"
-    else
-        warn "ocbrain not found in PATH — you may need to restart your shell"
-        warn "Or activate your virtualenv: source .venv/bin/activate"
-    fi
+    printf '\n'
+    ok "OCBrain installation finished."
+    printf '  Client:  ocbrain "your question"\n'
+    printf '  Status:  ocbrain status\n'
+    printf '  Service: systemctl --user status ocbrain.service\n'
+    printf '  Web UI:  http://127.0.0.1:7437\n'
+    printf '  Token:   ocbrain token --show\n'
+    printf '\n'
+    check_local_provider
+}
 
-    echo ""
-    echo "  ╔═════════════════════════════════════════╗"
-    echo "  ║   Getting started                       ║"
-    echo "  ║                                         ║"
-    echo "  ║   Start:    ocbrain-start              ║"
-    echo "  ║   Web UI:   http://localhost:7437       ║"
-    echo "  ║   Token:    ocbrain token --show        ║"
-    echo "  ║   CLI:      ocbrain \"your question\"   ║"
-    echo "  ║                                         ║"
-    echo "  ║   GitHub:                               ║"
-    echo "  ║   github.com/${GITHUB_REPO}    ║"
-    echo "  ╚═════════════════════════════════════════╝"
-    echo ""
+# ---------- Main ----------
+
+usage() {
+    cat <<'EOF'
+OCBrain installer
+
+Options:
+  --apt         Require the signed Debian/Ubuntu APT package (no source fallback).
+  --pip         Install from the source repository in an isolated virtualenv.
+  --no-service  Install but do not enable/start the user service.
+  --help        Show this help.
+
+Default on Debian/Ubuntu: use the signed APT package when published; otherwise
+fall back to an isolated virtualenv. Other supported POSIX systems use the
+virtualenv installation. The installer never runs pip against system Python.
+EOF
 }
 
 main() {
-    banner
-    check_python
-
-    OS=$(detect_os)
-    VERSION=$(get_latest_version)
-    info "OS: $OS | Latest release: v$VERSION"
-
-    # Allow --pip flag to force pip install
-    if [[ "${1:-}" == "--pip" ]]; then
-        install_pip
-        check_ollama
-        post_install
-        exit 0
+    if [[ "${EUID}" -eq 0 ]]; then
+        die "Run this installer as your normal user, not with sudo. It will request sudo only for APT operations."
     fi
 
-    case "$OS" in
-        deb)   install_deb   ;;
-        rpm)   install_rpm   ;;
-        arch)  install_arch  ;;
-        macos) install_macos ;;
-        *)     warn "Unknown OS — using pip"; install_pip ;;
-    esac
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --apt) INSTALL_MODE="apt" ;;
+            --pip) INSTALL_MODE="pip" ;;
+            --no-service) START_SERVICE=0 ;;
+            --help|-h) usage; return 0 ;;
+            *) die "Unknown option: $1 (use --help)" ;;
+        esac
+        shift
+    done
 
-    check_ollama
+    printf '\n'
+    printf '  OCBrain installer\n'
+    printf '  Local-first cognitive runtime\n\n'
+
+    if [[ "$INSTALL_MODE" == "apt" ]]; then
+        install_from_apt || die "APT installation is unavailable. The signed repository/key must be published and enabled first."
+    elif [[ "$INSTALL_MODE" == "pip" ]]; then
+        install_from_source
+    elif is_debian_family && install_from_apt; then
+        :
+    else
+        info "Using the isolated Python installation path."
+        install_from_source
+    fi
+
     post_install
 }
 
