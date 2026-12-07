@@ -42,6 +42,12 @@ def _run_pyinstaller(entrypoint: Path, name: str, include_web: bool = False) -> 
         str(ROOT),
         "--add-data",
         f"{ROOT / 'config'}{separator}config",
+        "--add-data",
+        f"{ROOT / 'modules'}{separator}modules",
+        "--add-data",
+        f"{ROOT / 'version.txt'}{separator}.",
+        "--collect-submodules",
+        "modules",
     ]
     if include_web:
         command.extend(
