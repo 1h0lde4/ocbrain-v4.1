@@ -249,15 +249,12 @@ jobs:
             release-dist/ocbrain-linux-amd64
             release-dist/ocbrain-cli-linux-amd64
             release-dist/*.deb
-            release-dist/ocbrain-windows-amd64.exe
-            release-dist/ocbrain-cli-windows-amd64.exe
             release-dist/*.exe
             release-dist/ocbrain-macos-amd64
             release-dist/ocbrain-cli-macos-amd64
             release-dist/*.pkg
             release-dist/*.rb
             release-dist/ocbrain-android-termux.tar.gz
-            release-dist/*.apk
           draft: false
           prerelease: false
           fail_on_unmatched_files: true
