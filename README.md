@@ -320,7 +320,48 @@ Progress toward AGI should therefore be judged by evidence of generalization to 
 
 This ambition does not override the Kernel Constitution or the Future Research Vault. An idea remains research until it has been investigated, architecturally reviewed, accepted through the appropriate ADR, placed on an approved roadmap, assigned an owner, and cleared by its dependencies. **The more general OCBrain becomes, the more important governance, verification, isolation, and user sovereignty become.**
 
-## Installation and development
+## Installation
+
+### Debian / Ubuntu (amd64)
+
+The recommended installer uses the signed OCBrain APT repository when it has been published. Until the first signed package release is available, it falls back to an isolated Python virtual environment; it never installs dependencies into system Python.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/main/install.sh | bash
+```
+
+Once the repository has been configured, upgrades and new installations use APT:
+
+```bash
+sudo apt update
+sudo apt install ocbrain
+```
+
+To require APT and refuse the Python fallback:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/main/install.sh | bash -s -- --apt
+```
+
+The package installs two commands: `ocbrain` (the CLI) and `ocbrain-start` (the long-running service). The installer enables the per-user systemd service when a user systemd manager is available. For a manual APT installation, enable it with:
+
+```bash
+systemctl --user enable --now ocbrain.service
+```
+
+The Debian package is currently built for amd64 on Ubuntu 22.04 (glibc 2.35). The signed repository is not live until the first release is built and published and the repository's GitHub Pages and signing-key settings are configured. The APT publisher requires the Actions secret `APT_GPG_PRIVATE_KEY`; `APT_GPG_PASSPHRASE` is optional, and the Actions variable `APT_GPG_FINGERPRINT` is recommended. In **Settings → Pages**, set the build/deployment source to **GitHub Actions**. Keep the private key only in Actions secrets; never commit it. The installer checks the downloaded key and supports an additional fingerprint pin through `OCBRAIN_APT_KEY_FINGERPRINT`.
+
+### Other Linux distributions and source installs
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/main/install.sh | bash -s -- --pip
+```
+
+This path requires Python **3.11 or newer** and creates a virtual environment under `~/.local/share/ocbrain/venv` by default. It installs a user-scoped systemd unit when systemd is available. It does not install Ollama or download model weights: configure a local model provider separately. The current binary APT repository is amd64-only; RPM and AUR packages are not published.
+
+User configuration and state are kept outside the application installation: Linux uses XDG config/data directories; macOS and Windows use their native per-user application-support directories. Removing the package does not remove those user data files.
+
+## Development installation
 
 The package declares Python **3.11 or newer**.
 
