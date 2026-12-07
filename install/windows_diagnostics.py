@@ -35,16 +35,6 @@ def main() -> int:
             errors.append(f"{label}: {type(exc).__name__}: {exc}")
             print(f"[FAIL] {label}: {type(exc).__name__}: {exc}")
 
-    try:
-        from core.paths import (
-            APP_ROOT,
-            APP_VERSION_FILE,
-            CONFIG_DIR if False else APP_ROOT,  # keep this import stdlib-safe below
-        )
-    except Exception:
-        # The real path/config imports are reported individually below.
-        pass
-
     def check_frozen_resources() -> None:
         if not getattr(sys, "frozen", False):
             raise RuntimeError("This diagnostic must run from the frozen executable")
