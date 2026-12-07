@@ -155,10 +155,10 @@ pkgver={VERSION}
 pkgrel=1
 pkgdesc="Local AI assistant with self-learning expert modules"
 arch=('x86_64')
-url="https://github.com/1h0lde4/OCBrain"
+url="https://github.com/1h0lde4/ocbrain-v4.1"
 license=('MIT')
 depends=('python>=3.11')
-source=("https://github.com/1h0lde4/OCBrain/releases/download/v{VERSION}/ocbrain-linux-amd64")
+source=("https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-linux-amd64")
 sha256sums=('SKIP')
 
 package() {{
@@ -212,7 +212,7 @@ def build_macos_pkg():
 <plist version="1.0">
 <dict>
   <key>Label</key>             <string>io.ocbrain</string>
-  <key>ProgramArguments</key>  <array><string>/usr/local/bin/ocbrain</string></array>
+  <key>ProgramArguments</key>  <array><string>/usr/local/bin/ocbrain-start</string></array>
   <key>RunAtLoad</key>         <true/>
   <key>KeepAlive</key>         <true/>
   <key>StandardOutPath</key>   <string>/tmp/ocbrain.log</string>
@@ -225,11 +225,12 @@ def build_macos_pkg():
     # Also build usr/local/bin structure for the binary if it was already built
     bin_dir = pkg_dir / "usr" / "local" / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
-    src_bin = DIST / "ocbrain"
-    if src_bin.exists():
-        shutil.copy(src_bin, bin_dir / "ocbrain")
-        os.chmod(bin_dir / "ocbrain", 0o755)
-        print("[build] macOS binary copied to package root.")
+    for binary_name in ("ocbrain", "ocbrain-start"):
+        src_bin = DIST / binary_name
+        if src_bin.exists():
+            shutil.copy2(src_bin, bin_dir / binary_name)
+            os.chmod(bin_dir / binary_name, 0o755)
+            print(f"[build] macOS {binary_name} binary copied to package root.")
 
     # Check if pkgbuild tool is available, and run it to produce .pkg
     if shutil.which("pkgbuild"):
@@ -252,11 +253,12 @@ def build_homebrew_formula():
     formula = DIST / "ocbrain.rb"
     formula.write_text(f"""cask "ocbrain" do
   version "{VERSION}"
-  url "https://github.com/1h0lde4/OCBrain/releases/download/v{VERSION}/ocbrain-macos.pkg"
+  url "https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-macos.pkg"
   name "OCBrain"
-  desc "Local AI assistant with self-learning expert modules"
-  homepage "https://ocbrain.io"
-  app "OCBrain.app"
+  desc "Local-first cognitive runtime"
+  homepage "https://github.com/1h0lde4/ocbrain-v4.1"
+  pkg "ocbrain-macos.pkg"
+  uninstall pkgutil: "io.ocbrain"
 end
 """)
     print(f"[build] Homebrew formula written: {formula}")
