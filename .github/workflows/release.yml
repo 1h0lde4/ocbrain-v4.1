@@ -6,14 +6,14 @@ on:
       version:
         description: 'The release version tag (e.g., v2.0.0)'
         required: true
-        default: 'v1.0.0'
+        default: 'v2.1.1'
 
 permissions:
   contents: write
 
 jobs:
   build-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -21,7 +21,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.12'
+          python-version: '3.11'
           cache: 'pip'
 
       - name: Write version file
@@ -42,14 +42,11 @@ jobs:
       - name: Build Debian Package
         run: python install/build.py deb
 
-      - name: Build RPM Spec & PKGBUILD
-        run: |
-          python install/build.py rpm
-          python install/build.py arch
 
-      - name: Rename binary for release
+      - name: Rename Linux binaries for release
         run: |
-          mv dist/ocbrain dist/ocbrain-linux-amd64
+          mv dist/ocbrain-start dist/ocbrain-linux-amd64
+          mv dist/ocbrain dist/ocbrain-cli-linux-amd64
 
       - name: Upload Linux Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -57,9 +54,8 @@ jobs:
           name: linux-artifacts
           path: |
             dist/ocbrain-linux-amd64
+            dist/ocbrain-cli-linux-amd64
             dist/*.deb
-            dist/*.spec
-            dist/PKGBUILD
 
   build-windows:
     runs-on: windows-latest
@@ -95,15 +91,26 @@ jobs:
       - name: Build Binary
         run: python install/build.py binary
 
+      - name: Smoke-test frozen Windows executables
+        shell: pwsh
+        run: |
+          $env:OCBRAIN_DATA_DIR = Join-Path $env:RUNNER_TEMP "ocbrain-release-smoke-data"
+          $env:OCBRAIN_CONFIG_DIR = Join-Path $env:RUNNER_TEMP "ocbrain-release-smoke-config"
+          & ".\dist\ocbrain.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "Frozen CLI --help failed with exit code $LASTEXITCODE" }
+          & ".\dist\ocbrain-start.exe" --check-install
+          if ($LASTEXITCODE -ne 0) { throw "Frozen service package diagnostics failed with exit code $LASTEXITCODE" }
+
       - name: Build Windows Installer
         run: |
           python install/build.py windows
           "C:\Program Files (x86)\NSIS\makensis.exe" dist\ocbrain_installer.nsi
         shell: cmd
 
-      - name: Rename binary for release
+      - name: Rename Windows binaries for release
         run: |
-          mv dist/ocbrain.exe dist/ocbrain-windows-amd64.exe
+          mv dist/ocbrain-start.exe dist/ocbrain-windows-amd64.exe
+          mv dist/ocbrain.exe dist/ocbrain-cli-windows-amd64.exe
         shell: bash
 
       - name: Upload Windows Artifacts
@@ -112,6 +119,7 @@ jobs:
           name: windows-artifacts
           path: |
             dist/ocbrain-windows-amd64.exe
+            dist/ocbrain-cli-windows-amd64.exe
             dist/*.exe
 
   build-macos:
@@ -146,9 +154,10 @@ jobs:
           python install/build.py macos
           python install/build.py homebrew
 
-      - name: Rename binary for release
+      - name: Rename macOS binaries for release
         run: |
-          mv dist/ocbrain dist/ocbrain-macos-amd64
+          mv dist/ocbrain-start dist/ocbrain-macos-amd64
+          mv dist/ocbrain dist/ocbrain-cli-macos-amd64
 
       - name: Upload macOS Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -156,6 +165,7 @@ jobs:
           name: macos-artifacts
           path: |
             dist/ocbrain-macos-amd64
+            dist/ocbrain-cli-macos-amd64
             dist/*.pkg
             dist/*.rb
 
@@ -240,6 +250,19 @@ jobs:
           name: android-artifacts
           path: release-dist
 
+      - name: Validate release asset sizes
+        run: |
+          set -euo pipefail
+          max_asset_bytes=2147483647
+          while IFS= read -r -d '' asset; do
+            size="$(stat -c '%s' "$asset")"
+            printf '%s %s bytes\n' "$asset" "$size"
+            if (( size > max_asset_bytes )); then
+              echo "::error::Release asset $asset is $size bytes; GitHub Release assets must be smaller than 2 GiB."
+              exit 1
+            fi
+          done < <(find release-dist -type f -print0)
+
       - name: Create Release and Upload Assets
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
@@ -247,16 +270,14 @@ jobs:
           name: Release ${{ github.event.inputs.version }}
           files: |
             release-dist/ocbrain-linux-amd64
+            release-dist/ocbrain-cli-linux-amd64
             release-dist/*.deb
-            release-dist/*.spec
-            release-dist/PKGBUILD
-            release-dist/ocbrain-windows-amd64.exe
             release-dist/*.exe
             release-dist/ocbrain-macos-amd64
+            release-dist/ocbrain-cli-macos-amd64
             release-dist/*.pkg
             release-dist/*.rb
-            release-dist/ocbrain-android-termux.tar.gz
-            release-dist/*.apk
+            release-dist/dist/android/ocbrain-android-termux.tar.gz
           draft: false
           prerelease: false
           fail_on_unmatched_files: true

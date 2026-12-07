@@ -19,11 +19,30 @@ from pathlib import Path
 from typing import Optional, Union
 
 from core.module_paths import module_child
+from core.paths import APP_ROOT, DATA_DIR, IS_INSTALLED, MODULE_DATA_DIR, MODULES_DIR, module_code_dir
 
-ROOT    = Path(__file__).parent.parent
-MODULES = ROOT / "modules"
-DATA    = ROOT / "data"
-EXPORTS = ROOT / "data" / "exports"
+ROOT    = APP_ROOT
+MODULES = MODULES_DIR
+_DEFAULT_MODULES = MODULES
+DATA    = DATA_DIR
+EXPORTS = DATA / "exports"
+
+
+def _module_code_path(name: str, *, required: bool = True) -> Path:
+    """Resolve module source, while honoring an explicitly redirected module root."""
+    if MODULES != _DEFAULT_MODULES:
+        candidate = module_child(MODULES, name)
+        if required and not candidate.is_dir():
+            raise ValueError(f"Module '{name}' not found.")
+        return candidate
+    return module_code_dir(name, required=required)
+
+
+def _module_data_path(name: str) -> Path:
+    """Use a redirected source/data root in checkout mode and XDG data when installed."""
+    if MODULES != _DEFAULT_MODULES and MODULE_DATA_DIR == MODULES_DIR:
+        return module_child(MODULES, name)
+    return module_child(MODULE_DATA_DIR, name)
 
 
 # ── /import boundary (CTX-EXPORT-001, issue #54) ──────────────────────────────
@@ -43,15 +62,24 @@ class BundlePathError(ValueError):
 
 
 def import_root() -> Optional[str]:
-    """Canonical import root from `global.import_root`, or None when it is
-    unset or unusable (the import is then refused). A relative value is
-    resolved against the project root."""
+    """Canonical import root from `global.import_root`, or None when unset.
+
+    Source checkouts retain project-root-relative paths (for example
+    "data/exports"). Installed builds resolve those paths inside the
+    persistent user data directory, never inside PyInstaller's temporary
+    extraction directory or read-only site-packages.
+    """
     from core.config import config
 
     configured = config.get("global.import_root")
     if not isinstance(configured, str) or not configured.strip():
         return None
     try:
+        if IS_INSTALLED and not os.path.isabs(configured):
+            relative = Path(configured)
+            if relative.parts and relative.parts[0] == "data":
+                relative = Path(*relative.parts[1:])
+            return os.path.realpath(os.path.join(os.fspath(DATA_DIR), os.fspath(relative)))
         return os.path.realpath(os.path.join(os.fspath(ROOT), configured))
     except (OSError, ValueError):
         return None
@@ -121,7 +149,7 @@ def export_module(module_name: str, output_path: Optional[Path] = None) -> Path:
 
     # .isidentifier() above is the naming rule; module_child() is the
     # filesystem boundary (single component, resolved path inside the root).
-    mod_dir = module_child(MODULES, module_name)
+    mod_dir = _module_code_path(module_name)
     if not mod_dir.exists():
         raise ValueError(f"Module '{module_name}' not found.")
 
@@ -154,12 +182,13 @@ def export_module(module_name: str, output_path: Optional[Path] = None) -> Path:
         )
 
         # 2. LoRA weights (active only)
-        weights_src = mod_dir / "weights" / "active"
+        module_data_dir = _module_data_path(module_name)
+        weights_src = module_data_dir / "weights" / "active"
         if weights_src.exists() and any(weights_src.iterdir()):
             shutil.copytree(weights_src, tmp_path / "weights")
 
         # 3. ChromaDB knowledge snapshot
-        kb_src = mod_dir / "knowledge.db"
+        kb_src = module_data_dir / "knowledge.db"
         if kb_src.exists():
             kb_dest = tmp_path / "knowledge"
             kb_dest.mkdir()
@@ -276,7 +305,7 @@ def import_module(bundle_path: Path, overwrite: bool = False) -> str:
                 f"Use only letters, digits, underscores."
             )
 
-        mod_dir = module_child(MODULES, name)
+        mod_dir = _module_code_path(name, required=False)
 
         if mod_dir.exists() and not overwrite:
             raise ValueError(
@@ -285,8 +314,15 @@ def import_module(bundle_path: Path, overwrite: bool = False) -> str:
             )
 
         # Create/replace module directory
-        if mod_dir.exists():
-            shutil.rmtree(mod_dir)
+        module_data_dir = _module_data_path(name)
+        # Source checkouts store code and data side by side; never remove the
+        # module's Python package when replacing its persisted knowledge.
+        for item in ("weights", "knowledge.db"):
+            target = module_data_dir / item
+            if target.is_dir():
+                shutil.rmtree(target)
+            elif target.exists():
+                target.unlink()
 
         # Scaffold minimal module if no module.py in bundle
         from core.module_factory import create as factory_create
@@ -304,7 +340,7 @@ def import_module(bundle_path: Path, overwrite: bool = False) -> str:
         # Restore weights
         weights_src = tmp_path / "weights"
         if weights_src.exists():
-            dest = mod_dir / "weights" / "active"
+            dest = module_data_dir / "weights" / "active"
             if dest.exists():
                 shutil.rmtree(dest)
             shutil.copytree(weights_src, dest)
@@ -312,7 +348,7 @@ def import_module(bundle_path: Path, overwrite: bool = False) -> str:
         # Restore ChromaDB
         kb_src = tmp_path / "knowledge" / "knowledge.db"
         if kb_src.exists():
-            kb_dest = mod_dir / "knowledge.db"
+            kb_dest = module_data_dir / "knowledge.db"
             if kb_dest.exists():
                 shutil.rmtree(kb_dest) if kb_dest.is_dir() else kb_dest.unlink()
             if kb_src.is_dir():

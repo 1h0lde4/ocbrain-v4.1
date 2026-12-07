@@ -36,9 +36,9 @@ class SQLiteGraphBackend(GraphBackend):
     asyncio coroutines are safe; SQLite serialises concurrent writers.
     """
 
-    def __init__(self, db_path: str = ".data/memory/graph.db") -> None:
+    def __init__(self, db_path: str | None = None) -> None:
         self._engine = GraphEngine(db_path=db_path)
-        logger.info("SQLiteGraphBackend ready: %s", db_path)
+        logger.info("SQLiteGraphBackend ready: %s", self._engine.db_path)
 
     async def _run(self, fn):
         """Dispatch synchronous *fn* to thread executor.

@@ -6,9 +6,23 @@ import shutil
 from pathlib import Path
 from core.config import config
 from core.module_paths import module_child
+from core.paths import (
+    MODULE_CODE_DIRS,
+    MODULE_DATA_DIR,
+    MODULES_DIR,
+    USER_MODULES_DIR,
+)
 
-TEMPLATE_DIR = Path(__file__).parent.parent / "modules" / "_template"
-MODULES_DIR  = Path(__file__).parent.parent / "modules"
+_DEFAULT_MODULES_DIR = MODULES_DIR
+_DEFAULT_MODULE_DATA_DIR = MODULE_DATA_DIR
+
+
+def _module_data_dir(name: str) -> Path:
+    """Resolve writable module state, honoring isolated source-root test overrides."""
+    if MODULES_DIR != _DEFAULT_MODULES_DIR and MODULE_DATA_DIR == _DEFAULT_MODULE_DATA_DIR:
+        return module_child(MODULES_DIR, name)
+    return module_child(MODULE_DATA_DIR, name)
+TEMPLATE_DIR = MODULES_DIR / "_template"
 
 
 def create(
@@ -42,7 +56,21 @@ def create(
     if not name.isidentifier():
         raise ValueError(f"Invalid module name: '{name}'. Use only letters, digits, underscores.")
 
-    dest = module_child(MODULES_DIR, name)  # .isidentifier() above is the naming rule
+    # Reject collisions with either bundled modules or user-created modules.
+    module_roots = tuple(dict.fromkeys((MODULES_DIR, *MODULE_CODE_DIRS, USER_MODULES_DIR)))
+    for root in module_roots:
+        existing = module_child(root, name)
+        if existing.exists():
+            raise ValueError(f"Module '{name}' already exists.")
+
+    # The source checkout writes beside bundled modules; an installed package
+    # writes user-created module code to the persistent user data directory.
+    # Honor a caller-supplied module root (also used by isolated deployments
+    # and tests); otherwise use the persistent custom-module directory.
+    destination_root = (
+        MODULES_DIR if USER_MODULES_DIR == _DEFAULT_MODULES_DIR else USER_MODULES_DIR
+    )
+    dest = module_child(destination_root, name)  # .isidentifier() above is the naming rule
     if dest.exists():
         # This message is returned verbatim in the 400 body of POST
         # /modules/new (HTTPException(400, str(e))), so it must not carry the
@@ -70,9 +98,11 @@ def create(
     text = text.replace("{{NAME}}", repr(name)).replace("{{DESC}}", repr(desc))
     mod_file.write_text(text)
 
-    # 3. Create weights subdirs
+    # 3. Create writable weights beside the persistent module data, not
+    # beside source code (which is read-only for installed packages).
+    module_data_dir = _module_data_dir(name)
     for sub in ["weights/active", "weights/previous", "weights/pending"]:
-        (dest / sub).mkdir(parents=True, exist_ok=True)
+        (module_data_dir / sub).mkdir(parents=True, exist_ok=True)
 
     # 4. Register in all three config files
     config.register_module(name, model, keywords, sources)

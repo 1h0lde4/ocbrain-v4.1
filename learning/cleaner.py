@@ -9,8 +9,10 @@ from learning.chunker import Chunk, chunk, deduplicate
 from learning.embedder import ingest_chunks
 from core.module_paths import module_child
 
-DATA_RAW    = Path(__file__).parent.parent / "data" / "raw"
-DATA_CHUNKS = Path(__file__).parent.parent / "data" / "chunks"
+from core.paths import DATA_DIR
+
+DATA_RAW    = DATA_DIR / "raw"
+DATA_CHUNKS = DATA_DIR / "chunks"
 
 
 def run_all(registry: dict):

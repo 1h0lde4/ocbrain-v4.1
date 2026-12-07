@@ -6,9 +6,10 @@ from datetime import datetime
 from pathlib import Path
 from core.config import config
 from core.module_paths import module_child
+from core.paths import MODULE_DATA_DIR
 
-MODULES_DIR = Path(__file__).parent.parent / "modules"
-
+# Kept as an alias for callers/tests that redirect the module data root.
+MODULES_DIR = MODULE_DATA_DIR
 
 def train(module_name: str, data_path: Path) -> Path | None:
     """

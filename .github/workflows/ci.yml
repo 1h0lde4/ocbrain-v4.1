@@ -89,6 +89,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Validate installer and Python package metadata
+        run: |
+          bash -n install.sh
+          python -m pip install --upgrade build
+          python -m build --wheel --sdist
+          python -m pip install --dry-run --no-deps dist/*.whl
+
       - name: Record the SQLite runtime this leg loads (print-only)
         # Evidence only; it never gates and never fails the job. The G4 migration's support floor
         # (SQLite >= 3.34.0, D-2) is a statement about the engine the interpreter actually loads, so
@@ -226,3 +233,65 @@ jobs:
 
       - name: Validate the owner-only ACL on the API token file (real icacls)
         run: python scripts/check_token_acl_windows.py
+
+  windows-frozen-smoke:
+    # Build and launch the actual frozen Windows executables and NSIS installer.
+    # The token-ACL job above is stdlib-only; this job covers PyInstaller/runtime
+    # imports and the installed filesystem layout on a Windows x64 runner.
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install OCBrain build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install chromadb==0.5.3 numpy==1.26.4 scipy==1.13.1
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Build frozen Windows executables
+        run: python install/build.py binary
+
+      - name: Smoke-test CLI and frozen service
+        shell: pwsh
+        run: |
+          $env:OCBRAIN_DATA_DIR = Join-Path $env:RUNNER_TEMP "ocbrain-smoke-data"
+          $env:OCBRAIN_CONFIG_DIR = Join-Path $env:RUNNER_TEMP "ocbrain-smoke-config"
+          & ".\\dist\\ocbrain.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "Frozen CLI --help failed with exit code $LASTEXITCODE" }
+          & ".\\dist\\ocbrain-start.exe" --check-install
+          if ($LASTEXITCODE -ne 0) { throw "Frozen service package diagnostics failed with exit code $LASTEXITCODE" }
+
+      - name: Install NSIS
+        run: choco install nsis -y
+
+      - name: Build NSIS installer
+        run: |
+          python install/build.py windows
+          & "C:\\Program Files (x86)\\NSIS\\makensis.exe" "dist\\ocbrain_installer.nsi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        shell: pwsh
+
+      - name: Install and smoke-test the generated Windows installer
+        shell: pwsh
+        run: |
+          $version = (Get-Content version.txt -Raw).Trim()
+          $setup = Join-Path (Get-Location) "dist\\ocbrain-$version-setup.exe"
+          if (-not (Test-Path $setup)) { throw "NSIS installer was not generated: $setup" }
+          $installDir = Join-Path $env:RUNNER_TEMP "OCBrain Windows Smoke"
+          & $setup /S "/D=$installDir"
+          if ($LASTEXITCODE -ne 0) { throw "NSIS installer failed with exit code $LASTEXITCODE" }
+          $env:OCBRAIN_DATA_DIR = Join-Path $env:RUNNER_TEMP "ocbrain-installed-data"
+          $env:OCBRAIN_CONFIG_DIR = Join-Path $env:RUNNER_TEMP "ocbrain-installed-config"
+          & (Join-Path $installDir "ocbrain.exe") --help
+          if ($LASTEXITCODE -ne 0) { throw "Installed CLI --help failed with exit code $LASTEXITCODE" }
+          & (Join-Path $installDir "ocbrain-start.exe") --check-install
+          if ($LASTEXITCODE -ne 0) { throw "Installed service package diagnostics failed with exit code $LASTEXITCODE" }

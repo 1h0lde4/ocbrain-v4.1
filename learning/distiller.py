@@ -22,7 +22,9 @@ from core.config import config
 from core.event_bus import bus
 from core.module_paths import module_child
 
-DATA_RAW = Path(__file__).parent.parent / "data" / "raw"
+from core.paths import DATA_DIR
+
+DATA_RAW = DATA_DIR / "raw"
 
 # Prompt templates for generating training pairs
 _PAIR_PROMPT = """You are generating training data for a specialized AI module on the topic: "{topic}"

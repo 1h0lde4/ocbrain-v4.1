@@ -7,11 +7,14 @@ import webbrowser
 from pathlib import Path
 from typing import Optional
 
+# Pillow can be imported without a desktop session. pystray cannot: on Linux
+# its import selects the Xorg backend and opens DISPLAY immediately. Keep
+# module import safe for headless servers and load pystray only in start().
 try:
-    import pystray
     from PIL import Image, ImageDraw
     TRAY_AVAILABLE = True
 except ImportError:
+    Image = ImageDraw = None
     TRAY_AVAILABLE = False
 
 from core.config import config
@@ -78,12 +81,27 @@ def _quit_app(icon, item):
     icon.stop()
     import os
     import signal
-    os.kill(os.getpid(), signal.SIGTERM)
+
+    # On Windows os.kill(pid, SIGTERM) maps to TerminateProcess, which skips
+    # Python's SIGTERM handler and the service's async cleanup. Raising the
+    # signal inside this process invokes the installed Python handler instead.
+    if hasattr(signal, "raise_signal"):
+        signal.raise_signal(signal.SIGTERM)
+    else:
+        os.kill(os.getpid(), signal.SIGTERM)
 
 
 def start(orchestrator=None):
     if not TRAY_AVAILABLE:
-        print("[tray] pystray or Pillow not installed — tray icon disabled.")
+        print("[tray] Pillow is not installed — tray icon disabled.")
+        return
+
+    try:
+        import pystray
+    except Exception as exc:
+        # Importing pystray may initialize a platform display backend. A
+        # headless Linux service must continue running without a tray icon.
+        print(f"[tray] System tray unavailable: {exc}")
         return
 
     def _build_menu():
@@ -103,13 +121,17 @@ def start(orchestrator=None):
         )
 
     global _icon
-    _icon = pystray.Icon(
-        "OCBrain",
-        _make_icon_image(),
-        "OCBrain",
-        menu=_build_menu(),
-    )
-
-    t = threading.Thread(target=_icon.run, daemon=True)
-    t.start()
+    try:
+        _icon = pystray.Icon(
+            "OCBrain",
+            _make_icon_image(),
+            "OCBrain",
+            menu=_build_menu(),
+        )
+        t = threading.Thread(target=_icon.run, daemon=True)
+        t.start()
+    except Exception as exc:
+        _icon = None
+        print(f"[tray] Could not start system tray icon: {exc}")
+        return
     print("[tray] System tray icon started.")

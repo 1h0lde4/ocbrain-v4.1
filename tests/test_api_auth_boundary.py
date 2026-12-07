@@ -1206,3 +1206,12 @@ class TestTokenNeverOnACommandLine:
             assert self._cmdlines_containing(secret) == []
         finally:
             self._stop()
+
+def test_frozen_token_path_honors_custom_data_directory():
+    path = auth.default_token_path(
+        frozen=True,
+        platform="linux",
+        env={"OCBRAIN_DATA_DIR": "/srv/ocbrain-data"},
+        home="/home/alice",
+    )
+    assert path == Path("/srv/ocbrain-data/api_token")

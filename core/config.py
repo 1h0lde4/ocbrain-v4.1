@@ -4,9 +4,12 @@ Loads: settings.toml, sources.toml, models.toml (existing)
        settings.yaml, user_prefs.yaml            (new in user's version)
 Hot-reloads on file change. No restart needed for most settings.
 """
+import os
+import shutil
 import sys
 import threading
 import time
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +21,60 @@ else:
 import tomli_w
 import yaml   # FIX BUG 5+6: load YAML config files
 
-CONFIG_DIR = Path(__file__).parent.parent / "config"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+_CONFIG_FILES = (
+    "settings.toml",
+    "sources.toml",
+    "models.toml",
+    "settings.yaml",
+    "user_prefs.yaml",
+)
+
+
+def _config_template_dir() -> Path:
+    """Locate immutable default configuration in source, wheel, or frozen builds."""
+    if getattr(sys, "frozen", False):
+        candidate = Path(getattr(sys, "_MEIPASS", PROJECT_ROOT)) / "config"
+        if candidate.is_dir():
+            return candidate
+    try:
+        candidate = Path(resources.files("config"))
+        if candidate.is_dir():
+            return candidate
+    except (ModuleNotFoundError, TypeError, AttributeError):
+        pass
+    return PROJECT_ROOT / "config"
+
+
+def _resolve_config_dir() -> Path:
+    """Use repository config in a checkout and a writable per-user copy when installed."""
+    override = os.environ.get("OCBRAIN_CONFIG_DIR")
+    source_config = PROJECT_ROOT / "config"
+    if not override and (PROJECT_ROOT / "pyproject.toml").is_file() and (source_config / "settings.toml").is_file():
+        return source_config
+
+    if override:
+        target = Path(override).expanduser()
+    elif sys.platform.startswith("win"):
+        config_home = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+        target = config_home / "OCBrain"
+    elif sys.platform == "darwin":
+        target = Path.home() / "Library" / "Application Support" / "OCBrain"
+    else:
+        config_home = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")).expanduser()
+        target = config_home / "ocbrain"
+
+    target.mkdir(parents=True, exist_ok=True, mode=0o700)
+    template = _config_template_dir()
+    for name in _CONFIG_FILES:
+        source = template / name
+        destination = target / name
+        if source.is_file() and not destination.exists():
+            shutil.copy2(source, destination)
+    return target
+
+
+CONFIG_DIR = _resolve_config_dir()
 
 # A6 audit fix: per-module state keys that are rare, identity/lifecycle-defining
 # writes (module stage transitions, which model backs a module) and must hit disk

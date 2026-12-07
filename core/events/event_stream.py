@@ -31,6 +31,8 @@ import os
 import sqlite3
 import time
 import uuid
+
+from core.paths import runtime_path
 from abc import ABC, abstractmethod
 from collections import defaultdict
 from contextlib import closing
@@ -167,9 +169,9 @@ class SQLiteEventStore(EventStore):
     All writes are through a single connection to maintain sequence ordering.
     """
 
-    def __init__(self, db_path: str = ".data/events/stream.db") -> None:
-        self._db_path = db_path
-        os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    def __init__(self, db_path: str | None = None) -> None:
+        self._db_path = str(db_path if db_path is not None else runtime_path("events", "stream.db"))
+        os.makedirs(os.path.dirname(self._db_path), exist_ok=True)
         self._sequence: int = 0
         self._init_db()
 

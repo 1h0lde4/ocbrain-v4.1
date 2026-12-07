@@ -14,6 +14,8 @@ from typing import Optional
 import chromadb
 
 from core.runtime.resilience import CircuitBreaker
+from core.module_paths import module_child
+from core.paths import DATA_DIR, MODULE_DATA_DIR, MODULES_DIR
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +47,28 @@ def _cache_set(key: tuple, chunks: list):
         _RETRIEVE_CACHE[key] = (chunks, time.time())
 
 
+def _migrate_legacy_module_data(name: str, destination: Path) -> None:
+    """Copy module-owned databases and weights out of immutable package files."""
+    import shutil
+
+    try:
+        legacy_root = module_child(MODULES_DIR, name)
+        if legacy_root.resolve() == destination.resolve():
+            return
+        destination.mkdir(parents=True, exist_ok=True)
+        for item in ("knowledge.db", "weights"):
+            source = legacy_root / item
+            target = destination / item
+            if not source.exists() or target.exists():
+                continue
+            if source.is_dir():
+                shutil.copytree(source, target)
+            else:
+                shutil.copy2(source, target)
+    except (OSError, ValueError):
+        log.exception("[%s] Could not migrate legacy module data", name)
+
+
 @dataclass
 class ModuleResult:
     answer: str
@@ -58,7 +82,8 @@ class BaseModule(ABC):
     name: str = "base"
 
     def __init__(self):
-        self.root: Path = Path(__file__).parent / self.name
+        self.root: Path = module_child(MODULE_DATA_DIR, self.name)
+        _migrate_legacy_module_data(self.name, self.root)
         self.root.mkdir(parents=True, exist_ok=True)
 
         for sub in ["weights/active", "weights/previous", "weights/pending"]:
@@ -181,7 +206,7 @@ class BaseModule(ABC):
         if not privacy.can_save_training():
             return
         import uuid as _uuid
-        out = Path(__file__).parent.parent / "data" / "raw" / self.name
+        out = module_child(DATA_DIR / "raw", self.name)
         out.mkdir(parents=True, exist_ok=True)
         pair  = {"query": query, "answer": answer, "timestamp": time.time()}
         fname = out / f"{_uuid.uuid4()}.json"

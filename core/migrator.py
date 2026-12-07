@@ -9,12 +9,12 @@ import sqlite3
 from pathlib import Path
 
 from core.brain_version import brain_version_manager
+from core.paths import APP_ROOT, DATA_DIR, IS_INSTALLED, MODULE_CODE_DIRS, MODULE_DATA_DIR
 
 log = logging.getLogger(__name__)
 
-ROOT    = Path(__file__).parent.parent
-DATA    = ROOT / "data"
-MODULES = ROOT / "modules"
+ROOT    = APP_ROOT
+DATA    = DATA_DIR
 
 
 def run_migrations():
@@ -58,13 +58,24 @@ def _migrate_v2():
     (DATA / "evals").mkdir(parents=True, exist_ok=True)
 
     # 2. Ensure all module weight dirs exist
-    for mod_dir in MODULES.iterdir():
-        if not mod_dir.is_dir() or mod_dir.name.startswith("_"):
+    seen_modules = set()
+    for code_root in MODULE_CODE_DIRS:
+        if not code_root.is_dir():
             continue
-        if mod_dir.name in {"__pycache__"}:
-            continue
-        for sub in ["weights/active", "weights/previous", "weights/pending"]:
-            (mod_dir / sub).mkdir(parents=True, exist_ok=True)
+        for mod_code_dir in code_root.iterdir():
+            if not mod_code_dir.is_dir() or mod_code_dir.name.startswith("_"):
+                continue
+            if mod_code_dir.name == "__pycache__" or not (mod_code_dir / "module.py").is_file():
+                continue
+            if mod_code_dir.name in seen_modules:
+                continue
+            seen_modules.add(mod_code_dir.name)
+            mod_data_dir = MODULE_DATA_DIR / mod_code_dir.name
+            # Installed builds migrate the legacy package-local weights in
+            # BaseModule.__init__. Creating the target first would prevent that.
+            if not IS_INSTALLED:
+                for sub in ["weights/active", "weights/previous", "weights/pending"]:
+                    (mod_data_dir / sub).mkdir(parents=True, exist_ok=True)
 
     # 3. Add schema_version to context.sqlite if missing
     ctx_db = DATA / "context.sqlite"
@@ -84,7 +95,7 @@ def _migrate_v2():
             log.warning(f"[migrator] context.sqlite schema update skipped: {e}")
 
     # 4. Ensure all __init__.py exist
-    for pkg in [ROOT/"core", ROOT/"modules", ROOT/"learning", ROOT/"interface"]:
+    for pkg in ([] if IS_INSTALLED else [ROOT/"core", ROOT/"modules", ROOT/"learning", ROOT/"interface"]):
         init = pkg / "__init__.py"
         if not init.exists():
             init.touch()

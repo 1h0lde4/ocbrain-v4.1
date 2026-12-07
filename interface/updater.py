@@ -9,17 +9,20 @@ import os
 import subprocess
 import sys
 import uuid
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
 import requests
 
+from core.paths import APP_VERSION_FILE
+
 log = logging.getLogger("ocbrain")
 
-GITHUB_REPO   = "1h0lde4/OCBrain"
+GITHUB_REPO   = "1h0lde4/ocbrain-v4.1"
 PROJECT_ROOT  = Path(__file__).parent.parent
-VERSION_FILE  = PROJECT_ROOT / "version.txt"
+VERSION_FILE  = APP_VERSION_FILE
 ROLLBACK_FILE = PROJECT_ROOT / ".rollback_commit"
 
 
@@ -30,7 +33,11 @@ def current_version() -> str:
     try:
         return VERSION_FILE.read_text().strip()
     except FileNotFoundError:
-        return "0.0.0"
+        try:
+            from importlib.metadata import version
+            return version("ocbrain")
+        except Exception:
+            return "0.0.0"
 
 
 def current_git_commit() -> Optional[str]:
@@ -173,6 +180,20 @@ def _check_via_commits(cv: str) -> UpdateResult:
 # ── Install ───────────────────────────────────────────────────────────────────
 
 def install(version: str) -> InstallResult:
+    # A one-file executable is managed by the OS package/release mechanism.
+    # Never attempt to replace it by invoking whichever pip is on PATH.
+    if getattr(sys, "frozen", False):
+        if sys.platform.startswith("linux") and shutil.which("apt-get"):
+            return InstallResult(
+                False,
+                "This OCBrain installation is managed by APT. Upgrade it with "
+                "'sudo apt update && sudo apt install --only-upgrade ocbrain'.",
+            )
+        return InstallResult(
+            False,
+            "This packaged OCBrain installation cannot self-update. Install the "
+            "latest release using the package manager or installer for this platform.",
+        )
     if not is_git_repo():
         return _install_via_pip(version)
     return _install_via_git(version)

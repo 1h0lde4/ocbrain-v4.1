@@ -2,6 +2,8 @@ import json
 import os
 import uuid
 import logging
+
+from core.paths import runtime_path
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
 
@@ -16,8 +18,8 @@ class CognitiveVault:
       - L3: Procedural (Workflows, Fixes)
       - L4: Archive (Raw provenance)
     """
-    def __init__(self, storage_dir: str = ".data/memory/cognitive"):
-        self.storage_dir = storage_dir
+    def __init__(self, storage_dir: str | None = None):
+        self.storage_dir = storage_dir or str(runtime_path("memory", "cognitive"))
         self.entries: List[Dict[str, Any]] = []
         self._ensure_dir()
         self._load()
