@@ -304,3 +304,30 @@ def test_debian_package_supports_libssl3_and_t64_runtime_names(tmp_path, monkeyp
 def test_debian_package_supports_the_openssl_t64_transition():
     builder = Path("install/build.py").read_text(encoding="utf-8")
     assert "libssl3 | libssl3t64" in builder
+
+def test_frozen_windows_entrypoint_handles_multiprocessing_before_runtime_imports():
+    source = Path("main.py").read_text(encoding="utf-8")
+    assert "multiprocessing.freeze_support()" in source
+    assert source.index("multiprocessing.freeze_support()") < source.index("import uvicorn")
+    assert '"--check-install"' in source
+    assert "install.windows_diagnostics" in source
+
+
+def test_windows_tray_quit_uses_python_signal_handler_for_cleanup():
+    source = Path("interface/tray.py").read_text(encoding="utf-8")
+    assert "signal.raise_signal(signal.SIGTERM)" in source
+    assert "os.kill(os.getpid(), signal.SIGTERM)" in source
+
+
+def test_frozen_windows_diagnostics_checks_real_packaged_modules_and_api():
+    source = Path("install/windows_diagnostics.py").read_text(encoding="utf-8")
+    for required in (
+        "sys.frozen",
+        "config/settings.toml",
+        "version.txt",
+        "sqlite3.connect",
+        "interface.api",
+        "modules.",
+        "Dynamically discovered expert modules",
+    ):
+        assert required in source
