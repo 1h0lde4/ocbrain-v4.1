@@ -65,8 +65,12 @@ def _migrate_v2():
         if mod_code_dir.name == "__pycache__" or not (mod_code_dir / "module.py").is_file():
             continue
         mod_data_dir = MODULE_DATA_DIR / mod_code_dir.name
-        for sub in ["weights/active", "weights/previous", "weights/pending"]:
-            (mod_data_dir / sub).mkdir(parents=True, exist_ok=True)
+        # Installed builds migrate the legacy package-local weights in
+        # BaseModule.__init__. Creating an empty target/weights here first
+        # would make that one-time copy look already completed.
+        if not IS_INSTALLED:
+            for sub in ["weights/active", "weights/previous", "weights/pending"]:
+                (mod_data_dir / sub).mkdir(parents=True, exist_ok=True)
 
     # 3. Add schema_version to context.sqlite if missing
     ctx_db = DATA / "context.sqlite"
