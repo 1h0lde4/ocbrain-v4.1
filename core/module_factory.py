@@ -8,6 +8,7 @@ from core.config import config
 from core.module_paths import module_child
 from core.paths import MODULE_CODE_DIRS, MODULES_DIR, USER_MODULES_DIR
 
+_DEFAULT_MODULES_DIR = MODULES_DIR
 TEMPLATE_DIR = MODULES_DIR / "_template"
 
 
@@ -43,14 +44,20 @@ def create(
         raise ValueError(f"Invalid module name: '{name}'. Use only letters, digits, underscores.")
 
     # Reject collisions with either bundled modules or user-created modules.
-    for root in MODULE_CODE_DIRS:
+    module_roots = tuple(dict.fromkeys((MODULES_DIR, *MODULE_CODE_DIRS, USER_MODULES_DIR)))
+    for root in module_roots:
         existing = module_child(root, name)
         if existing.exists():
             raise ValueError(f"Module '{name}' already exists.")
 
     # The source checkout writes beside bundled modules; an installed package
     # writes user-created module code to the persistent user data directory.
-    dest = module_child(USER_MODULES_DIR, name)  # .isidentifier() above is the naming rule
+    # Honor a caller-supplied module root (also used by isolated deployments
+    # and tests); otherwise use the persistent custom-module directory.
+    destination_root = (
+        MODULES_DIR if USER_MODULES_DIR == _DEFAULT_MODULES_DIR else USER_MODULES_DIR
+    )
+    dest = module_child(destination_root, name)  # .isidentifier() above is the naming rule
     if dest.exists():
         # This message is returned verbatim in the 400 body of POST
         # /modules/new (HTTPException(400, str(e))), so it must not carry the
