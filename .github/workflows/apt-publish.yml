@@ -102,6 +102,10 @@ jobs:
           APT_GPG_FINGERPRINT: ${{ vars.APT_GPG_FINGERPRINT }}
         run: |
           set -euo pipefail
+          if [[ -z "$APT_GPG_FINGERPRINT" ]]; then
+            echo "::error::Set the repository variable APT_GPG_FINGERPRINT before publishing the signed APT repository."
+            exit 1
+          fi
           GNUPGHOME="$RUNNER_TEMP/ocbrain-gnupg"
           export GNUPGHOME
           install -d -m 0700 "$GNUPGHOME"
@@ -113,7 +117,7 @@ jobs:
             exit 1
           }
           expected="$(printf '%s' "$APT_GPG_FINGERPRINT" | tr -d ' ' | tr '[:lower:]' '[:upper:]')"
-          if [[ -n "$expected" && "$FINGERPRINT" != "$expected" ]]; then
+          if [[ "$FINGERPRINT" != "$expected" ]]; then
             echo "::error::Imported signing key fingerprint does not match APT_GPG_FINGERPRINT."
             exit 1
           fi
