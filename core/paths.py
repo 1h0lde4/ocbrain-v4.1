@@ -7,7 +7,9 @@ instead of site-packages or PyInstaller's temporary extraction directory.
 from __future__ import annotations
 
 import os
+import shutil
 import sys
+import warnings
 from pathlib import Path
 from typing import Mapping
 
@@ -93,6 +95,36 @@ MODULES_DIR = APP_ROOT / "modules"
 # out of read-only site-packages and PyInstaller's temporary extraction tree.
 MODULE_DATA_DIR = MODULES_DIR if IS_SOURCE_CHECKOUT else DATA_DIR / "modules"
 APP_VERSION_FILE = APP_ROOT / "version.txt"
+
+
+def _migrate_legacy_data() -> None:
+    """Copy legacy package-local data into the persistent per-user directory once."""
+    if not IS_INSTALLED:
+        return
+    legacy_dir = APP_ROOT / "data"
+    if not legacy_dir.is_dir():
+        return
+    try:
+        if legacy_dir.resolve() == DATA_DIR.resolve():
+            return
+        DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for source in legacy_dir.iterdir():
+            target = DATA_DIR / source.name
+            if target.exists():
+                continue
+            if source.is_dir():
+                shutil.copytree(source, target)
+            elif source.is_file():
+                shutil.copy2(source, target)
+    except OSError as exc:
+        warnings.warn(
+            f"Could not migrate legacy OCBrain data from {legacy_dir}: {exc}",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+
+
+_migrate_legacy_data()
 
 
 def data_path(*parts: str) -> Path:
