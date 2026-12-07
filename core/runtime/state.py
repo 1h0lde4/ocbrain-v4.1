@@ -46,6 +46,8 @@ def default_state_db_path(frozen=None, platform=None, env=None, home=None) -> Pa
     """Resolve a writable database path for frozen installs; keep checkout behavior unchanged."""
     frozen = bool(getattr(sys, "frozen", False)) if frozen is None else bool(frozen)
     env = os.environ if env is None else env
+    if env.get("OCBRAIN_RUNTIME_DIR"):
+        return Path(env["OCBRAIN_RUNTIME_DIR"]).expanduser() / "runtime_state.sqlite"
     if env.get("OCBRAIN_DATA_DIR"):
         return Path(env["OCBRAIN_DATA_DIR"]).expanduser() / "runtime_state.sqlite"
     if not frozen:
