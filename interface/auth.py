@@ -148,11 +148,13 @@ def default_token_path(frozen: Optional[bool] = None, platform: Optional[str] = 
     builds use a persistent per-user directory instead.
     """
     frozen = bool(getattr(sys, "frozen", False)) if frozen is None else frozen
-    if not frozen:
-        return DEFAULT_TOKEN_PATH
     platform = platform or sys.platform
     env = os.environ if env is None else env
     home = home or str(Path.home())
+    if not frozen:
+        project_root = Path(__file__).resolve().parent.parent
+        if (project_root / "pyproject.toml").is_file() and (project_root / "config" / "settings.toml").is_file():
+            return DEFAULT_TOKEN_PATH
     if platform.startswith("win"):
         base = env.get("LOCALAPPDATA") or ntpath.join(home, "AppData", "Local")
         return Path(ntpath.join(base, "OCBrain", "api_token"))
