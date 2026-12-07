@@ -31,6 +31,7 @@ def _run_pyinstaller(entrypoint: Path, name: str, include_web: bool = False) -> 
         sys.executable, "-m", "PyInstaller",
         "--onefile", "--clean", "--noconfirm",
         "--name", name,
+        "--paths", str(ROOT),
         "--add-data", f"{ROOT / 'config'}{sep}config",
     ]
     if include_web:
@@ -183,7 +184,8 @@ RequestExecutionLevel admin
 
 Section "Install"
   SetOutPath "$INSTDIR"
-  File "ocbrain.exe"
+  File "dist\\ocbrain.exe"
+  File "dist\\ocbrain-start.exe"
   CreateShortCut "$DESKTOP\\OCBrain.lnk" "$INSTDIR\\ocbrain.exe"
   WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "OCBrain" "$INSTDIR\\ocbrain.exe"
   WriteUninstaller "$INSTDIR\\uninstall.exe"
@@ -191,6 +193,7 @@ SectionEnd
 
 Section "Uninstall"
   Delete "$INSTDIR\\ocbrain.exe"
+  Delete "$INSTDIR\\ocbrain-start.exe"
   Delete "$DESKTOP\\OCBrain.lnk"
   DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "OCBrain"
   RMDir "$INSTDIR"
