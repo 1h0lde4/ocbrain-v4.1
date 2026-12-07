@@ -19,11 +19,12 @@ from pathlib import Path
 from typing import Optional, Union
 
 from core.module_paths import module_child
+from core.paths import APP_ROOT, DATA_DIR, MODULE_DATA_DIR, MODULES_DIR
 
-ROOT    = Path(__file__).parent.parent
-MODULES = ROOT / "modules"
-DATA    = ROOT / "data"
-EXPORTS = ROOT / "data" / "exports"
+ROOT    = APP_ROOT
+MODULES = MODULES_DIR
+DATA    = DATA_DIR
+EXPORTS = DATA / "exports"
 
 
 # ── /import boundary (CTX-EXPORT-001, issue #54) ──────────────────────────────
@@ -154,12 +155,13 @@ def export_module(module_name: str, output_path: Optional[Path] = None) -> Path:
         )
 
         # 2. LoRA weights (active only)
-        weights_src = mod_dir / "weights" / "active"
+        module_data_dir = module_child(MODULE_DATA_DIR, module_name)
+        weights_src = module_data_dir / "weights" / "active"
         if weights_src.exists() and any(weights_src.iterdir()):
             shutil.copytree(weights_src, tmp_path / "weights")
 
         # 3. ChromaDB knowledge snapshot
-        kb_src = mod_dir / "knowledge.db"
+        kb_src = module_data_dir / "knowledge.db"
         if kb_src.exists():
             kb_dest = tmp_path / "knowledge"
             kb_dest.mkdir()
@@ -285,8 +287,9 @@ def import_module(bundle_path: Path, overwrite: bool = False) -> str:
             )
 
         # Create/replace module directory
-        if mod_dir.exists():
-            shutil.rmtree(mod_dir)
+        module_data_dir = module_child(MODULE_DATA_DIR, name)
+        if module_data_dir.exists():
+            shutil.rmtree(module_data_dir)
 
         # Scaffold minimal module if no module.py in bundle
         from core.module_factory import create as factory_create
@@ -304,7 +307,7 @@ def import_module(bundle_path: Path, overwrite: bool = False) -> str:
         # Restore weights
         weights_src = tmp_path / "weights"
         if weights_src.exists():
-            dest = mod_dir / "weights" / "active"
+            dest = module_data_dir / "weights" / "active"
             if dest.exists():
                 shutil.rmtree(dest)
             shutil.copytree(weights_src, dest)
@@ -312,7 +315,7 @@ def import_module(bundle_path: Path, overwrite: bool = False) -> str:
         # Restore ChromaDB
         kb_src = tmp_path / "knowledge" / "knowledge.db"
         if kb_src.exists():
-            kb_dest = mod_dir / "knowledge.db"
+            kb_dest = module_data_dir / "knowledge.db"
             if kb_dest.exists():
                 shutil.rmtree(kb_dest) if kb_dest.is_dir() else kb_dest.unlink()
             if kb_src.is_dir():
