@@ -1,0 +1,176 @@
+"""Smoke checks for a frozen OCBrain installation.
+
+Run with `ocbrain-start.exe --check-install`. This deliberately avoids starting
+Ollama, downloading embedding models, binding a port, or starting background
+services. It validates the frozen resources and the import/path operations that
+the regular service needs before it starts serving requests.
+"""
+from __future__ import annotations
+
+import importlib
+import os
+import sqlite3
+import sys
+import tempfile
+import traceback
+from pathlib import Path
+
+
+def _probe_writable(directory: Path) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=".ocbrain-write-check-", dir=directory)
+    os.close(fd)
+    Path(name).unlink()
+
+
+def main() -> int:
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    def check(label: str, action) -> None:
+        try:
+            action()
+            print(f"[OK] {label}")
+        except Exception as exc:
+            errors.append(f"{label}: {type(exc).__name__}: {exc}")
+            print(f"[FAIL] {label}: {type(exc).__name__}: {exc}")
+
+    try:
+        from core.paths import (
+            APP_ROOT,
+            APP_VERSION_FILE,
+            CONFIG_DIR if False else APP_ROOT,  # keep this import stdlib-safe below
+        )
+    except Exception:
+        # The real path/config imports are reported individually below.
+        pass
+
+    def check_frozen_resources() -> None:
+        if not getattr(sys, "frozen", False):
+            raise RuntimeError("This diagnostic must run from the frozen executable")
+        bundle_root = Path(getattr(sys, "_MEIPASS", ""))
+        if not bundle_root.is_dir():
+            raise FileNotFoundError(f"PyInstaller extraction directory missing: {bundle_root}")
+        for relative in (
+            Path("config") / "settings.toml",
+            Path("config") / "sources.toml",
+            Path("config") / "models.toml",
+            Path("modules") / "__init__.py",
+            Path("version.txt"),
+        ):
+            target = bundle_root / relative
+            if not target.is_file():
+                raise FileNotFoundError(f"Bundled resource missing: {relative}")
+
+    check("PyInstaller frozen resources", check_frozen_resources)
+
+    def check_user_paths() -> None:
+        from core.paths import DATA_DIR, RUNTIME_DIR, MODULES_DIR, MODULE_CODE_DIRS
+        from core.config import CONFIG_DIR
+
+        for name, path in (
+            ("data", DATA_DIR),
+            ("runtime", RUNTIME_DIR),
+            ("config", CONFIG_DIR),
+        ):
+            _probe_writable(Path(path))
+            print(f"     {name}: {path}")
+
+        if not MODULES_DIR.is_dir():
+            raise FileNotFoundError(f"Bundled modules directory missing: {MODULES_DIR}")
+        for root in MODULE_CODE_DIRS:
+            if root == MODULES_DIR:
+                continue
+            Path(root).mkdir(parents=True, exist_ok=True)
+
+        version = Path(__import__("core.paths", fromlist=["APP_VERSION_FILE"]).APP_VERSION_FILE)
+        if not version.is_file():
+            raise FileNotFoundError(f"Version file missing: {version}")
+
+    check("Persistent Windows data/config paths", check_user_paths)
+
+    def check_sqlite() -> None:
+        from core.paths import RUNTIME_DIR
+
+        RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(prefix=".ocbrain-sqlite-check-", suffix=".db", dir=RUNTIME_DIR)
+        os.close(fd)
+        path = Path(name)
+        try:
+            with sqlite3.connect(path) as connection:
+                connection.execute("CREATE TABLE smoke_check (value INTEGER NOT NULL)")
+                connection.execute("INSERT INTO smoke_check VALUES (1)")
+                value = connection.execute("SELECT value FROM smoke_check").fetchone()[0]
+                if value != 1:
+                    raise RuntimeError("SQLite read-after-write returned an unexpected value")
+        finally:
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    Path(f"{path}{suffix}").unlink()
+                except FileNotFoundError:
+                    pass
+
+    check("SQLite create/write/read/delete", check_sqlite)
+
+    def check_runtime_imports() -> None:
+        for module_name in (
+            "uvicorn",
+            "chromadb",
+            "fastapi",
+            "PIL",
+            "interface.api",
+            "interface.tray",
+            "interface.auth",
+            "core.module_registry",
+            "core.runtime.state",
+        ):
+            importlib.import_module(module_name)
+
+    check("Core runtime and API imports", check_runtime_imports)
+
+    def check_dynamic_expert_modules() -> None:
+        from core.paths import MODULES_DIR, MODULE_CODE_DIRS
+
+        package = importlib.import_module("modules")
+        for root in MODULE_CODE_DIRS:
+            value = str(root)
+            if value not in package.__path__:
+                package.__path__.append(value)
+
+        discovered: list[str] = []
+        seen: set[str] = set()
+        for root in MODULE_CODE_DIRS:
+            if not root.is_dir():
+                continue
+            for folder in sorted(root.iterdir()):
+                if (
+                    not folder.is_dir()
+                    or folder.name.startswith("_")
+                    or folder.name in {"base", "__pycache__"}
+                    or folder.name in seen
+                    or not (folder / "module.py").is_file()
+                ):
+                    continue
+                seen.add(folder.name)
+                importlib.import_module(f"modules.{folder.name}.module")
+                discovered.append(folder.name)
+
+        if not discovered:
+            raise RuntimeError(f"No expert module source files found below {MODULES_DIR}")
+        print(f"     expert modules imported: {', '.join(discovered)}")
+
+    check("Dynamically discovered expert modules", check_dynamic_expert_modules)
+
+    if errors:
+        print("\nOCBrain Windows package check FAILED:")
+        for error in errors:
+            print(f" - {error}")
+        return 1
+
+    print("\nOCBrain Windows package check PASSED.")
+    print("No server, model download, or Ollama request was started.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
