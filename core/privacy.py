@@ -5,6 +5,7 @@ Every write to disk or network call checks through this guard.
 from pathlib import Path
 from .config import config
 from .module_paths import module_child
+from core.paths import DATA_DIR
 
 
 class PrivacyGuard:
@@ -23,12 +24,12 @@ class PrivacyGuard:
     def wipe_module_data(self, module_name: str):
         """Delete all raw pairs and chunks for a module."""
         import shutil
-        for folder in ["data/raw", "data/chunks"]:
+        for folder in ["raw", "chunks"]:
             # module_name is an identifier, never a path: route it through the shared
             # containment helper so '../x' or an absolute path cannot aim
             # shutil.rmtree outside data/raw and data/chunks (CTX-EXPORT-001 class).
             # Raises InvalidModuleName before anything is deleted.
-            p = module_child(Path(__file__).parent.parent / folder, module_name)
+            p = module_child(DATA_DIR / folder, module_name)
             if p.exists():
                 shutil.rmtree(p)
         # Also wipe ChromaDB — handled by calling module.db.reset()
@@ -36,14 +37,13 @@ class PrivacyGuard:
     def wipe_all(self):
         """Nuclear option — wipe all user data."""
         import shutil
-        root = Path(__file__).parent.parent
-        for folder in ["data/raw", "data/chunks"]:
-            p = root / folder
+        for folder in ["raw", "chunks"]:
+            p = DATA_DIR / folder
             if p.exists():
                 shutil.rmtree(p)
                 p.mkdir(parents=True)
         # Wipe SQLite context
-        ctx = root / "data" / "context.sqlite"
+        ctx = DATA_DIR / "context.sqlite"
         if ctx.exists():
             ctx.unlink()
 
