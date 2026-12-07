@@ -1,7 +1,7 @@
 """
 install/build.py — CI packaging script.
 Run by GitHub Actions on every tagged release.
-Builds .deb, .rpm, PKGBUILD, .exe (NSIS), .pkg (macOS) from one script.
+Builds Debian, Windows, and macOS installers from one script.
 """
 import os
 import re
@@ -119,57 +119,6 @@ Description: OCBrain local-first cognitive system
     )
     print(f"[build] .deb built: {output}")
 
-def build_rpm_spec():
-    """Generate .spec file for RPM build (Fedora/RHEL/COPR)."""
-    print("[build] Generating .spec for RPM...")
-    spec = DIST / "ocbrain.spec"
-    spec.write_text(f"""Name:    ocbrain
-Version: {VERSION}
-Release: 1%{{?dist}}
-Summary: Local AI assistant with self-learning modules
-License: MIT
-URL:     https://github.com/1h0lde4/ocbrain-v4.1
-
-%description
-OCBrain is a local self-learning AI brain for OpenClaw.
-
-%install
-mkdir -p %{{buildroot}}/usr/local/bin
-install -m 755 ocbrain %{{buildroot}}/usr/local/bin/ocbrain
-
-%files
-/usr/local/bin/ocbrain
-
-%changelog
-* $(date '+%a %b %d %Y') OCBrain Team - {VERSION}-1
-- Release {VERSION}
-""")
-    print(f"[build] .spec written: {spec}")
-
-
-def build_pkgbuild():
-    """Generate PKGBUILD for AUR (Arch Linux)."""
-    print("[build] Generating PKGBUILD for AUR...")
-    pb = DIST / "PKGBUILD"
-    pb.write_text(f"""# Maintainer: OCBrain Team <hello@ocbrain.io>
-pkgname=ocbrain
-pkgver={VERSION}
-pkgrel=1
-pkgdesc="Local AI assistant with self-learning expert modules"
-arch=('x86_64')
-url="https://github.com/1h0lde4/ocbrain-v4.1"
-license=('MIT')
-depends=('python>=3.11')
-source=("https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-linux-amd64")
-sha256sums=('SKIP')
-
-package() {{
-  install -Dm755 "$srcdir/ocbrain-linux-amd64" "$pkgdir/usr/local/bin/ocbrain"
-}}
-""")
-    print(f"[build] PKGBUILD written: {pb}")
-
-
 def build_nsis():
     """Generate NSIS installer script for Windows."""
     print("[build] Generating NSIS script for Windows...")
@@ -275,8 +224,6 @@ if __name__ == "__main__":
     builders = {
         "binary":    build_binary,
         "deb":       build_deb,
-        "rpm":       build_rpm_spec,
-        "arch":      build_pkgbuild,
         "windows":   build_nsis,
         "macos":     build_macos_pkg,
         "homebrew":  build_homebrew_formula,
