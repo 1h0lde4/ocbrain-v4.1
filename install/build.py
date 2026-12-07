@@ -4,6 +4,7 @@ Run by GitHub Actions on every tagged release.
 Builds .deb, .rpm, PKGBUILD, .exe (NSIS), .pkg (macOS) from one script.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,68 +24,98 @@ def clean(target="all"):
         DIST.mkdir(parents=True, exist_ok=True)
 
 
-def build_binary():
-    """PyInstaller → single self-contained binary (no Python needed on target)."""
-    print("[build] Building binary with PyInstaller...")
+def _run_pyinstaller(entrypoint: Path, name: str, include_web: bool = False) -> None:
+    """Build one frozen entry point without conflating the CLI and server."""
     sep = os.pathsep
-    subprocess.run([
-        "pyinstaller",
-        "--onefile",
-        "--name", "ocbrain",
+    command = [
+        sys.executable, "-m", "PyInstaller",
+        "--onefile", "--clean", "--noconfirm",
+        "--name", name,
         "--add-data", f"{ROOT / 'config'}{sep}config",
-        "--add-data", f"{ROOT / 'interface' / 'web'}{sep}interface/web",
-        str(ROOT / "main.py"),
-    ], check=True)
-    print("[build] Binary built.")
+    ]
+    if include_web:
+        command.extend([
+            "--add-data", f"{ROOT / 'interface' / 'web'}{sep}interface/web",
+        ])
+    subprocess.run(command + [str(entrypoint)], check=True, cwd=ROOT)
+
+
+def build_binary():
+    """Build the interactive client and the long-running service separately."""
+    print("[build] Building OCBrain service binary...")
+    _run_pyinstaller(ROOT / "main.py", "ocbrain-start", include_web=True)
+    print("[build] Building OCBrain CLI binary...")
+    _run_pyinstaller(ROOT / "interface" / "cli.py", "ocbrain")
+    print("[build] CLI and service binaries built.")
 
 
 def build_deb():
-    """Build .deb package for Debian/Ubuntu."""
+    """Build a Debian package containing the CLI, service binary, and user unit."""
     print("[build] Building .deb...")
-    pkg_dir = DIST / f"ocbrain_{VERSION}_amd64"
-    for sub in ["DEBIAN", "usr/local/bin", "lib/systemd/user",
-                "usr/share/applications"]:
-        (pkg_dir / sub).mkdir(parents=True, exist_ok=True)
+    machine = os.uname().machine.lower()
+    architectures = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
+    architecture = architectures.get(machine)
+    if architecture is None:
+        raise RuntimeError(f"Unsupported Debian package architecture: {machine}")
 
-    # Control file
-    (pkg_dir / "DEBIAN" / "control").write_text(f"""Package: ocbrain
-Version: {VERSION}
-Architecture: amd64
-Maintainer: OCBrain Team <hello@ocbrain.io>
-Depends: python3 (>= 3.11)
-Description: OCBrain — local self-learning AI brain for OpenClaw
-""")
+    if not re.fullmatch(r"[0-9][A-Za-z0-9.+:~\\-]*", VERSION):
+        raise RuntimeError(f"Invalid Debian package version: {VERSION!r}")
 
-    # Binary
-    shutil.copy(ROOT / "dist" / "ocbrain", pkg_dir / "usr/local/bin/ocbrain")
-    os.chmod(pkg_dir / "usr/local/bin/ocbrain", 0o755)
+    cli_binary = DIST / ("ocbrain.exe" if os.name == "nt" else "ocbrain")
+    service_binary = DIST / ("ocbrain-start.exe" if os.name == "nt" else "ocbrain-start")
+    if not cli_binary.is_file() or not service_binary.is_file():
+        raise FileNotFoundError("Build both 'ocbrain' and 'ocbrain-start' binaries before building the .deb")
 
-    # Systemd user service
-    (pkg_dir / "lib/systemd/user/ocbrain.service").write_text("""[Unit]
-Description=OCBrain
-After=network.target
+    pkg_dir = DIST / f"ocbrain_{VERSION}_{architecture}"
+    if pkg_dir.exists():
+        shutil.rmtree(pkg_dir)
+    bin_dir = pkg_dir / "usr" / "bin"
+    unit_dir = pkg_dir / "usr" / "lib" / "systemd" / "user"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    unit_dir.mkdir(parents=True, exist_ok=True)
+
+    shutil.copy2(cli_binary, bin_dir / "ocbrain")
+    shutil.copy2(service_binary, bin_dir / "ocbrain-start")
+    os.chmod(bin_dir / "ocbrain", 0o755)
+    os.chmod(bin_dir / "ocbrain-start", 0o755)
+
+    (unit_dir / "ocbrain.service").write_text("""[Unit]
+Description=OCBrain local cognitive service
+After=network-online.target
+Wants=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/ocbrain
+Type=simple
+ExecStart=/usr/bin/ocbrain-start
+WorkingDirectory=%h
 Restart=on-failure
 RestartSec=5
+UMask=0077
 
 [Install]
 WantedBy=default.target
-""")
+""", encoding="utf-8")
 
-    # Desktop entry
-    (pkg_dir / "usr/share/applications/ocbrain.desktop").write_text("""[Desktop Entry]
-Name=OCBrain
-Exec=/usr/local/bin/ocbrain
-Icon=ocbrain
-Type=Application
-Categories=Utility;
-""")
+    control_dir = pkg_dir / "DEBIAN"
+    control_dir.mkdir(parents=True, exist_ok=True)
+    (control_dir / "control").write_text(f"""Package: ocbrain
+Version: {VERSION}
+Section: utils
+Priority: optional
+Architecture: {architecture}
+Maintainer: OCBrain Team <hello@ocbrain.io>
+Depends: libc6 (>= 2.35), libstdc++6, libgcc-s1, libgomp1, ca-certificates
+Description: OCBrain local-first cognitive system
+ OCBrain is a local-first cognitive runtime with a command-line client
+ and a separate user-scoped background service.
+""", encoding="utf-8")
 
-    subprocess.run(["dpkg-deb", "--build", str(pkg_dir)], check=True)
-    print(f"[build] .deb built: {pkg_dir}.deb")
-
+    output = DIST / f"ocbrain_{VERSION}_{architecture}.deb"
+    subprocess.run(
+        ["dpkg-deb", "--root-owner-group", "--build", str(pkg_dir), str(output)],
+        check=True,
+    )
+    print(f"[build] .deb built: {output}")
 
 def build_rpm_spec():
     """Generate .spec file for RPM build (Fedora/RHEL/COPR)."""
@@ -95,7 +126,7 @@ Version: {VERSION}
 Release: 1%{{?dist}}
 Summary: Local AI assistant with self-learning modules
 License: MIT
-URL:     https://github.com/1h0lde4/OCBrain
+URL:     https://github.com/1h0lde4/ocbrain-v4.1
 
 %description
 OCBrain is a local self-learning AI brain for OpenClaw.
