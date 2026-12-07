@@ -322,6 +322,18 @@ This ambition does not override the Kernel Constitution or the Future Research V
 
 ## Installation
 
+### Windows 11 (x64)
+
+Install using the Windows setup executable from the GitHub Release. The installer places the CLI and service executables in the application directory and keeps configuration and mutable runtime state under the signed-in user's Windows application-data directories.
+
+To validate the installed package without starting the service, open PowerShell in the installation directory and run:
+
+```powershell
+.\\ocbrain-start.exe --check-install
+```
+
+The check validates the bundled resources, writable data/configuration paths, SQLite, application imports, and dynamically loaded expert modules. It does not start Ollama, download model weights, or bind the web-server port. The service's persistent log is written to `%LOCALAPPDATA%\\OCBrain\\logs\\ocbrain.log`.
+
 ### Debian / Ubuntu (amd64)
 
 The installer uses the signed OCBrain APT repository only after the signing key has been independently pinned. Before the first signed package release, or when the APT repository is not configured, it falls back to an isolated Python virtual environment; it never installs dependencies into system Python.
