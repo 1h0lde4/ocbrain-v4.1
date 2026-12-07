@@ -91,10 +91,30 @@ IS_INSTALLED = IS_FROZEN or not IS_SOURCE_CHECKOUT
 DATA_DIR = resolve_data_dir()
 RUNTIME_DIR = resolve_runtime_dir()
 MODULES_DIR = APP_ROOT / "modules"
-# Keep source-checkout behavior unchanged; installed packages keep module data
-# out of read-only site-packages and PyInstaller's temporary extraction tree.
+# User-created module source must not be written into read-only site-packages
+# or PyInstaller's one-file extraction directory. Its durable state is stored
+# separately under DATA_DIR/modules/<name>.
+USER_MODULES_DIR = MODULES_DIR if IS_SOURCE_CHECKOUT else DATA_DIR / "custom_modules"
+MODULE_CODE_DIRS = (
+    (MODULES_DIR,)
+    if IS_SOURCE_CHECKOUT
+    else (MODULES_DIR, USER_MODULES_DIR)
+)
 MODULE_DATA_DIR = MODULES_DIR if IS_SOURCE_CHECKOUT else DATA_DIR / "modules"
 APP_VERSION_FILE = APP_ROOT / "version.txt"
+
+
+def module_code_dir(name: str, *, required: bool = True) -> Path:
+    """Resolve module source in bundled code first, then user-created modules."""
+    from core.module_paths import module_child
+
+    for root in MODULE_CODE_DIRS:
+        candidate = module_child(root, name)
+        if candidate.is_dir():
+            return candidate
+    if required:
+        raise FileNotFoundError(f"Module '{name}' not found.")
+    return module_child(USER_MODULES_DIR, name)
 
 
 def _migrate_legacy_data() -> None:
