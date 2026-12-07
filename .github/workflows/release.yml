@@ -277,7 +277,7 @@ jobs:
             release-dist/ocbrain-cli-macos-amd64
             release-dist/*.pkg
             release-dist/*.rb
-            release-dist/android/ocbrain-android-termux.tar.gz
+            release-dist/dist/android/ocbrain-android-termux.tar.gz
           draft: false
           prerelease: false
           fail_on_unmatched_files: true
