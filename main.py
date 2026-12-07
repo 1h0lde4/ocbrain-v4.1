@@ -65,7 +65,6 @@ import signal
 from pathlib import Path
 
 import uvicorn
-from core.runtime.state import state_store
 
 ROOT = Path(__file__).parent
 if str(ROOT) not in sys.path:
@@ -152,6 +151,10 @@ async def prewarm_models(modules: dict):
 
 
 async def main():
+    # Lazy import lets service_main configure persistent logging before a
+    # frozen install opens its SQLite state store.
+    from core.runtime.state import state_store
+
     print("=" * 55)
     
     # Step 0: State Store
@@ -542,6 +545,7 @@ def service_main() -> None:
         raise
     finally:
         from core.config import config as _cfg
+        from core.runtime.state import state_store
         _cfg.flush()          # persist any deferred model state
         asyncio.run(state_store.stop())
 
