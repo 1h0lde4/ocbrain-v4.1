@@ -249,4 +249,16 @@ jobs:
         run: python -m pip install --disable-pip-version-check "pytest>=8" "pytest-asyncio>=0.23.0" PyYAML tomli tomli-w pydantic aiofiles aiohttp beautifulsoup4 click datasketch "fastapi>=0.111.0" feedparser "httpx>=0.27.0" requests rich scipy trafilatura "uvicorn[standard]>=0.30.1"
 
       - name: Run the instance guard tests (includes the real two-process kill test)
-        run: python -m pytest tests/test_workflow_instance_guard.py -q -p no:cacheprovider
+        shell: pwsh
+        # The log of a failed Windows job is awkward to reach, so on failure the failing test
+        # names and the first assertion lines are also emitted as annotations on the job.
+        run: |
+          python -m pytest tests/test_workflow_instance_guard.py -q -rf --tb=short -p no:cacheprovider 2>&1 | Tee-Object -FilePath guard-tests.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            $failed = (Select-String -Path guard-tests.log -Pattern '^FAILED ' | ForEach-Object { $_.Line }) -join ' ;; '
+            Write-Output "::error title=guard tests failed on Windows::$failed"
+            $lines = (Select-String -Path guard-tests.log -Pattern '^E  ' | Select-Object -First 14 | ForEach-Object { $_.Line }) -join ' ;; '
+            Write-Output "::error title=first assertion lines::$lines"
+          }
+          exit $code
