@@ -6,9 +6,22 @@ import shutil
 from pathlib import Path
 from core.config import config
 from core.module_paths import module_child
-from core.paths import MODULE_CODE_DIRS, MODULES_DIR, USER_MODULES_DIR
+from core.paths import (
+    MODULE_CODE_DIRS,
+    MODULE_DATA_DIR,
+    MODULES_DIR,
+    USER_MODULES_DIR,
+)
 
 _DEFAULT_MODULES_DIR = MODULES_DIR
+_DEFAULT_MODULE_DATA_DIR = MODULE_DATA_DIR
+
+
+def _module_data_dir(name: str) -> Path:
+    """Resolve writable module state, honoring isolated source-root test overrides."""
+    if MODULES_DIR != _DEFAULT_MODULES_DIR and MODULE_DATA_DIR == _DEFAULT_MODULE_DATA_DIR:
+        return module_child(MODULES_DIR, name)
+    return module_child(MODULE_DATA_DIR, name)
 TEMPLATE_DIR = MODULES_DIR / "_template"
 
 
@@ -85,9 +98,11 @@ def create(
     text = text.replace("{{NAME}}", repr(name)).replace("{{DESC}}", repr(desc))
     mod_file.write_text(text)
 
-    # 3. Create weights subdirs
+    # 3. Create writable weights beside the persistent module data, not
+    # beside source code (which is read-only for installed packages).
+    module_data_dir = _module_data_dir(name)
     for sub in ["weights/active", "weights/previous", "weights/pending"]:
-        (dest / sub).mkdir(parents=True, exist_ok=True)
+        (module_data_dir / sub).mkdir(parents=True, exist_ok=True)
 
     # 4. Register in all three config files
     config.register_module(name, model, keywords, sources)
