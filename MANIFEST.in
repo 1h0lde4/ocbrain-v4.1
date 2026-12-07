@@ -1,0 +1,5 @@
+include README.md
+include version.txt
+include requirements.txt
+recursive-include config *.toml *.yaml *.yml
+recursive-include interface/web *
