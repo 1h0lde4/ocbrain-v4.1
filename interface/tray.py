@@ -81,7 +81,14 @@ def _quit_app(icon, item):
     icon.stop()
     import os
     import signal
-    os.kill(os.getpid(), signal.SIGTERM)
+
+    # On Windows os.kill(pid, SIGTERM) maps to TerminateProcess, which skips
+    # Python's SIGTERM handler and the service's async cleanup. Raising the
+    # signal inside this process invokes the installed Python handler instead.
+    if hasattr(signal, "raise_signal"):
+        signal.raise_signal(signal.SIGTERM)
+    else:
+        os.kill(os.getpid(), signal.SIGTERM)
 
 
 def start(orchestrator=None):
