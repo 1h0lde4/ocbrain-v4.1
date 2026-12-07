@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Optional, Union
 
 from core.module_paths import module_child
-from core.paths import APP_ROOT, DATA_DIR, MODULE_DATA_DIR, MODULES_DIR, module_code_dir
+from core.paths import APP_ROOT, DATA_DIR, IS_INSTALLED, MODULE_DATA_DIR, MODULES_DIR, module_code_dir
 
 ROOT    = APP_ROOT
 MODULES = MODULES_DIR
