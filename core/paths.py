@@ -89,7 +89,9 @@ IS_INSTALLED = IS_FROZEN or not IS_SOURCE_CHECKOUT
 DATA_DIR = resolve_data_dir()
 RUNTIME_DIR = resolve_runtime_dir()
 MODULES_DIR = APP_ROOT / "modules"
-MODULE_DATA_DIR = DATA_DIR / "modules"
+# Keep source-checkout behavior unchanged; installed packages keep module data
+# out of read-only site-packages and PyInstaller's temporary extraction tree.
+MODULE_DATA_DIR = MODULES_DIR if IS_SOURCE_CHECKOUT else DATA_DIR / "modules"
 APP_VERSION_FILE = APP_ROOT / "version.txt"
 
 
