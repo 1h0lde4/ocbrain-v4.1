@@ -1,0 +1,101 @@
+"""Canonical filesystem roots for source and installed OCBrain runs.
+
+A source checkout keeps its historical repository-local layout. A wheel or
+PyInstaller build writes mutable state under the current user's data directory
+instead of site-packages or PyInstaller's temporary extraction directory.
+"""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+from typing import Mapping
+
+PACKAGE_ROOT = Path(__file__).resolve().parent.parent
+APP_ROOT = Path(getattr(sys, "_MEIPASS", PACKAGE_ROOT)).resolve()
+IS_FROZEN = bool(getattr(sys, "frozen", False))
+
+
+def is_source_checkout(root: Path = PACKAGE_ROOT) -> bool:
+    """Return True only for a working tree that owns its project config."""
+    return (
+        (root / "pyproject.toml").is_file()
+        and (root / "config" / "settings.toml").is_file()
+    )
+
+
+def resolve_data_dir(
+    *,
+    installed: bool | None = None,
+    platform: str | None = None,
+    env: Mapping[str, str] | None = None,
+    home: str | Path | None = None,
+    package_root: Path = PACKAGE_ROOT,
+) -> Path:
+    """Resolve OCBrain's persistent, user-writable data directory."""
+    env = os.environ if env is None else env
+    override = env.get("OCBRAIN_DATA_DIR")
+    if override:
+        return Path(override).expanduser()
+
+    if installed is None:
+        installed = IS_FROZEN or not is_source_checkout(package_root)
+    if not installed:
+        return package_root / "data"
+
+    platform = platform or sys.platform
+    home_path = Path(home).expanduser() if home is not None else Path.home()
+
+    if platform.startswith("win"):
+        base = Path(env.get("LOCALAPPDATA") or home_path / "AppData" / "Local")
+        return base.expanduser() / "OCBrain"
+    if platform == "darwin":
+        return home_path / "Library" / "Application Support" / "OCBrain"
+
+    base = Path(env.get("XDG_DATA_HOME") or home_path / ".local" / "share")
+    return base.expanduser() / "ocbrain"
+
+
+def resolve_runtime_dir(
+    *,
+    installed: bool | None = None,
+    platform: str | None = None,
+    env: Mapping[str, str] | None = None,
+    home: str | Path | None = None,
+    package_root: Path = PACKAGE_ROOT,
+) -> Path:
+    """Resolve runtime databases/logical state, sharing the installed data root."""
+    env = os.environ if env is None else env
+    override = env.get("OCBRAIN_RUNTIME_DIR")
+    if override:
+        return Path(override).expanduser()
+
+    if installed is None:
+        installed = IS_FROZEN or not is_source_checkout(package_root)
+    if not installed:
+        return package_root / ".data"
+
+    return resolve_data_dir(
+        installed=True,
+        platform=platform,
+        env=env,
+        home=home,
+        package_root=package_root,
+    )
+
+
+DATA_DIR = resolve_data_dir()
+RUNTIME_DIR = resolve_runtime_dir()
+MODULES_DIR = APP_ROOT / "modules"
+MODULE_DATA_DIR = DATA_DIR / "modules"
+APP_VERSION_FILE = APP_ROOT / "version.txt"
+
+
+def data_path(*parts: str) -> Path:
+    """Return a path beneath the persistent user data directory."""
+    return DATA_DIR.joinpath(*parts)
+
+
+def runtime_path(*parts: str) -> Path:
+    """Return a path beneath the runtime database directory."""
+    return RUNTIME_DIR.joinpath(*parts)
