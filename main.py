@@ -487,7 +487,8 @@ def _handle_sigterm(sig, frame):
     sys.exit(0)
 
 
-if __name__ == "__main__":
+def service_main() -> None:
+    """Synchronous console-script entry point for the OCBrain service."""
     signal.signal(signal.SIGTERM, _handle_sigterm)
     try:
         asyncio.run(main())
@@ -497,4 +498,8 @@ if __name__ == "__main__":
         from core.config import config as _cfg
         _cfg.flush()          # persist any deferred model state
         asyncio.run(state_store.stop())
+
+
+if __name__ == "__main__":
+    service_main()
 
