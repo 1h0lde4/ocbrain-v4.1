@@ -11,8 +11,10 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-BRAIN_STATE_PATH = Path(__file__).parent.parent / "data" / "brain_state.json"
-APP_VERSION_PATH = Path(__file__).parent.parent / "version.txt"
+from core.paths import APP_VERSION_FILE, data_path
+
+BRAIN_STATE_PATH = data_path("brain_state.json")
+APP_VERSION_PATH = APP_VERSION_FILE
 
 
 @dataclass
@@ -80,7 +82,11 @@ class BrainVersionManager:
         try:
             return APP_VERSION_PATH.read_text().strip()
         except Exception:
-            return "2.0.0"
+            try:
+                from importlib.metadata import version
+                return version("ocbrain")
+            except Exception:
+                return "0.0.0"
 
     @property
     def schema_version(self) -> int:
