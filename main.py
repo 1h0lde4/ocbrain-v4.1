@@ -37,13 +37,27 @@ Architecture:
            "pure" capability path with no maturity-tracking layer.
 """
 
+import multiprocessing
 import sys
+
+# A frozen Windows executable must dispatch multiprocessing's child-process
+# command line before importing the application. Without this, a spawned
+# worker re-enters the service entry point and can recursively start OCBrain.
+if __name__ == "__main__":
+    multiprocessing.freeze_support()
 
 # `ocbrain token [--show|--rotate]`: in a packaged install this binary IS `ocbrain`.
 # Answer before importing anything heavy or starting anything (interface/token_cli.py).
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "token":
     from interface.token_cli import main as _token_main
     sys.exit(_token_main(sys.argv[2:]))
+
+# Release/CI and support diagnostics. This branch intentionally runs before
+# importing uvicorn, creating the runtime state store, or starting background
+# services, so it can validate a frozen install without launching the daemon.
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "--check-install":
+    from install.windows_diagnostics import main as _diagnostics_main
+    sys.exit(_diagnostics_main())
 
 import asyncio
 import logging
@@ -62,6 +76,34 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
 log = logging.getLogger("ocbrain")
+
+
+def _configure_file_logging() -> None:
+    """Persist service diagnostics outside the frozen executable directory."""
+    try:
+        from logging.handlers import RotatingFileHandler
+        from core.paths import runtime_path
+
+        log_path = runtime_path("logs", "ocbrain.log")
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        if not any(getattr(handler, "_ocbrain_file_log", False)
+                   for handler in logging.getLogger().handlers):
+            handler = RotatingFileHandler(
+                log_path,
+                maxBytes=5 * 1024 * 1024,
+                backupCount=3,
+                encoding="utf-8",
+            )
+            handler._ocbrain_file_log = True
+            handler.setFormatter(logging.Formatter(
+                "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+            ))
+            logging.getLogger().addHandler(handler)
+        log.info("Persistent log file: %s", log_path)
+    except Exception:
+        # Logging must never prevent service startup, particularly when a
+        # user has deliberately redirected the data directory.
+        log.exception("Could not initialize the persistent OCBrain log file")
 
 
 async def check_ollama() -> bool:
@@ -489,6 +531,7 @@ def _handle_sigterm(sig, frame):
 
 def service_main() -> None:
     """Synchronous console-script entry point for the OCBrain service."""
+    _configure_file_logging()
     signal.signal(signal.SIGTERM, _handle_sigterm)
     try:
         asyncio.run(main())
