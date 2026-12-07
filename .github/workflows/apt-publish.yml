@@ -69,17 +69,25 @@ jobs:
           echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
 
           tags="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName')"
+          selected_release_has_deb=false
           for tag in $tags; do
             destination="$RUNNER_TEMP/ocbrain-debs/$tag"
             mkdir -p "$destination"
             if gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
                 --pattern 'ocbrain_*_amd64.deb' --dir "$destination" 2>/dev/null; then
+              if [[ "$tag" == "$RELEASE_TAG" ]] && find "$destination" -maxdepth 1 -type f -name '*.deb' -print -quit | grep -q .; then
+                selected_release_has_deb=true
+              fi
               find "$destination" -maxdepth 1 -type f -name '*.deb' -exec cp {} "$RUNNER_TEMP/ocbrain-debs/" \;
             else
               rmdir "$destination" 2>/dev/null || true
             fi
           done
 
+          if [[ "$selected_release_has_deb" != "true" ]]; then
+            echo "::error::The selected release $RELEASE_TAG has no amd64 .deb asset; refusing to publish a stale APT index."
+            exit 1
+          fi
           test -n "$(find "$RUNNER_TEMP/ocbrain-debs" -maxdepth 1 -type f -name '*.deb' -print -quit)" || {
             echo "::error::No amd64 OCBrain .deb assets were found in published releases."
             exit 1
@@ -168,6 +176,7 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: ${{ runner.temp }}/ocbrain-apt-site
+          include-hidden-files: true
 
       - name: Deploy signed APT repository to GitHub Pages
         if: steps.signing.outputs.configured == 'true'
