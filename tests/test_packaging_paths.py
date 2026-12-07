@@ -68,3 +68,19 @@ def test_default_config_is_shipped_as_a_python_package():
     assert Path("config/__init__.py").is_file()
     for filename in ("settings.toml", "sources.toml", "models.toml"):
         assert (Path("config") / filename).is_file()
+
+
+def test_installed_config_is_seeded_once_and_user_changes_are_preserved(monkeypatch, tmp_path):
+    import core.config as config_module
+
+    user_config = tmp_path / "xdg-config" / "ocbrain"
+    monkeypatch.setenv("OCBRAIN_CONFIG_DIR", str(user_config))
+
+    resolved = config_module._resolve_config_dir()
+    assert resolved == user_config
+    settings = resolved / "settings.toml"
+    assert settings.is_file()
+
+    settings.write_text("# user-owned configuration\\n", encoding="utf-8")
+    assert config_module._resolve_config_dir() == user_config
+    assert settings.read_text(encoding="utf-8") == "# user-owned configuration\\n"
