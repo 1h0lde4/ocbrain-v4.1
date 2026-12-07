@@ -123,3 +123,41 @@ def test_source_checkout_keeps_module_code_and_data_together():
     from core.paths import MODULE_DATA_DIR, MODULES_DIR
 
     assert MODULE_DATA_DIR == MODULES_DIR
+
+
+def test_state_database_honors_explicit_runtime_directory():
+    path = default_state_db_path(
+        frozen=True,
+        platform="linux",
+        env={"OCBRAIN_RUNTIME_DIR": "/srv/ocbrain-runtime"},
+        home="/home/alice",
+    )
+    assert path == Path("/srv/ocbrain-runtime/runtime_state.sqlite")
+
+
+def test_pyinstaller_bundles_dynamic_module_sources_and_version(monkeypatch):
+    import os
+    from install import build as build_module
+
+    captured = {}
+    monkeypatch.setattr(build_module.shutil, "rmtree", lambda *args, **kwargs: None)
+    monkeypatch.setattr(build_module.shutil, "copytree", lambda *args, **kwargs: None)
+
+    def fake_run(command, **kwargs):
+        captured["command"] = command
+        captured["kwargs"] = kwargs
+
+    monkeypatch.setattr(build_module.subprocess, "run", fake_run)
+    build_module._run_pyinstaller(
+        build_module.ROOT / "main.py",
+        "ocbrain-start",
+        include_web=True,
+    )
+
+    command = captured["command"]
+    assert "--collect-submodules" in command
+    assert command[command.index("--collect-submodules") + 1] == "modules"
+    assert f"{build_module.DIST / '_runtime_modules'}{os.pathsep}modules" in command
+    assert f"{build_module.ROOT / 'version.txt'}{os.pathsep}." in command
+    assert f"{build_module.ROOT / 'config'}{os.pathsep}config" in command
+    assert f"{build_module.ROOT / 'interface' / 'web'}{os.pathsep}interface/web" in command
