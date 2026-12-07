@@ -29,6 +29,15 @@ def clean(target: str = "all") -> None:
 def _run_pyinstaller(entrypoint: Path, name: str, include_web: bool = False) -> None:
     """Build an independent executable for one public entry point."""
     separator = os.pathsep
+    # The runtime registry scans this directory and imports modules dynamically.
+    # Bundle module source files, but never ship user-trained weights or databases.
+    module_bundle = DIST / "_runtime_modules"
+    shutil.rmtree(module_bundle, ignore_errors=True)
+    shutil.copytree(
+        ROOT / "modules",
+        module_bundle,
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "weights", "knowledge.db"),
+    )
     command = [
         sys.executable,
         "-m",
@@ -43,7 +52,7 @@ def _run_pyinstaller(entrypoint: Path, name: str, include_web: bool = False) -> 
         "--add-data",
         f"{ROOT / 'config'}{separator}config",
         "--add-data",
-        f"{ROOT / 'modules'}{separator}modules",
+        f"{module_bundle}{separator}modules",
         "--add-data",
         f"{ROOT / 'version.txt'}{separator}.",
         "--collect-submodules",
