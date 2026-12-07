@@ -161,3 +161,8 @@ def test_pyinstaller_bundles_dynamic_module_sources_and_version(monkeypatch):
     assert f"{build_module.ROOT / 'version.txt'}{os.pathsep}." in command
     assert f"{build_module.ROOT / 'config'}{os.pathsep}config" in command
     assert f"{build_module.ROOT / 'interface' / 'web'}{os.pathsep}interface/web" in command
+
+def test_source_runtime_directory_retains_existing_relative_location():
+    from core.paths import resolve_runtime_dir
+
+    assert resolve_runtime_dir(installed=False) == Path(".data")
