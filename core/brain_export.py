@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Optional, Union
 
 from core.module_paths import module_child
-from core.paths import APP_ROOT, DATA_DIR, MODULE_DATA_DIR, MODULES_DIR
+from core.paths import APP_ROOT, DATA_DIR, IS_INSTALLED, MODULE_DATA_DIR, MODULES_DIR
 
 ROOT    = APP_ROOT
 MODULES = MODULES_DIR
@@ -44,15 +44,24 @@ class BundlePathError(ValueError):
 
 
 def import_root() -> Optional[str]:
-    """Canonical import root from `global.import_root`, or None when it is
-    unset or unusable (the import is then refused). A relative value is
-    resolved against the project root."""
+    """Canonical import root from `global.import_root`, or None when unset.
+
+    Source checkouts retain project-root-relative paths (for example
+    "data/exports"). Installed builds resolve those paths inside the
+    persistent user data directory, never inside PyInstaller's temporary
+    extraction directory or read-only site-packages.
+    """
     from core.config import config
 
     configured = config.get("global.import_root")
     if not isinstance(configured, str) or not configured.strip():
         return None
     try:
+        if IS_INSTALLED and not os.path.isabs(configured):
+            relative = Path(configured)
+            if relative.parts and relative.parts[0] == "data":
+                relative = Path(*relative.parts[1:])
+            return os.path.realpath(os.path.join(os.fspath(DATA_DIR), os.fspath(relative)))
         return os.path.realpath(os.path.join(os.fspath(ROOT), configured))
     except (OSError, ValueError):
         return None
