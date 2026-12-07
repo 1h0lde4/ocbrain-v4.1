@@ -151,6 +151,8 @@ def default_token_path(frozen: Optional[bool] = None, platform: Optional[str] = 
     platform = platform or sys.platform
     env = os.environ if env is None else env
     home = home or str(Path.home())
+    if env.get("OCBRAIN_DATA_DIR"):
+        return Path(env["OCBRAIN_DATA_DIR"]).expanduser() / "api_token"
     if not frozen:
         project_root = Path(__file__).resolve().parent.parent
         if (project_root / "pyproject.toml").is_file() and (project_root / "config" / "settings.toml").is_file():
