@@ -55,6 +55,11 @@ def _resolve_config_dir() -> Path:
 
     if override:
         target = Path(override).expanduser()
+    elif sys.platform.startswith("win"):
+        config_home = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+        target = config_home / "OCBrain"
+    elif sys.platform == "darwin":
+        target = Path.home() / "Library" / "Application Support" / "OCBrain"
     else:
         config_home = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")).expanduser()
         target = config_home / "ocbrain"
