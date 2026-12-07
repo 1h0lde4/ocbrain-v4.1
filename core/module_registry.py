@@ -10,7 +10,7 @@ from typing import Optional
 
 from core.module_paths import module_child
 from modules.base import BaseModule
-from core.paths import MODULES_DIR
+from core.paths import MODULE_CODE_DIRS, module_code_dir
 _SKIP = {"__pycache__", "_template", "base"}
 
 
@@ -21,21 +21,37 @@ def load_all() -> dict[str, BaseModule]:
     """
     modules: dict[str, BaseModule] = {}
 
-    for path in sorted(MODULES_DIR.iterdir()):
+    # Extend the regular 'modules' package search path to include durable
+    # user-created modules without writing them into the installed package.
+    module_package = importlib.import_module("modules")
+    for code_root in MODULE_CODE_DIRS:
+        if not code_root.is_dir():
+            continue
+        package_path = str(code_root)
+        if package_path not in module_package.__path__:
+            module_package.__path__.append(package_path)
+
+    paths = []
+    seen = set()
+    for code_root in MODULE_CODE_DIRS:
+        if not code_root.is_dir():
+            continue
+        for candidate in sorted(code_root.iterdir()):
+            if candidate.name in seen:
+                continue
+            seen.add(candidate.name)
+            paths.append(candidate)
+
+    for path in paths:
         if not path.is_dir():
             continue
         if path.name in _SKIP or path.name.startswith("."):
             continue
         mod_file = path / "module.py"
-        if not mod_file.exists():
+        if not mod_file.is_file():
             continue
 
         try:
-            # Ensure modules dir is importable
-            root = str(MODULES_DIR.parent)
-            if root not in sys.path:
-                sys.path.insert(0, root)
-
             mod_path = f"modules.{path.name}.module"
             module   = importlib.import_module(mod_path)
             instance = module.Module()
@@ -56,7 +72,10 @@ def load_all() -> dict[str, BaseModule]:
 
 def reload_module(module_name: str, existing: dict) -> Optional[BaseModule]:
     """Hot-reload a single module after weight update."""
-    path = module_child(MODULES_DIR, module_name) / "module.py"
+    try:
+        path = module_code_dir(module_name) / "module.py"
+    except (FileNotFoundError, ValueError):
+        return None
     if not path.exists():
         return None
     try:
