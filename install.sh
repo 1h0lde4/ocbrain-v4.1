@@ -68,7 +68,9 @@ find_python() {
             PYTHON_BIN="$(command -v "$candidate")"
             return 0
         fi
-    done < <({ compgen -c | grep -E '^python3(\.[0-9]+)?
+    done < <(compgen -c | grep -E '^python3(\.[0-9]+)?$' | sort -Vr -u)
+    return 1
+}
 
 ensure_python() {
     if find_python; then
