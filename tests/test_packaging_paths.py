@@ -339,3 +339,47 @@ def test_readme_documents_non_circular_apt_signing_key_bootstrap():
     assert "gh secret set APT_GPG_PRIVATE_KEY" in readme
     assert "gh variable set APT_GPG_FINGERPRINT" in readme
     assert 'export OCBRAIN_APT_KEY_FINGERPRINT="$FINGERPRINT"' in readme
+
+
+def test_windows_sqlite_diagnostic_closes_connection_before_removing_probe_files(
+    monkeypatch, tmp_path
+):
+    from install import windows_diagnostics
+
+    class FakeConnection:
+        closed = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            return False
+
+        def execute(self, statement):
+            return self
+
+        def fetchone(self):
+            return (1,)
+
+        def close(self):
+            self.closed = True
+
+    connection = FakeConnection()
+    monkeypatch.setattr(
+        windows_diagnostics.sqlite3,
+        "connect",
+        lambda path: connection,
+    )
+
+    original_unlink = Path.unlink
+
+    def unlink_only_after_close(path, *args, **kwargs):
+        assert connection.closed, "SQLite handle must close before database cleanup"
+        return original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink_only_after_close)
+
+    windows_diagnostics._check_sqlite_roundtrip(tmp_path)
+
+    assert connection.closed
+    assert not list(tmp_path.glob(".ocbrain-sqlite-check-*"))
