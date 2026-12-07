@@ -49,7 +49,9 @@ def default_state_db_path(frozen=None, platform=None, env=None, home=None) -> Pa
     if env.get("OCBRAIN_DATA_DIR"):
         return Path(env["OCBRAIN_DATA_DIR"]).expanduser() / "runtime_state.sqlite"
     if not frozen:
-        return Path(".data/runtime_state.sqlite")
+        project_root = Path(__file__).resolve().parents[2]
+        if (project_root / "pyproject.toml").is_file() and (project_root / "config" / "settings.toml").is_file():
+            return Path(".data/runtime_state.sqlite")
 
     platform = platform or sys.platform
     home = home or str(Path.home())
