@@ -351,10 +351,11 @@ curl -fsSL https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/main/install.s
 The package installs two commands: `ocbrain` (the CLI) and `ocbrain-start` (the long-running service). The installer enables the per-user systemd service when a user systemd manager is available. For a manual APT installation, enable it with:
 
 ```bash
+systemctl --user daemon-reload
 systemctl --user enable --now ocbrain.service
 ```
 
-The Debian package is currently built for amd64 on Ubuntu 22.04 (glibc 2.35); the installer therefore refuses the APT route on other architectures or older glibc releases. The signed repository is not live until a release is built and published and the repository's GitHub Pages and signing-key settings are configured. The APT publisher requires the Actions secret `APT_GPG_PRIVATE_KEY` and the repository variable `APT_GPG_FINGERPRINT`; `APT_GPG_PASSPHRASE` is optional. In **Settings → Pages**, set the build/deployment source to **GitHub Actions**. Keep the private key only in Actions secrets; never commit it. The publisher verifies the configured fingerprint against the signing key, and the installer requires the same independently published fingerprint in `OCBRAIN_APT_KEY_FINGERPRINT` before accepting the key.
+The Debian package is currently built for amd64 on Ubuntu 22.04 (glibc 2.35); the installer therefore refuses the APT route on other architectures or older glibc releases. The signed repository is not live until a release is built and published and the repository's GitHub Pages and signing-key settings are configured. The APT publisher requires the Actions secret `APT_GPG_PRIVATE_KEY` and repository variable `APT_GPG_FINGERPRINT`; `APT_GPG_PASSPHRASE` is optional. In **Settings → Pages**, set the build/deployment source to **GitHub Actions**. Keep the private key only in Actions secrets; never commit it. The publisher verifies the configured fingerprint against the signing key, and the installer requires the same independently published fingerprint in `OCBRAIN_APT_KEY_FINGERPRINT` before accepting the key. To stay within GitHub Pages' 1 GB published-site limit, the APT index contains only the selected release's amd64 package, not a history of every release. The publisher refuses a package larger than 900 MB so there is headroom for signed indices and metadata; a package that exceeds this limit needs smaller packaging or a different binary host before APT can go live.
 
 ### Other Linux distributions and source installs
 
