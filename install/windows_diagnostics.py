@@ -22,6 +22,46 @@ def _probe_writable(directory: Path) -> None:
     Path(name).unlink()
 
 
+def _check_sqlite_roundtrip(runtime_dir: Path) -> None:
+    """Verify SQLite writes and close the handle before deleting its files.
+
+    sqlite3.Connection's context manager commits or rolls back a transaction;
+    it does not close the connection. Windows refuses to unlink an open
+    database, so explicitly close it before cleaning up the probe files.
+    """
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(
+        prefix=".ocbrain-sqlite-check-",
+        suffix=".db",
+        dir=runtime_dir,
+    )
+    os.close(fd)
+    path = Path(name)
+    connection = None
+    try:
+        connection = sqlite3.connect(path)
+        with connection:
+            connection.execute("CREATE TABLE smoke_check (value INTEGER NOT NULL)")
+            connection.execute("INSERT INTO smoke_check VALUES (1)")
+            value = connection.execute(
+                "SELECT value FROM smoke_check"
+            ).fetchone()[0]
+            if value != 1:
+                raise RuntimeError(
+                    "SQLite read-after-write returned an unexpected value"
+                )
+    finally:
+        try:
+            if connection is not None:
+                connection.close()
+        finally:
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    Path(f"{path}{suffix}").unlink()
+                except FileNotFoundError:
+                    pass
+
+
 def main() -> int:
     errors: list[str] = []
 
@@ -80,23 +120,7 @@ def main() -> int:
     def check_sqlite() -> None:
         from core.paths import RUNTIME_DIR
 
-        RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
-        fd, name = tempfile.mkstemp(prefix=".ocbrain-sqlite-check-", suffix=".db", dir=RUNTIME_DIR)
-        os.close(fd)
-        path = Path(name)
-        try:
-            with sqlite3.connect(path) as connection:
-                connection.execute("CREATE TABLE smoke_check (value INTEGER NOT NULL)")
-                connection.execute("INSERT INTO smoke_check VALUES (1)")
-                value = connection.execute("SELECT value FROM smoke_check").fetchone()[0]
-                if value != 1:
-                    raise RuntimeError("SQLite read-after-write returned an unexpected value")
-        finally:
-            for suffix in ("", "-wal", "-shm"):
-                try:
-                    Path(f"{path}{suffix}").unlink()
-                except FileNotFoundError:
-                    pass
+        _check_sqlite_roundtrip(Path(RUNTIME_DIR))
 
     check("SQLite create/write/read/delete", check_sqlite)
 
