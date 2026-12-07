@@ -73,7 +73,7 @@ def resolve_runtime_dir(
     if installed is None:
         installed = IS_FROZEN or not is_source_checkout(package_root)
     if not installed:
-        return package_root / ".data"
+        return Path(".data")
 
     return resolve_data_dir(
         installed=True,
@@ -84,6 +84,8 @@ def resolve_runtime_dir(
     )
 
 
+IS_SOURCE_CHECKOUT = is_source_checkout()
+IS_INSTALLED = IS_FROZEN or not IS_SOURCE_CHECKOUT
 DATA_DIR = resolve_data_dir()
 RUNTIME_DIR = resolve_runtime_dir()
 MODULES_DIR = APP_ROOT / "modules"
