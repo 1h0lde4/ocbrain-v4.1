@@ -1,6 +1,10 @@
 import asyncio
+import os
 import sqlite3
 import logging
+import ntpath
+import posixpath
+import sys
 import time
 from collections import deque
 from contextlib import closing
@@ -38,13 +42,33 @@ class StateQueue(deque):
         return len(self)
 
 
+def default_state_db_path(frozen=None, platform=None, env=None, home=None) -> Path:
+    """Resolve a writable database path for frozen installs; keep checkout behavior unchanged."""
+    frozen = bool(getattr(sys, "frozen", False)) if frozen is None else bool(frozen)
+    env = os.environ if env is None else env
+    if env.get("OCBRAIN_DATA_DIR"):
+        return Path(env["OCBRAIN_DATA_DIR"]).expanduser() / "runtime_state.sqlite"
+    if not frozen:
+        return Path(".data/runtime_state.sqlite")
+
+    platform = platform or sys.platform
+    home = home or str(Path.home())
+    if platform.startswith("win"):
+        base = env.get("LOCALAPPDATA") or ntpath.join(home, "AppData", "Local")
+        return Path(ntpath.join(base, "OCBrain", "runtime_state.sqlite"))
+    if platform == "darwin":
+        return Path(posixpath.join(home, "Library", "Application Support", "OCBrain", "runtime_state.sqlite"))
+    base = env.get("XDG_DATA_HOME") or posixpath.join(home, ".local", "share")
+    return Path(posixpath.join(base, "ocbrain", "runtime_state.sqlite"))
+
+
 class StateStore:
     """
     Manages runtime state (maturity scores, training data) in SQLite.
     Implements an async write queue to batch I/O and prevent blocking.
     """
-    def __init__(self, db_path: str = ".data/runtime_state.sqlite"):
-        self.db_path = Path(db_path)
+    def __init__(self, db_path: str | None = None):
+        self.db_path = Path(db_path) if db_path is not None else default_state_db_path()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
         
