@@ -178,7 +178,8 @@ def test_debian_user_service_respects_xdg_data_directory():
 
 def test_release_workflow_uses_android_artifact_subdirectory():
     workflow = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
-    assert "release-dist/android/ocbrain-android-termux.tar.gz" in workflow
+    assert "release-dist/dist/android/ocbrain-android-termux.tar.gz" in workflow
+    assert "release-dist/android/ocbrain-android-termux.tar.gz" not in workflow
     assert "release-dist/ocbrain-android-termux.tar.gz" not in workflow
     assert "Validate release asset sizes" in workflow
     assert "max_asset_bytes=2147483647" in workflow
