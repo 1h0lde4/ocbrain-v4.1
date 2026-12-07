@@ -535,8 +535,8 @@ def _handle_sigterm(sig, frame):
 def service_main() -> None:
     """Synchronous console-script entry point for the OCBrain service."""
     _configure_file_logging()
-    signal.signal(signal.SIGTERM, _handle_sigterm)
     try:
+        signal.signal(signal.SIGTERM, _handle_sigterm)
         asyncio.run(main())
     except KeyboardInterrupt:
         log.info("Stopped.")
@@ -544,10 +544,16 @@ def service_main() -> None:
         log.exception("Fatal OCBrain service error")
         raise
     finally:
-        from core.config import config as _cfg
-        from core.runtime.state import state_store
-        _cfg.flush()          # persist any deferred model state
-        asyncio.run(state_store.stop())
+        try:
+            from core.config import config as _cfg
+            _cfg.flush()      # persist any deferred model state
+        except Exception:
+            log.exception("Could not flush OCBrain configuration during shutdown")
+        try:
+            from core.runtime.state import state_store
+            asyncio.run(state_store.stop())
+        except Exception:
+            log.exception("Could not stop the OCBrain state store cleanly")
 
 
 if __name__ == "__main__":
