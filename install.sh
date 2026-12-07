@@ -181,7 +181,7 @@ install_from_apt() {
 
     architecture="$(dpkg --print-architecture)"
     case "$architecture" in
-        amd64|arm64) ;;
+        amd64) ;;
         *)
             rm -f "$temporary_key"
             warn "The OCBrain APT repository does not publish architecture '$architecture'."
@@ -279,7 +279,7 @@ usage() {
 OCBrain installer
 
 Options:
-  --apt         Require the signed Debian/Ubuntu APT package (no source fallback).
+  --apt         Require the signed Debian/Ubuntu amd64 APT package (no source fallback).
   --pip         Install from the source repository in an isolated virtualenv.
   --no-service  Install but do not enable/start the user service.
   --help        Show this help.
