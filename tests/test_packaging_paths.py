@@ -186,6 +186,7 @@ def test_apt_publisher_requires_signing_fingerprint_pin():
     workflow = Path(".github/workflows/apt-publish.yml").read_text(encoding="utf-8")
     assert 'if [[ -z "$APT_GPG_FINGERPRINT" ]]' in workflow
     assert 'if [[ "$FINGERPRINT" != "$expected" ]]' in workflow
+    assert 'APT_GPG_PRIVATE_KEY is not configured' in workflow
 
 
 def test_apt_publisher_only_hosts_selected_release_and_guards_pages_size():
