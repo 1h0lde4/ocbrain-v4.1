@@ -261,3 +261,29 @@ def test_installed_api_token_follows_explicit_data_directory(monkeypatch, tmp_pa
         env={"OCBRAIN_DATA_DIR": str(tmp_path / "ocbrain-state")},
         home="/home/alice",
     ) == tmp_path / "ocbrain-state" / "api_token"
+
+
+
+def test_debian_package_supports_libssl3_and_t64_runtime_names(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from install import build as build_module
+
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "ocbrain").write_bytes(b"cli")
+    (dist / "ocbrain-start").write_bytes(b"service")
+
+    monkeypatch.setattr(build_module, "DIST", dist)
+    monkeypatch.setattr(build_module.sys, "platform", "linux")
+    monkeypatch.setattr(
+        build_module.os,
+        "uname",
+        lambda: SimpleNamespace(machine="x86_64"),
+    )
+    monkeypatch.setattr(build_module.shutil, "which", lambda name: "/usr/bin/dpkg-deb")
+    monkeypatch.setattr(build_module.subprocess, "run", lambda *args, **kwargs: None)
+
+    package = build_module.build_deb()
+    control = (package.parent / "DEBIAN" / "control").read_text(encoding="utf-8")
+
+    assert "libssl3 | libssl3t64" in control
