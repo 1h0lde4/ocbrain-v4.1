@@ -537,6 +537,9 @@ def service_main() -> None:
         asyncio.run(main())
     except KeyboardInterrupt:
         log.info("Stopped.")
+    except Exception:
+        log.exception("Fatal OCBrain service error")
+        raise
     finally:
         from core.config import config as _cfg
         _cfg.flush()          # persist any deferred model state
