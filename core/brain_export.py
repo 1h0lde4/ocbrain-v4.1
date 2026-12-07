@@ -288,8 +288,14 @@ def import_module(bundle_path: Path, overwrite: bool = False) -> str:
 
         # Create/replace module directory
         module_data_dir = module_child(MODULE_DATA_DIR, name)
-        if module_data_dir.exists():
-            shutil.rmtree(module_data_dir)
+        # Source checkouts store code and data side by side; never remove the
+        # module's Python package when replacing its persisted knowledge.
+        for item in ("weights", "knowledge.db"):
+            target = module_data_dir / item
+            if target.is_dir():
+                shutil.rmtree(target)
+            elif target.exists():
+                target.unlink()
 
         # Scaffold minimal module if no module.py in bundle
         from core.module_factory import create as factory_create
