@@ -226,3 +226,28 @@ def test_installed_module_factory_separates_source_from_writable_weights(tmp_pat
     assert not (created / "weights").exists()
     for subdir in ("active", "previous", "pending"):
         assert (module_data / "finance_helper" / "weights" / subdir).is_dir()
+
+def test_installed_custom_module_code_uses_writable_data_directory():
+    from core.paths import resolve_data_dir
+
+    data_dir = resolve_data_dir(
+        installed=True,
+        platform="linux",
+        env={"XDG_DATA_HOME": "/var/tmp/ocbrain-data"},
+        home="/home/alice",
+    )
+    assert data_dir / "custom_modules" == Path(
+        "/var/tmp/ocbrain-data/ocbrain/custom_modules"
+    )
+
+
+def test_installed_api_token_follows_explicit_data_directory(monkeypatch, tmp_path):
+    from interface.auth import default_token_path
+
+    monkeypatch.setenv("OCBRAIN_DATA_DIR", str(tmp_path / "ocbrain-state"))
+    assert default_token_path(
+        frozen=True,
+        platform="linux",
+        env={"OCBRAIN_DATA_DIR": str(tmp_path / "ocbrain-state")},
+        home="/home/alice",
+    ) == tmp_path / "ocbrain-state" / "api_token"
