@@ -84,3 +84,42 @@ def test_installed_config_is_seeded_once_and_user_changes_are_preserved(monkeypa
     settings.write_text("# user-owned configuration\\n", encoding="utf-8")
     assert config_module._resolve_config_dir() == user_config
     assert settings.read_text(encoding="utf-8") == "# user-owned configuration\\n"
+
+def test_installed_data_directory_uses_xdg_and_honors_override():
+    from core.paths import resolve_data_dir
+
+    assert resolve_data_dir(
+        installed=True,
+        platform="linux",
+        env={"XDG_DATA_HOME": "/var/tmp/xdg-data"},
+        home="/home/alice",
+    ) == Path("/var/tmp/xdg-data/ocbrain")
+    assert resolve_data_dir(
+        installed=True,
+        platform="linux",
+        env={"OCBRAIN_DATA_DIR": "/srv/ocbrain"},
+        home="/home/alice",
+    ) == Path("/srv/ocbrain")
+
+
+def test_installed_runtime_directory_shares_persistent_data_root():
+    from core.paths import resolve_runtime_dir
+
+    assert resolve_runtime_dir(
+        installed=True,
+        platform="linux",
+        env={"XDG_DATA_HOME": "/var/tmp/xdg-data"},
+        home="/home/alice",
+    ) == Path("/var/tmp/xdg-data/ocbrain")
+    assert resolve_runtime_dir(
+        installed=True,
+        platform="linux",
+        env={"OCBRAIN_RUNTIME_DIR": "/srv/ocbrain-runtime"},
+        home="/home/alice",
+    ) == Path("/srv/ocbrain-runtime")
+
+
+def test_source_checkout_keeps_module_code_and_data_together():
+    from core.paths import MODULE_DATA_DIR, MODULES_DIR
+
+    assert MODULE_DATA_DIR == MODULES_DIR
