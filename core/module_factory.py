@@ -6,9 +6,9 @@ import shutil
 from pathlib import Path
 from core.config import config
 from core.module_paths import module_child
+from core.paths import MODULE_CODE_DIRS, MODULES_DIR, USER_MODULES_DIR
 
-TEMPLATE_DIR = Path(__file__).parent.parent / "modules" / "_template"
-MODULES_DIR  = Path(__file__).parent.parent / "modules"
+TEMPLATE_DIR = MODULES_DIR / "_template"
 
 
 def create(
@@ -42,7 +42,15 @@ def create(
     if not name.isidentifier():
         raise ValueError(f"Invalid module name: '{name}'. Use only letters, digits, underscores.")
 
-    dest = module_child(MODULES_DIR, name)  # .isidentifier() above is the naming rule
+    # Reject collisions with either bundled modules or user-created modules.
+    for root in MODULE_CODE_DIRS:
+        existing = module_child(root, name)
+        if existing.exists():
+            raise ValueError(f"Module '{name}' already exists.")
+
+    # The source checkout writes beside bundled modules; an installed package
+    # writes user-created module code to the persistent user data directory.
+    dest = module_child(USER_MODULES_DIR, name)  # .isidentifier() above is the naming rule
     if dest.exists():
         # This message is returned verbatim in the 400 body of POST
         # /modules/new (HTTPException(400, str(e))), so it must not carry the
