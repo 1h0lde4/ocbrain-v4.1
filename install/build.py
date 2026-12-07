@@ -89,6 +89,7 @@ Wants=network-online.target
 Type=simple
 ExecStart=/usr/bin/ocbrain-start
 WorkingDirectory=%h
+Environment=OCBRAIN_DATA_DIR=%h/.local/share/ocbrain
 Restart=on-failure
 RestartSec=5
 UMask=0077
