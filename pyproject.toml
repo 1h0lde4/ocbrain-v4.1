@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name        = "ocbrain"
-version     = "2.0.0"
+dynamic     = ["version"]
 description = "OCBrain — local self-learning AI with modular expert models"
 readme      = "README.md"
 license     = { text = "MIT" }
@@ -81,26 +81,40 @@ dev = [
     "pyinstaller>=6.0.0",
 ]
 all = [
-    "ocbrain[training,voice]",
+    "torch>=2.2.0",
+        "trl>=0.9.0",
+        "transformers>=4.40.0",
+        "datasets>=2.17.0",
+        "peft>=0.10.0",
+        "bitsandbytes>=0.41.0",
+        "openai-whisper>=20231117",
+        "pyttsx3>=2.90",
+        "sounddevice>=0.4.6",
+        "soundfile>=0.12.1",
+        "keyboard>=0.13.5",
 ]
 
 [project.scripts]
 ocbrain       = "interface.cli:cli"
-ocbrain-start = "main:main"
+ocbrain-start = "main:service_main"
 
 [project.urls]
-Homepage      = "https://github.com/1h0lde4/OCBrain"
-Repository    = "https://github.com/1h0lde4/OCBrain"
-Issues        = "https://github.com/1h0lde4/OCBrain/issues"
-Releases      = "https://github.com/1h0lde4/OCBrain/releases"
-Documentation = "https://github.com/1h0lde4/OCBrain#readme"
+Homepage      = "https://github.com/1h0lde4/ocbrain-v4.1"
+Repository    = "https://github.com/1h0lde4/ocbrain-v4.1"
+Issues        = "https://github.com/1h0lde4/ocbrain-v4.1/issues"
+Releases      = "https://github.com/1h0lde4/ocbrain-v4.1/releases"
+Documentation = "https://github.com/1h0lde4/ocbrain-v4.1#readme"
+
+[tool.setuptools]
+py-modules = ["main"]
 
 [tool.setuptools.packages.find]
 where   = ["."]
-include = ["core*", "modules*", "learning*", "interface*", "install*"]
+include = ["core*", "modules*", "learning*", "interface*", "install*", "config*"]
 
 [tool.setuptools.package-data]
-"*" = ["*.toml", "*.html", "*.css", "*.js", "*.png", "*.ico", "*.json"]
+"*" = ["*.toml", "*.html", "*.css", "*.js", "*.png", "*.ico", "*.json", "*.yaml", "*.yml"]
+"config" = ["*.toml", "*.yaml", "*.yml"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
