@@ -240,6 +240,19 @@ jobs:
           name: android-artifacts
           path: release-dist
 
+      - name: Validate release asset sizes
+        run: |
+          set -euo pipefail
+          max_asset_bytes=2147483647
+          while IFS= read -r -d '' asset; do
+            size="$(stat -c '%s' "$asset")"
+            printf '%s %s bytes\n' "$asset" "$size"
+            if (( size > max_asset_bytes )); then
+              echo "::error::Release asset $asset is $size bytes; GitHub Release assets must be smaller than 2 GiB."
+              exit 1
+            fi
+          done < <(find release-dist -type f -print0)
+
       - name: Create Release and Upload Assets
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
