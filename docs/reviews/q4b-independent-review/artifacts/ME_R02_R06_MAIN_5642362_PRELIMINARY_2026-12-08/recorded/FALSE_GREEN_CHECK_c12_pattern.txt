@@ -1,0 +1,4 @@
+C12 summary-line pattern: \b\d+ (failed|errors?)\b
+OK  '2072 passed, 1 failed, 14 skipped' -> flagged=True (expected True)
+OK  '2073 passed, 14 skipped, 1 xfailed, 2 warnings' -> flagged=False (expected False)
+OK  '2070 passed, 3 errors' -> flagged=True (expected True)

@@ -1,0 +1,43 @@
+base  2491ae469edd6ef1267a14604c4f8f40d698f7ea
+head  5642362e12d236c681158cc47d7e3a87a614e784  (ref origin/main)
+prior 9e50e37fbdacaaab63988b87a07a1e74ab319ad4
+
+CHECK C01 PASS | base commit resolves to the recorded SHA | 2491ae469edd6ef1267a14604c4f8f40d698f7ea
+CHECK C02 PASS | prior checkpoint (9e50e37) is an ancestor of head | exit 0
+--- R02 locator output (analyze_r02.py, unchanged from the 2026-12-04 package) ---
+base 2491ae469edd6ef1267a14604c4f8f40d698f7ea
+head 5642362e12d236c681158cc47d7e3a87a614e784
+
+finding | file | located baseline lines | file changed base..head | overlapping hunks (old start,len) | preliminary classification
+RV-C1 registry / GET /executions/{id} | core/runtime/execution_graph.py | 9 lines, 141..191 | no | none | UNCHANGED (file not changed)
+RV-C1 registry / GET /executions/{id} | interface/api.py | 2 lines, 212..226 | yes, 6 hunks | none | UNCHANGED at the located code (file changed elsewhere)
+RV-D4 /query handlers, execution_id | interface/api.py | 6 lines, 161..380 | yes, 6 hunks | none | UNCHANGED at the located code (file changed elsewhere)
+RV-D5 ambient trace id | core/cognitive/intent.py | 8 lines, 49..1419 | no | none | UNCHANGED (file not changed)
+RV-D5 ambient trace id | core/cognitive/planner.py | 8 lines, 56..1627 | no | none | UNCHANGED (file not changed)
+RV-D5 ambient trace id | core/observability/tracer.py | 15 lines, 5..92 | no | none | UNCHANGED (file not changed)
+RV-E1 outcome reporting (FZ-01) | core/orchestrator.py | 9 lines, 532..902 | yes, 5 hunks | none | UNCHANGED at the located code (file changed elsewhere)
+RV-D3 interaction_id derivation | core/orchestrator.py | 2 lines, 65..221 | yes, 5 hunks | none | UNCHANGED at the located code (file changed elsewhere)
+--- end R02 locator output ---
+CHECK C03 PASS | R02 locator exits 0 (code located for every finding) | exit 0
+CHECK C04 PASS | R02: 8 located rows, all UNCHANGED, none possibly affected or not located | rows=8 unchanged=8 affected_or_missing=0
+CHECK C05 PASS | no change since the prior checkpoint in interface/api.py, interface/auth.py, core/orchestrator.py, core/workflow, core/workers | git diff --quiet exit 0
+CHECK C06 PASS | non-document files changed since the prior checkpoint are exactly the PR #128 pair | core/runtime/execution_runtime.py, tests/test_execution_runtime_cancellation_cleanup.py
+CHECK C07 PASS | pytest invocation 'pytest tests/ -q --tb=short' present at base and head | 
+CHECK C08 PASS | gate allowlist flag unchanged at base and head | --allowlist docs/architecture/D10_KNOWN_ENVIRONMENTAL_FAILURES.txt
+CHECK C09 PASS | known-failure allowlist has 34 entries at both run commits, the base and head | {'4a4783c': 34, 'f13bfde': 34, '2491ae4': 34, '5642362': 34}
+CHECK C10 PASS | head runs a Python 3.11 and 3.12 matrix; base runs 3.12 only | 
+CHECK C11 PASS | artifact name: 'pytest-output' at base, 'pytest-output-<matrix version>' at head | 
+CHECK C12 PASS | both recorded CI logs: 4 members, no FAILED/ERROR/INTERNALERROR line (timestamps stripped), summary without failed/error, empty known-failure list followed by 'Test gate passed' | I006 (run 40781867485, 4a4783c): members=4 fail/error lines=0 summary='2073 passed, 14 skipped, 1 xfailed, 2 warnings in 72.66s (0:01:12)' gate-after-header=True || I007 (run 39226693573, f13bfde): members=4 fail/error lines=0 summary='2058 passed, 14 skipped, 1 xfailed, 2 warnings in 104.00s (0:01:43)' gate-after-header=True
+CHECK C13 PASS | interface/auth.py absent at base, present at head | base exit 128
+CHECK C14 PASS | public allowlist is GET/HEAD on '/' and '/static/' only | 
+CHECK C15 PASS | middleware rejects with 400 (host), 401 (token) and 503 (misconfigured) | 
+CHECK C16 PASS | ApiAuthMiddleware is added after the CSRF middleware (outermost layer) | csrf@3533 auth@3940
+CHECK C17 PASS | module states that authentication is not authorisation | 
+CHECK C18 PASS | core/privacy.py: 2 hunks, +6/-1 lines, adds a module_child() call | hunks=2 +6 -1
+CHECK C19 PASS | KNOWN_ISSUES.md records FZ-D1 option (a) and FZ-D2 option (i) as ACCEPTED | 
+CHECK C20 PASS | FZ-01 row says 'OPEN — implementation not started' | rows=1
+CHECK C21 PASS | KNOWN_ISSUES.md (Dec 4 update) says stages C-a to C-d are not started | 
+CHECK C22 PASS | no markdown document outside docs/reviews mentions PR #128 or its test file | git grep exit 1, matches=0
+CHECK C23 PASS | exactly one commit since the prior checkpoint carries '(#128)' (C-a) | 5642362 fix(runtime): C-a - clear WorkingMemory first and publish no completion event on cancellation in ExecutionRuntime.invoke (#128)
+
+23 of 23 checks passed (expected 23 checks)
