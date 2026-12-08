@@ -1,0 +1,66 @@
+
+== probe ==
+probe version                      draft-2026-12-07
+run at (UTC)                       2026-12-07T11:11:21Z
+
+== 1. identity (no environment dump) ==
+kernel                             Linux 6.18.44-fc-v1300
+arch                               x86_64
+distro                             Ubuntu 24.04.5 LTS
+CODESPACES variable set            no
+DOCKER_HOST variable set           no
+CPUs                               2
+memory (MiB)                       8023
+virtualization                     docker
+
+== 2. privilege (spec letter R: root and firewall privilege) ==
+user                               root (uid 0)
+groups                             root
+passwordless sudo                  yes
+effective caps (hex)               000001fffeffffff
+  CAP_NET_ADMIN effective          yes
+  CAP_NET_RAW effective            yes
+  CAP_SYS_ADMIN effective          yes
+bounding set CAP_NET_ADMIN         yes
+no_new_privs (this process)        0
+
+== 3. Docker (spec letter D: reachable daemon and the test image) ==
+docker client                      Docker version 29.10.0, build fdd4b8e
+daemon reachable                   no: failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory
+/var/run/docker.sock               absent
+
+== 4. firewall tooling (spec: record kernel, Docker and iptables variant; spec letters P, R) ==
+iptables                           iptables v1.8.10 (nf_tables)
+ip6tables                          ip6tables v1.8.10 (nf_tables)
+nft                                nftables v1.0.9 (Old Doc Yak #3)
+lines in iptables -S INPUT (incl. policy line) 1
+ocbsbx rules already present       0
+
+== 5. namespace environment (B04 / TC-17 preflight, mirrors _namespaces_available() in the repo's tests) ==
+unshare                            present
+unshare user+net namespace (transient) ok
+ip (iproute2)                      absent
+/sys/fs/cgroup filesystem type     tmpfs (cgroup2fs = v2; tmpfs usually = v1 or hybrid)
+cgroup v1 memory dir               present, writable by this user: yes
+cgroup v1 pids dir                 present
+
+== 6. IPv6 (spec letter V6) ==
+IPv6 addresses on interfaces       /proc/net/if_inet6 unreadable
+disable_ipv6 (all)                 unknown
+
+== 7. kernel fact behind the one non-image failure of run #545 (AF_ALG) ==
+AF_ALG socket creation on this host: refused (OSError: [Errno 97] Address family not supported by protocol)
+
+== 8. toolchain (CI runs the suite on Python 3.11 and 3.12) ==
+python3                            Python 3.13.18
+python3.11                         Python 3.11.18
+python3.12                         Python 3.12.3
+git                                git version 2.43.0
+pip                                pip 26.2.1 from /usr/local/lib/python3.13/site-packages/pip (python 3.13)
+python venv module                 ok
+
+== 9. registry reachability (only a HEAD request; nothing is pulled) ==
+registry check                     skipped (--no-network, or curl missing)
+
+== end ==
+No file was written and nothing was installed, pulled, started or changed by this script.

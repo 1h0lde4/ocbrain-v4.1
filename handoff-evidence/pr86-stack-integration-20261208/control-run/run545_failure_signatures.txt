@@ -1,0 +1,23 @@
+total FAILED lines: 76
+68 S1 DockerBackendError: could not resolve digest for 'alpine:3' (direct)
+1 S2 TC-16 harness: image 'alpine:3' not present locally
+1 S3 TC-16 harness: create() failed, digest error inside
+4 S4 failure injector saw 0 hits (assert 0 >= 1)
+1 S5 AF_ALG test: socket CREATED on the host
+1 S6 same digest error raised inside a subprocess (test_d5)
+
+S2 TC-16 harness: image 'alpine:3' not present locally
+    test_tc16_the_probe_reports_the_hosts_identity_for_a_host_network_container
+S3 TC-16 harness: create() failed, digest error inside
+    test_tc16_every_concurrent_sandbox_has_a_network_namespace_of_its_own
+S4 failure injector saw 0 hits (assert 0 >= 1)
+    test_d10_creation_failure_docker_create_exits_nonzero
+    test_d10_failure_after_container_really_exists_removes_it_by_label[RuntimeError]
+    test_d10_pre_existing_workspace_is_not_deleted_by_a_failed_create
+    test_d10_network_setup_failure_leaves_nothing
+S5 AF_ALG test: socket CREATED on the host
+    test_af_alg_is_unreachable_on_this_host_regardless_of_seccomp
+S6 same digest error raised inside a subprocess (test_d5)
+    test_d5_non_regular_files_neither_hang_collection_nor_enter_the_manifest
+
+A9 or vsock test names among the failures: []

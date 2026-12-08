@@ -1,0 +1,6 @@
+baseline : 76 FAILED lines; 76 failed, 1989 passed, 27 skipped, 1 xfailed, 3 warnings in 77.13s
+candidate: 76 FAILED lines; 76 failed, 1989 passed, 27 skipped, 1 xfailed, 3 warnings in 101.90s
+new failing names      : 0
+no longer failing names: 0
+changed signature      : 0
+VERDICT: BASELINE-COMPATIBLE (never acceptance)

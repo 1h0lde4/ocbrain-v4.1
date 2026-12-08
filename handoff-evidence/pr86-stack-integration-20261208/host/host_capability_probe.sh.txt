@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# host_capability_probe.sh -- report facts about a candidate host for OCBrain B04 and Track A.
+#
+# STATUS: DRAFT, written 2026-12-07, tested only in the Claude session container (not on a Codespace).
+#
+# WHAT IT IS FOR
+#   The master specification (section 10 host letters D, P, R, V6; B04's TC-17 preflight) needs a host
+#   with: a reachable Docker daemon and the test image, root or firewall privilege, an iptables variant
+#   that can be recorded, IPv6, and (for NamespaceBackend) unshare + iproute2 + a writable cgroup v1
+#   memory controller. This script REPORTS those facts. It does not decide that a host is "capable";
+#   that judgment stays with the person reading the output and with the packet's own acceptance text.
+#
+# WHAT IT DOES NOT DO
+#   * It does not write any file, install anything, pull an image, start a container, change a
+#     sysctl, load a module, or add/remove a firewall rule.
+#   * It does not print the environment, tokens, DOCKER_HOST's value, or any credential. It only
+#     reports whether a few named variables are SET (yes/no).
+#   * Two checks create something transient and discard it in the same command, and are labelled
+#     "transient": a user+net namespace (the repo's own _namespaces_available() check) and an AF_ALG
+#     socket (the one failing kernel test of run #545). Nothing persists after the script exits.
+#   * The one network request is a HEAD to the Docker Hub registry endpoint, to see if an image pull
+#     could work from here. Use --no-network to skip it.
+#
+# USAGE   bash host_capability_probe.sh [--no-network] [--image REF]      (default image: alpine:3)
+# OUTPUT  plain text on stdout. It is written not to print the environment or any credential; that was
+#         checked only in the Claude session container, so please read the output before pasting it back.
+
+set -u
+IMAGE="alpine:3"
+DO_NET=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-network) DO_NET=0 ;;
+    --image) shift; IMAGE="${1:-alpine:3}" ;;
+    -h|--help) awk 'NR>1 && /^#/ {print; next} NR>1 {exit}' "$0"; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+have() { command -v "$1" >/dev/null 2>&1; }
+# run a command with a timeout when `timeout` exists; never abort the script on failure
+tm() { if have timeout; then timeout 10 "$@"; else "$@"; fi; }
+section() { printf '\n== %s ==\n' "$1"; }
+kv() { printf '%-34s %s\n' "$1" "$2"; }
+first_line() { head -n 1 | cut -c1-200; }
+# ver CMD [ARGS...]: first line of the command's output, or 'absent' when the command does not exist
+ver() { if have "$1"; then tm "$@" 2>&1 | first_line; else echo absent; fi; }
+
+section "probe"
+kv "probe version" "draft-2026-12-07"
+kv "run at (UTC)" "$(date -u +%FT%TZ 2>/dev/null || echo unknown)"
+
+section "1. identity (no environment dump)"
+kv "kernel" "$(uname -sr 2>/dev/null)"
+kv "arch" "$(uname -m 2>/dev/null)"
+if [ -r /etc/os-release ]; then
+  kv "distro" "$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}")"
+fi
+kv "CODESPACES variable set" "$([ -n "${CODESPACES:-}" ] && echo yes || echo no)"
+kv "DOCKER_HOST variable set" "$([ -n "${DOCKER_HOST:-}" ] && echo "yes (scheme: ${DOCKER_HOST%%:*})" || echo no)"
+kv "CPUs" "$(nproc 2>/dev/null || echo unknown)"
+kv "memory (MiB)" "$(awk '/MemTotal/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo unknown)"
+kv "virtualization" "$(ver systemd-detect-virt)"
+
+section "2. privilege (spec letter R: root and firewall privilege)"
+kv "user" "$(id -un 2>/dev/null) (uid $(id -u 2>/dev/null))"
+kv "groups" "$(id -nG 2>/dev/null)"
+if have sudo; then
+  if tm sudo -n true >/dev/null 2>&1; then kv "passwordless sudo" "yes"; else kv "passwordless sudo" "no (or sudo needs a password)"; fi
+else
+  kv "passwordless sudo" "sudo not installed"
+fi
+capeff="$(awk '/^CapEff:/ {print $2}' /proc/self/status 2>/dev/null)"
+capbnd="$(awk '/^CapBnd:/ {print $2}' /proc/self/status 2>/dev/null)"
+bit() { # bit HEX N -> yes/no/unknown
+  if [ -z "$1" ]; then echo unknown; return; fi
+  if (( (0x$1 >> $2) & 1 )); then echo yes; else echo no; fi
+}
+kv "effective caps (hex)" "${capeff:-unknown}"
+kv "  CAP_NET_ADMIN effective" "$(bit "$capeff" 12)"
+kv "  CAP_NET_RAW effective" "$(bit "$capeff" 13)"
+kv "  CAP_SYS_ADMIN effective" "$(bit "$capeff" 21)"
+kv "bounding set CAP_NET_ADMIN" "$(bit "$capbnd" 12)"
+kv "no_new_privs (this process)" "$(awk '/^NoNewPrivs:/ {print $2}' /proc/self/status 2>/dev/null || echo unknown)"
+
+section "3. Docker (spec letter D: reachable daemon and the test image)"
+if have docker; then
+  kv "docker client" "$(tm docker --version 2>&1 | first_line)"
+  if tm docker info >/dev/null 2>&1; then
+    kv "daemon reachable" "yes"
+    kv "server version" "$(tm docker info --format '{{.ServerVersion}}' 2>&1 | first_line)"
+    kv "cgroup version / driver" "$(tm docker info --format '{{.CgroupVersion}} / {{.CgroupDriver}}' 2>&1 | first_line)"
+    kv "storage driver" "$(tm docker info --format '{{.Driver}}' 2>&1 | first_line)"
+    kv "security options" "$(tm docker info --format '{{.SecurityOptions}}' 2>&1 | first_line)"
+    kv "daemon OS / kernel" "$(tm docker info --format '{{.OperatingSystem}} / {{.KernelVersion}}' 2>&1 | first_line)"
+    kv "context" "$(tm docker context show 2>&1 | first_line)"
+    if tm docker image inspect --format '{{.Id}}' "$IMAGE" >/dev/null 2>&1; then
+      kv "image '$IMAGE' present locally" "yes (id: $(tm docker image inspect --format '{{.Id}}' "$IMAGE" 2>&1 | first_line))"
+      kv "  first RepoDigest" "$(tm docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE" 2>&1 | first_line)"
+    else
+      kv "image '$IMAGE' present locally" "no (NOT pulled by this script)"
+    fi
+  else
+    # the --format form prints only the error when the daemon cannot be reached (plain `docker info` leads with client details)
+    derr="$(tm docker info --format '{{.ServerVersion}}' 2>&1 | grep -v '^[[:space:]]*$' | first_line)"
+    kv "daemon reachable" "no: ${derr:-no error text}"
+  fi
+else
+  kv "docker client" "not installed"
+fi
+if [ -S /var/run/docker.sock ]; then kv "/var/run/docker.sock" "$(ls -l /var/run/docker.sock 2>/dev/null | awk '{print $1, $3, $4}')"; else kv "/var/run/docker.sock" "absent"; fi
+
+section "4. firewall tooling (spec: record kernel, Docker and iptables variant; spec letters P, R)"
+kv "iptables" "$(ver iptables --version)"
+kv "ip6tables" "$(ver ip6tables --version)"
+kv "nft" "$(ver nft --version)"
+if have iptables && { [ "$(id -u 2>/dev/null)" = 0 ] || tm sudo -n true >/dev/null 2>&1; }; then
+  if [ "$(id -u)" = 0 ]; then S=""; else S="sudo -n"; fi
+  # listing only; this does not alter any rule
+  kv "lines in iptables -S INPUT (incl. policy line)" "$(tm $S iptables -w -S INPUT 2>&1 | wc -l | tr -d ' ')"
+  kv "ocbsbx rules already present" "$(tm $S iptables -w -S 2>&1 | grep -c ocbsbx || true)"
+else
+  kv "iptables rule listing" "skipped (needs root or passwordless sudo)"
+fi
+
+section "5. namespace environment (B04 / TC-17 preflight, mirrors _namespaces_available() in the repo's tests)"
+kv "unshare" "$(have unshare && echo present || echo absent)"
+if have unshare; then
+  if tm unshare --user --map-root-user --net --fork -- true >/dev/null 2>&1; then
+    kv "unshare user+net namespace (transient)" "ok"
+  else
+    kv "unshare user+net namespace (transient)" "FAILED: $(tm unshare --user --map-root-user --net --fork -- true 2>&1 | first_line)"
+  fi
+fi
+kv "ip (iproute2)" "$(have ip && echo present || echo absent)"
+if have ip; then
+  if tm ip netns list >/dev/null 2>&1; then kv "ip netns list" "ok"; else kv "ip netns list" "FAILED: $(tm ip netns list 2>&1 | first_line)"; fi
+fi
+cg_type="$(stat -fc %T /sys/fs/cgroup 2>/dev/null || echo unknown)"
+kv "/sys/fs/cgroup filesystem type" "$cg_type (cgroup2fs = v2; tmpfs usually = v1 or hybrid)"
+if [ -d /sys/fs/cgroup/memory ]; then
+  kv "cgroup v1 memory dir" "present, writable by this user: $([ -w /sys/fs/cgroup/memory ] && echo yes || echo no)"
+else
+  kv "cgroup v1 memory dir" "absent (the repo's check needs it)"
+fi
+[ -d /sys/fs/cgroup/pids ] && kv "cgroup v1 pids dir" "present" || kv "cgroup v1 pids dir" "absent"
+
+section "6. IPv6 (spec letter V6)"
+if [ -r /proc/net/if_inet6 ]; then
+  kv "IPv6 addresses on interfaces" "$(wc -l < /proc/net/if_inet6 | tr -d ' ')"
+else
+  kv "IPv6 addresses on interfaces" "/proc/net/if_inet6 unreadable"
+fi
+kv "disable_ipv6 (all)" "$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null || echo unknown)"
+
+section "7. kernel fact behind the one non-image failure of run #545 (AF_ALG)"
+if have python3; then
+  python3 - <<'PY' 2>&1 | first_line
+import socket
+try:
+    s = socket.socket(38, socket.SOCK_SEQPACKET, 0)  # AF_ALG = 38; created and closed at once (transient)
+    s.close()
+    print("AF_ALG socket creation on this host: allowed (the test test_af_alg_is_unreachable_on_this_host_regardless_of_seccomp failed this way in run #545)")
+except OSError as e:
+    print(f"AF_ALG socket creation on this host: refused ({e.__class__.__name__}: {e})")
+PY
+else
+  kv "AF_ALG" "python3 not installed, not probed"
+fi
+
+section "8. toolchain (CI runs the suite on Python 3.11 and 3.12)"
+for p in python3 python3.11 python3.12; do kv "$p" "$(ver "$p" --version)"; done
+kv "git" "$(ver git --version)"
+kv "pip" "$(ver pip3 --version)"
+kv "python venv module" "$( (have python3 && tm python3 -c 'import venv; print("ok")') 2>&1 | first_line)"
+
+section "9. registry reachability (only a HEAD request; nothing is pulled)"
+if [ "$DO_NET" = 1 ] && have curl; then
+  kv "registry-1.docker.io/v2/ HTTP status" "$(tm curl -s -o /dev/null -m 8 -w '%{http_code}' -I https://registry-1.docker.io/v2/ 2>&1 | first_line) (401 is normal: reachable, auth required)"
+else
+  kv "registry check" "skipped (--no-network, or curl missing)"
+fi
+
+section "end"
+echo "No file was written and nothing was installed, pulled, started or changed by this script."

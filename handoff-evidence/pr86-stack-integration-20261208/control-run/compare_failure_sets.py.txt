@@ -1,0 +1,61 @@
+"""Compare the FAILED sets of two pytest job logs by test name and by message signature.
+
+Throwaway read-only evidence script (the F1 comparison of rev 8 to rev 10), not the comparator
+proposed in the ownership design. Reads both logs as data.
+Usage: python3 -I compare_failure_sets.py <baseline_tests_job.log> <candidate_tests_job.log>
+Verdicts follow the rev 9 vocabulary: BASELINE-COMPATIBLE needs no new failing name and no changed
+signature; any other outcome is REGRESSION. Neither is acceptance.
+"""
+import re
+import sys
+
+
+def load(path):
+    text = open(path, encoding="utf-8").read()
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text)
+    out = {}
+    for ln in text.split("\n"):
+        ln = re.sub(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ", "", ln)
+        if not ln.startswith("FAILED "):
+            continue
+        m = re.match(r"FAILED (\S+)(?: - (.*))?", ln)
+        if not m:
+            continue
+        out[m.group(1)] = signature(m.group(1), m.group(2) or "")
+    summary = re.findall(r"(\d+ failed, [^\n]*? in [\d.]+s)", text)
+    return out, (summary[-1] if summary else "UNKNOWN")
+
+
+def signature(name, msg):
+    if msg.startswith("core.sandbox.backends.docker_backend.DockerBackendError") and "could not resolve digest for 'alpine:3'" in msg:
+        return "S1 digest error (direct)"
+    if msg.startswith("AssertionError: harness: the image 'alpine:3' is not present locally"):
+        return "S2 TC-16 image not present"
+    if msg.startswith("AssertionError: harness: create() failed for"):
+        return "S3 TC-16 create() failed"
+    if msg.startswith("assert 0 >= 1"):
+        return "S4 injector saw 0 hits"
+    if "test_af_alg" in name:
+        return "S5 AF_ALG socket created"
+    if "could not resolve digest for 'alpine:3'" in msg or "test_d5_non_regular_files" in name:
+        return "S6 digest error in subprocess"
+    return "S? " + msg[:60]
+
+
+a, sa = load(sys.argv[1])
+b, sb = load(sys.argv[2])
+print("baseline :", len(a), "FAILED lines;", sa)
+print("candidate:", len(b), "FAILED lines;", sb)
+new = sorted(set(b) - set(a))
+gone = sorted(set(a) - set(b))
+changed = sorted(n for n in set(a) & set(b) if a[n] != b[n])
+print("new failing names      :", len(new))
+for n in new:
+    print("   ", n, "|", b[n])
+print("no longer failing names:", len(gone))
+for n in gone:
+    print("   ", n, "|", a[n])
+print("changed signature      :", len(changed))
+for n in changed:
+    print("   ", n, "|", a[n], "->", b[n])
+print("VERDICT:", "BASELINE-COMPATIBLE (never acceptance)" if not new and not changed else "REGRESSION")

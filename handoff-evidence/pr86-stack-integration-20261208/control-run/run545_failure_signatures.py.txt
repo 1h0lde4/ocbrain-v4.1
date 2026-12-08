@@ -1,0 +1,59 @@
+"""Group the FAILED lines of a pytest job log by message signature.
+
+Throwaway evidence script, not the failure-set comparator proposed in the design.
+Usage: python3 -I run545_failure_signatures.py <tests_job.log>
+Reads the log as data; prints counts per signature and the names of the small groups.
+"""
+import collections
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+text = re.sub(r"\x1b\[[0-9;]*m", "", text)
+
+rows: list[list[str]] = []
+cur = None
+for ln in text.split("\n"):
+    ln = re.sub(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ", "", ln)
+    if ln.startswith("FAILED "):
+        rows.append([ln])
+        cur = rows[-1]
+    elif cur is not None and (ln.startswith("assert") or ln.startswith(" +")):
+        cur.append(ln)
+    else:
+        cur = None
+
+sig: collections.Counter[str] = collections.Counter()
+names: dict[str, list[str]] = collections.defaultdict(list)
+for r in rows:
+    m = re.match(r"FAILED (\S+) - (.*)", r[0])
+    name, msg = (m.group(1), m.group(2)) if m else (r[0], "")
+    short = name.split("::")[-1]
+    if msg.startswith("core.sandbox.backends.docker_backend.DockerBackendError") and "could not resolve digest for 'alpine:3'" in msg:
+        s = "S1 DockerBackendError: could not resolve digest for 'alpine:3' (direct)"
+    elif msg.startswith("AssertionError: harness: the image 'alpine:3' is not present locally"):
+        s = "S2 TC-16 harness: image 'alpine:3' not present locally"
+    elif msg.startswith("AssertionError: harness: create() failed for"):
+        s = "S3 TC-16 harness: create() failed, digest error inside"
+    elif msg.startswith("assert 0 >= 1"):
+        s = "S4 failure injector saw 0 hits (assert 0 >= 1)"
+    elif "test_af_alg" in name:
+        s = "S5 AF_ALG test: socket CREATED on the host"
+    elif "could not resolve digest for 'alpine:3'" in msg or "test_d5_non_regular_files" in name:
+        s = "S6 same digest error raised inside a subprocess (test_d5)"
+    else:
+        s = "S? other: " + msg[:90]
+    sig[s] += 1
+    names[s].append(short)
+
+print("total FAILED lines:", len(rows))
+for s, n in sorted(sig.items()):
+    print(n, s)
+print()
+for s in sorted(sig):
+    if sig[s] <= 5:
+        print(s)
+        for x in names[s]:
+            print("   ", x)
+print()
+print("A9 or vsock test names among the failures:", [n for v in names.values() for n in v if "a9" in n.lower() or "vsock" in n.lower()])

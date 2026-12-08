@@ -1,0 +1,75 @@
+"""Build a LOCAL draft (v2, 2026-12-08) of the master-specification edits (DG-1(a), DQ-1 ruling, T-A1 deviation
+extended to the whole chain, handoff.md ruling for B22).
+
+Reads own/spec_b01base.md (the specification as stored at b01-base e2266603cf21, read as data),
+writes own/spec_draft/sandbox-network-isolation-master-specification.md and a unified diff.
+Nothing is committed, branched or pushed. Usage: python3 -I make_spec_patch.py
+"""
+import difflib
+
+S = "/tmp/claude-0/-home-claude/7101de7d-c47b-585f-8b2d-c9cda130f0c4/scratchpad/own"
+SRC = f"{S}/spec_b01base.md"
+t = open(SRC, encoding="utf-8").read()
+orig = t
+
+
+def rep(old, new):
+    global t
+    n = t.count(old)
+    assert n == 1, (n, old[:100])
+    t = t.replace(old, new)
+
+
+# 1. status line
+rep("**Decision gates DG-1 (mechanism) and DG-2 (`NamespaceBackend`) are preserved and not pre-decided.**",
+    "**Decision gate DG-1 (mechanism) was decided by the user on 2026-12-05, outcome (a) (OD-11); decision gate DG-2 (`NamespaceBackend`) is preserved and not pre-decided.**")
+
+# 2. DG-1 decision text
+rep("Nothing in P2 starts before this decision.\n",
+    "Nothing in P2 starts before this decision.\n\n"
+    "**Decision (user, 2026-12-05): outcome (a), T-FW proceeds to P2** (OD-11). Inputs used: the B3 study, this specification, B01 and the B05 comparative study (`docs/architecture/sandbox-b05-h2-comparative-study.md`), whose marks are P1 VERIFIED, P2 VERIFIED negative, P3 OPEN, L3 OPEN, C3 VERIFIED present and I2 UNVERIFIED; that study selects nothing. Recorded limits of the decision: the T-FW results are those of the B3 study and were not re-run in B05, while H2 was probed and failed on two rows (P2 negative, C3 present); P3 stays OPEN; the decision selects a mechanism and verifies nothing. It does not start P2, which still needs a provisioned host and the user's separate authorization.\n")
+
+# 3. B10 and B11 baseline cells
+rep("| Baseline | DG-1(a); B03 merged |",
+    "| Baseline | DG-1(a); B03 merged (read as present in the packet's ancestry, OD-12) |")
+rep("| Baseline | B10 merged; B03 merged |",
+    "| Baseline | B10 merged; B03 merged (each read as present in the packet's ancestry, OD-12) |")
+rep("| Baseline | B11 merged |",
+    "| Baseline | B11 merged (read as present in the packet's ancestry, OD-12) |")
+rep("| Baseline | B12 merged |",
+    "| Baseline | B12 merged (read as present in the packet's ancestry, OD-12) |")
+rep("| Baseline | B02 and B13 merged |",
+    "| Baseline | B02 and B13 merged (B02 is merged on `b01-base`; B13 is read as present in the packet's ancestry, OD-12) |")
+rep("| Baseline | B21 merged |",
+    "| Baseline | B21 merged (read as present in the packet's ancestry, OD-12) |")
+
+# 4. OD-10 to OD-12 after OD-9
+OD9_START = "| OD-9 | **Out of scope for B10.**"
+i = t.index(OD9_START)
+j = t.index("\n", i)
+new_rows = (
+    "\n| OD-10 | **RATIFIED (user, by the instructions of 2026-11-24 and 2026-11-26; recorded 2026-12-03).** The 20-file CI-remediation group of PR #86 is ratified outside section 15, for the CI remediation of PR #86 only. Eighteen files lie outside section 15: `.github/workflows/ci.yml`; `scripts/ci_a9_verifier.py`, `scripts/ci_docker_engine.py`, `scripts/ci_docker_preflight.py`, `scripts/ci_junit_manifest.py`; `tests/ci/ci-constraints.txt`, `tests/ci/pytest-execution-manifest.json`; the four files under `tests/fixtures/ci/a9/` and the two under `tests/fixtures/ci/junit/`; `tests/test_ci_a9_verifier.py`, `tests/test_ci_docker_engine.py`, `tests/test_ci_docker_preflight.py`, `tests/test_ci_junit_manifest.py`, `tests/test_ci_workflow_config.py`. Two existing product tests are also in the group: `tests/core/sandbox/test_docker_backend.py` and `tests/core/sandbox/test_seccomp.py`. The ruling covers these paths and no others; any other path outside section 15 needs a fresh ruling under OD-7 | Section 15 |"
+    "\n| OD-11 | **DECIDED (user, 2026-12-05): DG-1(a).** T-FW proceeds to P2. The decision text, the inputs and the recorded limits are under DG-1 in section 16 | Section 16 (DG-1); section 20 |"
+    "\n| OD-12 | **RULED (user, 2026-12-06: T-A1; extended to the whole chain by the user's answer of 2026-12-08).** The Track A packets (B10 to B13, B21, B22) are cut from the head of PR #86, so that B03 and the CI-remediation group are in each packet's ancestry, and each packet is stacked on the one before it (B11 on B10, B12 on B11, B13 on B12, B21 on B13, B22 on B21). The baseline wording \"merged\" in the B10, B11, B12, B13, B21 and B22 rows is read as \"present in the packet's ancestry\" until PR #86 and the packets are integrated. This is a recorded deviation from that wording. It does not merge PR #86 or any packet, and PR #86 stays DO NOT MERGE until the integration is complete (user disposition, 2026-11-26) | B10 to B13; B21; B22; section 16 |"
+    "\n| OD-13 | **RULED (user, 2026-12-08).** Batch B22 may change `handoff.md` at the repository root, for B22 only. Section 15's allowed list is unchanged for every other batch and `handoff.md` is not added to it. Any other root file, or `handoff.md` in any other batch, needs a fresh ruling under OD-7 | B22; section 15 |"
+)
+t = t[:j] + new_rows + t[j:]
+
+# 5. still open
+rep("- **DG-1** (after B01 and B05) and **DG-2** (after B04).",
+    "- **DG-2** (after B04). DG-1 was decided on 2026-12-05 (OD-11).")
+
+# 6. section 20
+rep("- That any design here has been built, or that T-FW is the final choice (DG-1).",
+    "- That any design here has been built or verified. DG-1(a) (OD-11) selects T-FW as the mechanism that proceeds to P2; that is a decision, not a verification, and P3 of the B05 study stays OPEN.")
+
+import os
+os.makedirs(f"{S}/spec_draft_v2", exist_ok=True)
+open(f"{S}/spec_draft_v2/sandbox-network-isolation-master-specification.md", "w", encoding="utf-8").write(t)
+diff = "".join(difflib.unified_diff(
+    orig.splitlines(keepends=True), t.splitlines(keepends=True),
+    fromfile="a/docs/architecture/sandbox-network-isolation-master-specification.md",
+    tofile="b/docs/architecture/sandbox-network-isolation-master-specification.md", n=1))
+open(f"{S}/spec_patch_draft_20261208_v2.diff", "w", encoding="utf-8").write(diff)
+print("diff lines:", len(diff.splitlines()), "| +", sum(1 for l in diff.splitlines() if l.startswith('+') and not l.startswith('+++')),
+      "- ", sum(1 for l in diff.splitlines() if l.startswith('-') and not l.startswith('---')))

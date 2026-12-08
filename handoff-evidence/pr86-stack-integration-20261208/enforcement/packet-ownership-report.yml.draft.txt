@@ -1,0 +1,77 @@
+# DRAFT, LOCAL ONLY. NOT FOR COMMIT, PUSH OR A PR. Status: PROPOSED, UNVERIFIED.
+#
+# What this is: candidate mechanism (i) of design v1.2 section 4.12, a reporting workflow that is
+# meant to run from the DEFAULT branch, so that a pull request cannot edit the workflow that judges it.
+# What it is not: a working control. The checker it calls does not exist (the existing
+# scripts/check_packet_ownership.py takes --packet, not a file list), the Actions event policy of this
+# repository is UNKNOWN (the session proxy refuses that endpoint), and nothing has been run.
+# See README.md next to this file for what has to be true before it means anything.
+#
+# Security shape (all of it still to be verified on a real run):
+#   * pull_request_target: the workflow file and the checked-out tree come from the default branch.
+#   * The PR head is never checked out and never executed. Only its file list is read, as data, by REST.
+#   * Every ${{ }} value reaches the shell through env, never inline in a run: script.
+#   * No secrets are used; the token is the job's github.token with read-only scopes.
+name: packet-ownership-report
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: packet-ownership-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  ownership-report:
+    name: ownership-report
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the trusted control reference (the default branch, not the PR)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Record the trusted control reference
+        run: |
+          set -euo pipefail
+          TCR="$(git rev-parse HEAD)"
+          echo "trusted control reference: $TCR"
+          # Blob hashes of the files that judge the PR, read from the trusted tree.
+          git hash-object docs/architecture/h2_packet_ownership.json
+          git hash-object scripts/check_packet_ownership.py
+          echo "TCR=$TCR" >> "$GITHUB_ENV"
+
+      - name: Read the PR's file list as data (no PR code is checked out or run)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files" \
+            --jq '.[] | [.status, .filename, (.previous_filename // "")] | @tsv' \
+            > "${RUNNER_TEMP}/pr_files.tsv"
+          wc -l "${RUNNER_TEMP}/pr_files.tsv"
+
+      - name: Judge the file list with the checker from the trusted tree
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          # ASSUMED interface of a checker that is NOT BUILT (design section 4, DQ-6 stays MANUAL):
+          #   --files   path to the TSV above (status, path, previous path)
+          #   --branch  the PR's head ref, matched against the manifest's declared branches
+          #   --base-sha, --tcr  recorded in the output
+          #   --mode    REPORT-ONLY until a tamper test is recorded (design 4.12)
+          python3 scripts/check_packet_ownership.py \
+            --files "${RUNNER_TEMP}/pr_files.tsv" \
+            --branch "${HEAD_REF}" --base-ref "${BASE_REF}" --base-sha "${BASE_SHA}" \
+            --tcr "${TCR}" --mode REPORT-ONLY | tee -a "${GITHUB_STEP_SUMMARY}"
