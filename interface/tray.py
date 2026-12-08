@@ -59,6 +59,11 @@ def _open_settings(icon, item):
     webbrowser.open(_ui_url("/static/settings.html"))
 
 
+def _open_companion(icon, item):
+    """Open the owner-authenticated Companion pairing page."""
+    webbrowser.open(_ui_url("/static/companion.html"))
+
+
 def _toggle_learning(icon, item):
     current = config.get("learning.training_enabled", True)
     config.set("learning.training_enabled", not current)
@@ -91,6 +96,7 @@ def start(orchestrator=None):
         return pystray.Menu(
             pystray.MenuItem("Open OCBrain",    _open_ui, default=True),
             pystray.MenuItem("Settings",         _open_settings),
+            pystray.MenuItem("Pair Android Companion", _open_companion),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
                 "Pause learning" if learning_on else "Resume learning",

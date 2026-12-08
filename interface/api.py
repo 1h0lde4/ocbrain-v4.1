@@ -718,6 +718,56 @@ async def event_stream():
 
 
 # V2.1 FIX: async file I/O for static files
+@app.post("/companion/pairing/start")
+async def companion_pairing_start():
+    """Owner-authenticated action: start the embedded LAN listener and show a one-use QR."""
+    from interface.companion_pairing import CompanionPairingError, get_companion_manager
+    try:
+        pairing = await get_companion_manager().start_for_pairing()
+        return JSONResponse(
+            content=pairing,
+            headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+        )
+    except CompanionPairingError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.get("/companion/pairing/status")
+async def companion_pairing_status():
+    from interface.companion_pairing import get_companion_manager
+    return get_companion_manager().status()
+
+
+@app.post("/companion/pairing/cancel")
+async def companion_pairing_cancel():
+    from interface.companion_pairing import get_companion_manager
+    get_companion_manager().cancel_pairing()
+    return {"status": "cancelled"}
+
+
+@app.get("/companion/devices")
+async def companion_devices():
+    from interface.companion_pairing import get_companion_manager
+    return {"devices": get_companion_manager().list_devices()}
+
+
+@app.post("/companion/devices/{device_id}/revoke")
+async def companion_device_revoke(device_id: str):
+    from interface.companion_pairing import CompanionPairingError, get_companion_manager
+    try:
+        get_companion_manager().revoke_device(device_id)
+    except CompanionPairingError as error:
+        raise HTTPException(status_code=404, detail="Paired device not found") from error
+    return {"status": "revoked", "device_id": device_id}
+
+
+@app.post("/companion/disable")
+async def companion_disable():
+    from interface.companion_pairing import get_companion_manager
+    await get_companion_manager().disable()
+    return {"status": "disabled"}
+
+
 @app.get("/", response_class=HTMLResponse)
 async def root():
     index = WEB_DIR / "index.html"

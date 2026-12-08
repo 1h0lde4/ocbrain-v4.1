@@ -37,6 +37,12 @@ default_progress_budget_s = 45.0
 default_hard_ceiling_s = 300.0
 max_budget_extension_s = 240.0
 
+[companion]
+# The Companion listener is embedded in the OCBrain process and is disabled by default.
+# It is enabled only when the owner starts pairing from the desktop UI.
+enabled = false
+port = 7438
+
 [privacy]
 save_history = true
 save_training_pairs = true

@@ -429,6 +429,17 @@ async def main():
     from interface.api import app, setup as api_setup
     api_setup(orchestrator, scheduler)
 
+    # Companion is an optional listener inside this process. It is off by
+    # default, has its own TLS app/port, and never exposes the owner API to LAN.
+    from interface.companion_pairing import (
+        start_configured_companion,
+        shutdown_companion,
+    )
+    try:
+        await start_configured_companion()
+    except Exception as e:
+        log.error("Configured Companion listener could not start: %s", type(e).__name__)
+
     # Step 9: Emit brain.ready
     from core.event_bus import bus
     await bus.emit("brain.ready", {
@@ -470,6 +481,7 @@ async def main():
     try:
         await asyncio.gather(server.serve(), scheduler.start())
     finally:
+        await shutdown_companion()
         # Session 5 — Shutdown Validation.
         # Reality-audit finding: orchestrator.close() (stops health_monitor,
         # cancels Orchestrator's own background tasks) was never called from
