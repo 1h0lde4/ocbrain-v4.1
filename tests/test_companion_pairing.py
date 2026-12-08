@@ -145,6 +145,7 @@ def test_pairing_http_claim_and_connection_are_private_host_scoped(tmp_path, mon
         },
     )
     assert claimed.status_code == 200, claimed.text
+    assert claimed.headers["cache-control"] == "no-store"
     credential = claimed.json()["device_credential"]
 
     connected = client.get(
@@ -152,6 +153,7 @@ def test_pairing_http_claim_and_connection_are_private_host_scoped(tmp_path, mon
         headers={"Authorization": f"Bearer {credential}"},
     )
     assert connected.status_code == 200, connected.text
+    assert connected.headers["cache-control"] == "no-store"
     assert connected.json()["status"] == "connected"
     assert connected.json()["device_id"] == claimed.json()["device_id"]
 

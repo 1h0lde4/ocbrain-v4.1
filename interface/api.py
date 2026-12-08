@@ -723,7 +723,11 @@ async def companion_pairing_start():
     """Owner-authenticated action: start the embedded LAN listener and show a one-use QR."""
     from interface.companion_pairing import CompanionPairingError, get_companion_manager
     try:
-        return await get_companion_manager().start_for_pairing()
+        pairing = await get_companion_manager().start_for_pairing()
+        return JSONResponse(
+            content=pairing,
+            headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+        )
     except CompanionPairingError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
 

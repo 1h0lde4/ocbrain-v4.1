@@ -316,10 +316,18 @@ class CompanionPairingManager:
             try:
                 peer_ip = ipaddress.ip_address(peer.split("%", 1)[0])
             except ValueError:
-                return JSONResponse(status_code=403, content={"detail": "Private network access required"})
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Private network access required"},
+                    headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+                )
 
             if not self._is_private_routable(peer_ip):
-                return JSONResponse(status_code=403, content={"detail": "Private network access required"})
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Private network access required"},
+                    headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+                )
 
             host = request.url.hostname
             try:
@@ -333,8 +341,16 @@ class CompanionPairingManager:
                 self._address_provider()
             ))
             if host_ip is None or host_ip.compressed not in allowed_addresses or request_port != self.port:
-                return JSONResponse(status_code=400, content={"detail": "Invalid Companion endpoint"})
-            return await call_next(request)
+                return JSONResponse(
+                    status_code=400,
+                    content={"detail": "Invalid Companion endpoint"},
+                    headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+                )
+            response = await call_next(request)
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            return response
 
         @app.post("/v1/pairing/claim")
         async def claim(request: Request, body: PairingRequest):
