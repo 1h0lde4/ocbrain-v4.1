@@ -617,7 +617,12 @@ class CompanionPairingManager:
                 family = socket.AF_INET6 if address.version == 6 else socket.AF_INET
                 listener = socket.socket(family, socket.SOCK_STREAM)
                 try:
-                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    if os.name == "nt":
+                        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+                        if exclusive is not None:
+                            listener.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+                    else:
+                        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     if family == socket.AF_INET6:
                         listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
                         listener.bind((address.compressed, self.port, 0, 0))
