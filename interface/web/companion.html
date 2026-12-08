@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OCBrain — Pair Companion</title>
+<style>
+  :root {
+    color-scheme: dark; --bg:#0f0f0f; --surface:#1a1a1a; --border:#2a2a2a;
+    --text:#e8e6e1; --sub:#98968e; --accent:#1d9e75; --red:#d65a5a;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0 auto; padding:32px 20px 60px; max-width:820px; background:var(--bg);
+         color:var(--text); font:14px system-ui,sans-serif; }
+  a { color:var(--accent); text-decoration:none; }
+  h1 { font-size:23px; margin:10px 0 8px; }
+  h2 { font-size:16px; margin:0 0 10px; }
+  p { color:var(--sub); line-height:1.55; }
+  .top { margin-bottom:24px; }
+  .card { border:1px solid var(--border); background:var(--surface); border-radius:14px;
+          padding:20px; margin:16px 0; }
+  .row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; }
+  button { border:0; border-radius:8px; padding:10px 16px; font:inherit; font-weight:600;
+           cursor:pointer; background:var(--accent); color:white; }
+  button.secondary { background:#343434; color:var(--text); }
+  button.danger { background:transparent; border:1px solid var(--red); color:var(--red); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  #qr-wrap { display:none; text-align:center; margin:18px auto 8px; }
+  #qr { width:min(100%,340px); height:auto; background:white; border-radius:8px; padding:10px; }
+  #countdown { color:var(--accent); font-weight:700; margin-top:8px; }
+  #message { min-height:22px; color:var(--sub); white-space:pre-wrap; }
+  .warning { padding:12px 14px; border-left:3px solid #d6a34c; background:#282319;
+             border-radius:4px; color:#e5d3ae; line-height:1.5; }
+  .device { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center;
+            gap:12px; padding:12px 0; border-top:1px solid var(--border); }
+  .device:first-child { border-top:0; }
+  .device-meta { min-width:0; }
+  .device-name { font-weight:650; overflow-wrap:anywhere; }
+  .device-id { color:var(--sub); font:11px ui-monospace,monospace; overflow-wrap:anywhere; }
+  .muted { color:var(--sub); font-size:12px; }
+  code { color:#c9d7e8; }
+</style>
+</head>
+<body>
+<div class="top">
+  <a href="/">← Back to OCBrain</a>
+  <h1>Pair Android Companion</h1>
+  <p>Pair a phone directly with this OCBrain PC. The QR code is a short-lived, single-use enrollment code and must be scanned by OCBrain Companion.</p>
+</div>
+
+<div class="card">
+  <div class="row">
+    <div>
+      <h2>PC pairing</h2>
+      <p style="margin:0">The listener runs inside this OCBrain process on a separate TLS-protected port. The owner API remains bound to localhost.</p>
+    </div>
+    <button id="start" onclick="startPairing()">Show pairing QR</button>
+  </div>
+  <div id="qr-wrap">
+    <img id="qr" alt="OCBrain Companion pairing QR code">
+    <div id="countdown"></div>
+    <p class="muted">Keep this window visible while scanning. The code expires after two minutes and can enroll one phone only.</p>
+    <div class="row" style="justify-content:center">
+      <button class="secondary" onclick="cancelPairing()">Cancel code</button>
+      <button class="secondary" onclick="startPairing()">Generate new code</button>
+    </div>
+  </div>
+  <div id="message" role="status" aria-live="polite"></div>
+</div>
+
+<div class="card">
+  <div class="row">
+    <div>
+      <h2>Paired devices</h2>
+      <p style="margin:0">New devices receive read-only Workspace permission by default.</p>
+    </div>
+    <button class="secondary" onclick="loadDevices()">Refresh</button>
+  </div>
+  <div id="devices" style="margin-top:12px"><p>No paired devices loaded.</p></div>
+</div>
+
+<div class="card">
+  <h2>Companion access</h2>
+  <p>The listener stays available while OCBrain is running and the Companion setting is enabled. Disabling it stops the listener immediately; it does not delete paired-device records.</p>
+  <div class="warning">
+    The listener uses the PC's private LAN address. Your router and firewall are not changed automatically. Internet access is not enabled by pairing; remote access requires a route you configure yourself, such as a private VPN.
+  </div>
+  <div style="margin-top:16px">
+    <button class="danger" onclick="disableCompanion()">Disable Companion access</button>
+  </div>
+</div>
+
+<script src="/static/auth.js"></script>
+<script>
+const messageEl = document.getElementById('message');
+let expiryTimer = null;
+let expiryAt = 0;
+
+function showMessage(text, isError=false) {
+  messageEl.textContent = text;
+  messageEl.style.color = isError ? 'var(--red)' : 'var(--sub)';
+}
+
+async function api(path, options) {
+  const opts = Object.assign({}, options || {});
+  const headers = new Headers(opts.headers || {});
+  if (opts.method && !['GET','HEAD'].includes(opts.method.toUpperCase())) {
+    headers.set('X-OCBrain-Local', '1');
+  }
+  opts.headers = headers;
+  const response = await ocFetch(path, opts);
+  if (!response.ok) {
+    let detail = 'Request failed (' + response.status + ')';
+    try { const body = await response.json(); if (body.detail) detail = body.detail; } catch (_) {}
+    throw new Error(detail);
+  }
+  return response.status === 204 ? {} : response.json();
+}
+
+function updateCountdown() {
+  const left = Math.max(0, Math.ceil((expiryAt - Date.now()) / 1000));
+  document.getElementById('countdown').textContent =
+    left > 0 ? 'QR expires in ' + left + ' seconds' : 'QR expired — generate a new code';
+  if (left <= 0) {
+    clearInterval(expiryTimer);
+    expiryTimer = null;
+    document.getElementById('qr-wrap').style.opacity = '.45';
+  }
+}
+
+async function startPairing() {
+  const button = document.getElementById('start');
+  button.disabled = true;
+  showMessage('Starting the Companion listener and creating a one-time code…');
+  try {
+    const data = await api('/companion/pairing/start', {method:'POST'});
+    const svgBase64 = btoa(data.qr_svg);
+    document.getElementById('qr').src = 'data:image/svg+xml;base64,' + svgBase64;
+    document.getElementById('qr-wrap').style.display = 'block';
+    document.getElementById('qr-wrap').style.opacity = '1';
+    expiryAt = Date.now() + (data.expires_in_seconds * 1000);
+    clearInterval(expiryTimer);
+    updateCountdown();
+    expiryTimer = setInterval(updateCountdown, 1000);
+    showMessage('Ready. Scan the QR code using OCBrain Companion on the same local network.');
+    await loadDevices();
+  } catch (error) {
+    showMessage(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function cancelPairing() {
+  try {
+    await api('/companion/pairing/cancel', {method:'POST'});
+    document.getElementById('qr-wrap').style.display = 'none';
+    clearInterval(expiryTimer);
+    showMessage('Pairing code cancelled. The Companion listener remains enabled.');
+  } catch (error) { showMessage(error.message, true); }
+}
+
+async function loadDevices() {
+  const container = document.getElementById('devices');
+  try {
+    const data = await api('/companion/devices');
+    if (!data.devices.length) {
+      container.innerHTML = '<p>No paired devices yet.</p>';
+      return;
+    }
+    container.replaceChildren();
+    for (const device of data.devices) {
+      const row = document.createElement('div');
+      row.className = 'device';
+      const meta = document.createElement('div');
+      meta.className = 'device-meta';
+      const name = document.createElement('div');
+      name.className = 'device-name';
+      name.textContent = device.device_name + (device.revoked ? ' (revoked)' : '');
+      const id = document.createElement('div');
+      id.className = 'device-id';
+      id.textContent = device.device_id + ' · ' + (device.permissions || []).join(', ');
+      meta.append(name, id);
+      row.append(meta);
+      if (!device.revoked) {
+        const revoke = document.createElement('button');
+        revoke.className = 'danger';
+        revoke.textContent = 'Revoke';
+        revoke.onclick = async () => {
+          if (!confirm('Revoke access for ' + device.device_name + '?')) return;
+          try {
+            await api('/companion/devices/' + encodeURIComponent(device.device_id) + '/revoke', {method:'POST'});
+            await loadDevices();
+            showMessage('Device access revoked.');
+          } catch (error) { showMessage(error.message, true); }
+        };
+        row.append(revoke);
+      }
+      container.append(row);
+    }
+  } catch (error) {
+    container.textContent = 'Could not load paired devices: ' + error.message;
+  }
+}
+
+async function disableCompanion() {
+  if (!confirm('Disable Companion network access on this PC? Paired device records will be retained.')) return;
+  try {
+    await api('/companion/disable', {method:'POST'});
+    document.getElementById('qr-wrap').style.display = 'none';
+    clearInterval(expiryTimer);
+    showMessage('Companion network access disabled. No listener is running.');
+  } catch (error) { showMessage(error.message, true); }
+}
+
+loadDevices();
+</script>
+</body>
+</html>
