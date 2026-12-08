@@ -143,7 +143,11 @@ class CompanionPairingManager:
         wall_clock: Callable[[], datetime] = _utc_now,
         address_provider: Callable[[], tuple[str, ...]] = discover_lan_addresses,
     ) -> None:
-        self.data_dir = Path(data_dir) if data_dir is not None else Path(__file__).resolve().parents[1] / "data" / "companion"
+        if data_dir is not None:
+            self.data_dir = Path(data_dir)
+        else:
+            from interface.auth import default_token_path
+            self.data_dir = default_token_path().parent / "companion"
         self.port = int(port)
         if not 1024 <= self.port <= 65535:
             raise ValueError("Companion port must be between 1024 and 65535")
@@ -160,12 +164,30 @@ class CompanionPairingManager:
         self._server: uvicorn.Server | None = None
         self._server_task: asyncio.Task | None = None
         self._server_started = False
+        self._server_lock = asyncio.Lock()
+        self._listener_sockets: list[socket.socket] = []
+        self._active_addresses: tuple[str, ...] = ()
+        self._active_pin: str | None = None
         self.app = self._build_app()
 
     def _ensure_data_dir(self) -> None:
-        self.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         if self.data_dir.is_symlink():
             raise CompanionPairingError("Companion data directory must not be a symlink")
+        self.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if self.data_dir.is_symlink() or not self.data_dir.is_dir():
+            raise CompanionPairingError("Companion data path must be a real directory")
+        try:
+            if os.name == "nt":
+                from interface.auth import _restrict_to_owner_windows
+                _restrict_to_owner_windows(self.data_dir)
+            else:
+                os.chmod(self.data_dir, 0o700)
+                if os.stat(self.data_dir).st_mode & 0o077:
+                    raise OSError("directory permissions are not owner-only")
+        except Exception as exc:
+            raise CompanionPairingError(
+                "Companion data directory is not private to the current user"
+            ) from exc
 
     def _load_registry(self) -> dict[str, dict[str, Any]]:
         self._ensure_data_dir()
@@ -288,6 +310,32 @@ class CompanionPairingManager:
             openapi_url=None,
         )
 
+        @app.middleware("http")
+        async def restrict_companion_network(request: Request, call_next):
+            peer = request.client.host if request.client else ""
+            try:
+                peer_ip = ipaddress.ip_address(peer.split("%", 1)[0])
+            except ValueError:
+                return JSONResponse(status_code=403, content={"detail": "Private network access required"})
+
+            if not self._is_private_routable(peer_ip):
+                return JSONResponse(status_code=403, content={"detail": "Private network access required"})
+
+            host = request.url.hostname
+            try:
+                host_ip = ipaddress.ip_address(host) if host else None
+                request_port = request.url.port
+            except ValueError:
+                host_ip = None
+                request_port = None
+
+            allowed_addresses = set(self._active_addresses or self._normalise_private_addresses(
+                self._address_provider()
+            ))
+            if host_ip is None or host_ip.compressed not in allowed_addresses or request_port != self.port:
+                return JSONResponse(status_code=400, content={"detail": "Invalid Companion endpoint"})
+            return await call_next(request)
+
         @app.post("/v1/pairing/claim")
         async def claim(request: Request, body: PairingRequest):
             client = request.client.host if request.client else "unknown"
@@ -345,10 +393,14 @@ class CompanionPairingManager:
 
     def create_pairing(self) -> dict[str, Any]:
         """Create a two-minute QR enrollment payload. Caller must start listener first."""
-        addresses = self._address_provider()
-        if not addresses:
-            raise CompanionPairingError("No private LAN address is available")
-        _, _, pin = self._ensure_tls_material(addresses)
+        if self._server_started and self._active_addresses and self._active_pin:
+            addresses = self._active_addresses
+            pin = self._active_pin
+        else:
+            addresses = self._normalise_private_addresses(self._address_provider())
+            if not addresses:
+                raise CompanionPairingError("No private LAN address is available")
+            _, _, pin = self._ensure_tls_material(addresses)
         now_mono = self._clock()
         expires_wall = self._wall_clock() + timedelta(seconds=PAIRING_TTL_SECONDS)
         pairing_id = str(uuid.uuid4())
@@ -452,7 +504,7 @@ class CompanionPairingManager:
                 "revoked": False,
                 # Initial authority is intentionally read-only. Command scopes
                 # require a separate owner-side permission decision.
-                "permissions": ["workspace.read"],
+                "permissions": ["connection.read"],
             }
             self._registry[device_id] = record
             try:
@@ -516,58 +568,147 @@ class CompanionPairingManager:
             item["credential_sha256"] = secrets.token_hex(32)
             self._save_registry()
 
+    @staticmethod
+    def _is_private_routable(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+        return (
+            address.is_private
+            and not address.is_loopback
+            and not address.is_link_local
+            and not address.is_multicast
+            and not address.is_unspecified
+        )
+
+    @classmethod
+    def _normalise_private_addresses(cls, addresses: tuple[str, ...] | list[str]) -> tuple[str, ...]:
+        valid: list[str] = []
+        for raw in addresses:
+            try:
+                address = ipaddress.ip_address(str(raw).split("%", 1)[0])
+            except ValueError:
+                continue
+            if cls._is_private_routable(address) and address.compressed not in valid:
+                valid.append(address.compressed)
+        return tuple(valid)
+
+    def _create_listener_sockets(self, addresses: tuple[str, ...]) -> list[socket.socket]:
+        """Bind only to the private IPs advertised in the pairing QR, never 0.0.0.0."""
+        listening: list[socket.socket] = []
+        try:
+            for raw in addresses:
+                address = ipaddress.ip_address(raw)
+                if not self._is_private_routable(address):
+                    raise CompanionPairingError("Companion listener accepts private LAN addresses only")
+                family = socket.AF_INET6 if address.version == 6 else socket.AF_INET
+                listener = socket.socket(family, socket.SOCK_STREAM)
+                try:
+                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    if family == socket.AF_INET6:
+                        listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                        listener.bind((address.compressed, self.port, 0, 0))
+                    else:
+                        listener.bind((address.compressed, self.port))
+                    listener.listen(128)
+                    listener.setblocking(False)
+                    listening.append(listener)
+                except Exception:
+                    listener.close()
+                    raise
+            if not listening:
+                raise CompanionPairingError("No private LAN address is available")
+            return listening
+        except Exception as exc:
+            for listener in listening:
+                listener.close()
+            if isinstance(exc, CompanionPairingError):
+                raise
+            raise CompanionPairingError(
+                "Could not bind the Companion listener to the advertised private LAN address"
+            ) from exc
+
+    @staticmethod
+    def _close_listener_sockets(listeners: list[socket.socket]) -> None:
+        for listener in listeners:
+            try:
+                listener.close()
+            except OSError:
+                pass
+        listeners.clear()
+
     async def start_listener(self) -> None:
-        if self._server_task is not None and not self._server_task.done() and self._server_started:
-            return
-        addresses = self._address_provider()
-        if not addresses:
-            raise CompanionPairingError("No private LAN address is available")
-        key_path, cert_path, _ = self._ensure_tls_material(addresses)
-        config = uvicorn.Config(
-            self.app,
-            host="0.0.0.0",
-            port=self.port,
-            ssl_keyfile=str(key_path),
-            ssl_certfile=str(cert_path),
-            log_level="warning",
-            access_log=False,
-            server_header=False,
-            date_header=False,
-            loop="asyncio",
-        )
-        self._server = uvicorn.Server(config)
-        # The main OCBrain process already owns its SIGINT/SIGTERM handlers.
-        self._server.install_signal_handlers = lambda: None
-        self._server_started = False
-        self._server_task = asyncio.create_task(
-            self._server.serve(), name="ocbrain-companion-listener"
-        )
-        deadline = self._clock() + 5.0
-        while self._clock() < deadline:
-            if self._server.started:
-                self._server_started = True
+        async with self._server_lock:
+            if self._server_task is not None and not self._server_task.done() and self._server_started:
                 return
-            if self._server_task.done():
-                exception = self._server_task.exception()
-                self._server_task = None
-                self._server = None
-                raise CompanionPairingError("Could not start Companion listener") from exception
-            await asyncio.sleep(0.05)
-        self._server.should_exit = True
-        await asyncio.gather(self._server_task, return_exceptions=True)
-        self._server_task = None
-        self._server = None
-        raise CompanionPairingError("Companion listener did not start before timeout")
+
+            addresses = self._normalise_private_addresses(self._address_provider())
+            if not addresses:
+                raise CompanionPairingError("No private LAN address is available")
+            key_path, cert_path, pin = self._ensure_tls_material(addresses)
+            listeners = self._create_listener_sockets(addresses)
+            self._active_addresses = addresses
+            self._active_pin = pin
+            self._listener_sockets = listeners
+
+            config = uvicorn.Config(
+                self.app,
+                host=addresses[0],
+                port=self.port,
+                ssl_keyfile=str(key_path),
+                ssl_certfile=str(cert_path),
+                log_level="warning",
+                access_log=False,
+                server_header=False,
+                date_header=False,
+                loop="asyncio",
+            )
+            self._server = uvicorn.Server(config)
+            # The main OCBrain process already owns its SIGINT/SIGTERM handlers.
+            self._server.install_signal_handlers = lambda: None
+            self._server_started = False
+            self._server_task = asyncio.create_task(
+                self._server.serve(sockets=listeners), name="ocbrain-companion-listener"
+            )
+            deadline = self._clock() + 5.0
+            while self._clock() < deadline:
+                if self._server.started:
+                    self._server_started = True
+                    return
+                if self._server_task.done():
+                    error = (
+                        RuntimeError("Companion listener task was cancelled")
+                        if self._server_task.cancelled()
+                        else self._server_task.exception()
+                    )
+                    self._close_listener_sockets(self._listener_sockets)
+                    self._server_task = None
+                    self._server = None
+                    self._active_addresses = ()
+                    self._active_pin = None
+                    raise CompanionPairingError("Could not start Companion listener") from error
+                await asyncio.sleep(0.05)
+
+            self._server.should_exit = True
+            await asyncio.gather(self._server_task, return_exceptions=True)
+            self._close_listener_sockets(self._listener_sockets)
+            self._server_task = None
+            self._server = None
+            self._server_started = False
+            self._active_addresses = ()
+            self._active_pin = None
+            raise CompanionPairingError("Companion listener did not start before timeout")
 
     async def stop_listener(self) -> None:
-        self.cancel_pairing()
-        if self._server is not None:
-            self._server.should_exit = True
-        if self._server_task is not None:
-            await asyncio.gather(self._server_task, return_exceptions=True)
-        self._server = None
-        self._server_task = None
-        self._server_started = False
+        async with self._server_lock:
+            self.cancel_pairing()
+            if self._server is not None:
+                self._server.should_exit = True
+            if self._server_task is not None:
+                await asyncio.gather(self._server_task, return_exceptions=True)
+            self._close_listener_sockets(self._listener_sockets)
+            self._server = None
+            self._server_task = None
+            self._server_started = False
+            self._active_addresses = ()
+            self._active_pin = None
 
     def status(self) -> dict[str, Any]:
         with self._lock:
