@@ -53,6 +53,7 @@ class CTask(asyncio.Task):
     cancel_calls = 0
     exception_calls = 0
     fail_cancel = None
+    fail_cancel_at = None        # raise only on this (1-based) cancel() call
     fail_exception = None
 
     def cancel(self, msg=None):
@@ -60,6 +61,8 @@ class CTask(asyncio.Task):
         self.cancel_times = getattr(self, "cancel_times", []) + [time.monotonic()]
         if self.fail_cancel is not None:
             raise self.fail_cancel
+        if self.fail_cancel_at is not None and self.cancel_calls == self.fail_cancel_at:
+            raise OSError("cancel failed on call %d" % self.cancel_calls)
         return super().cancel(msg)
 
     def exception(self):
@@ -885,6 +888,8 @@ async def test_tb36_finalizer_fault_injection(ctx, caplog):
     await settle(5)
     assert w.state is St.STOPPED and w.finalized and w.task_result == "error" and isinstance(w.child_exception, OSError)
     assert w.outcome is Out.CHILD_ERROR and t.exception_calls == 1
+    t.fail_exception = None
+    t.exception()                                   # the injected retrieval failure left it unretrieved: mark it retrieved
     # (b) timer cancellation fails during finalization
     w, t = await started(ctx, prompt(), stop_timeout=5, cancel_grace=5)
     loop = asyncio.get_running_loop()
@@ -905,16 +910,15 @@ async def test_tb36_finalizer_fault_injection(ctx, caplog):
     assert any("timer_cancel_failed" in r.getMessage() for r in caplog.records)
     for handle in reals:
         handle.cancel()
-    # (c) logging fails: the lifecycle is unaffected
+    # (c) logging fails: the lifecycle is unaffected (the full matrix is in the logging-containment tests below)
     w, t = await started(ctx, finish_when(ctx.gate(), RuntimeError("c")), stop_timeout=1, cancel_grace=1)
-    import core.runtime.watchdog as mod
-    real_log = mod.logger.warning
-    mod.logger.warning = lambda *a, **k: (_ for _ in ()).throw(OSError("log"))
+    real_logger = wd_mod.logger
+    wd_mod.logger = _FailingLogger()
     try:
         w._task.cancel()
         await settle(5)
     finally:
-        mod.logger.warning = real_log
+        wd_mod.logger = real_logger
     assert w.state is St.STOPPED and w.finalized
     # (d) half-finalization recovery and repeated/late callbacks
     w, t = await started(ctx, prompt(), stop_timeout=1, cancel_grace=1)
@@ -1267,3 +1271,168 @@ async def test_tb48_randomized_lifecycle_invariants(ctx):
     stop_monitor.set()
     await mon
     assert not violations, violations[:3]
+
+
+# ── logging containment: diagnostic logging must never alter the lifecycle (design sections 15, 17) ─────
+
+
+class _FailingLogger:
+    """Every logging method raises."""
+
+    def __getattr__(self, name):
+        def boom(*args, **kwargs):
+            raise OSError("logging failed")
+        return boom
+
+
+@pytest.fixture
+def failing_logger(monkeypatch):
+    monkeypatch.setattr(wd_mod, "logger", _FailingLogger())
+
+
+@pytest.mark.asyncio
+async def test_logging_failure_cannot_escape_a_direct_stop_child_error(ctx, failing_logger):
+    gate = ctx.gate()
+    w, t = await started(ctx, finish_when(gate, RuntimeError("child failed")), stop_timeout=1, cancel_grace=1)
+    gate.set()
+    await asyncio.sleep(0)                           # the child is done; its done-callback has NOT run yet
+    assert t.done() and not w.finalized
+    assert await w.stop() is Out.CHILD_ERROR         # finalized by stop() itself; the failing log must not escape
+    assert w.state is St.STOPPED and w.finalized and w.task_result == "error"
+    assert isinstance(w.child_exception, RuntimeError)
+    inv(w)
+
+
+@pytest.mark.asyncio
+async def test_logging_failure_during_exception_retrieval_failure_still_commits(ctx, failing_logger):
+    gate = ctx.gate()
+    w, t = await started(ctx, finish_when(gate, RuntimeError("c")), stop_timeout=1, cancel_grace=1)
+    t.fail_exception = OSError("retrieval")
+    gate.set()
+    await asyncio.sleep(0)
+    assert await w.stop() is Out.CHILD_ERROR
+    assert w.finalized and w.state is St.STOPPED and isinstance(w.child_exception, OSError) and t.exception_calls == 1
+    t.fail_exception = None
+    t.exception()                                   # mark the child's own exception retrieved (no GC noise)
+    inv(w)
+
+
+@pytest.mark.asyncio
+async def test_logging_failure_cannot_escape_a_direct_stop_abandonment(ctx, failing_logger):
+    rel = ctx.gate()
+    w, t = await started(ctx, swallower(rel), stop_timeout=0.05, cancel_grace=0.05)
+    assert await w.stop() is Out.TIMED_OUT           # the abandonment is logged at ERROR: that must not escape
+    assert w.state is St.ABANDONED and not w._timers and t.cancel_calls == 2
+    inv(w)
+    rel.set()
+    await settle(5)
+    assert w.state is St.STOPPED and w.outcome is Out.TIMED_OUT
+
+
+@pytest.mark.asyncio
+async def test_logging_failure_inside_the_timer_callbacks_is_contained(ctx, failing_logger):
+    """Supervision by timers alone (the only caller is cancelled): a failing log must not reach the loop."""
+    rel = ctx.gate()
+    w, t = await started(ctx, swallower(rel), stop_timeout=0.05, cancel_grace=0.05)
+    caller = asyncio.create_task(w.stop())
+    await settle()
+    caller.cancel()
+    await asyncio.gather(caller, return_exceptions=True)
+    await asyncio.sleep(0.25)
+    assert w.state is St.ABANDONED and w.outcome is Out.TIMED_OUT and t.cancel_calls == 2
+    assert not ctx.handler_calls, "no exception may reach the event loop's handler"
+    rel.set()
+    await settle(5)
+
+
+@pytest.mark.asyncio
+async def test_logging_failure_while_cancelling_timers_still_commits(ctx, failing_logger):
+    w, t = await started(ctx, prompt(), stop_timeout=5, cancel_grace=5)
+    loop = asyncio.get_running_loop()
+    real_call_at = loop.call_at
+    reals = []
+
+    def proxying(when, cb, *a, **k):
+        handle = real_call_at(when, cb, *a, **k)
+        if not _is_advance(cb):
+            return handle
+        reals.append(handle)
+        return _FailingCancelHandle(handle)
+    loop.call_at = proxying
+    caller = asyncio.create_task(w.stop())
+    await settle()
+    del loop.call_at
+    assert await caller is Out.STOPPED and w.finalized and w.state is St.STOPPED and not w._timers
+    for handle in reals:
+        handle.cancel()
+
+
+@pytest.mark.asyncio
+async def test_logging_failure_after_a_failed_escalation_cancel_is_contained(ctx, failing_logger):
+    rel = ctx.gate()
+    w, t = await started(ctx, swallower(rel), stop_timeout=0.05, cancel_grace=0.05)
+    t.fail_cancel_at = 2                              # the escalating cancel() raises
+    assert await w.stop() is Out.TIMED_OUT
+    assert w.state is St.ABANDONED and t.cancel_calls == 2
+    inv(w)
+    rel.set()
+    await settle(5)
+
+
+@pytest.mark.asyncio
+async def test_logging_failure_during_rollback_never_replaces_the_original_exception(ctx, failing_logger):
+    w, t = await started(ctx, prompt(), stop_timeout=5, cancel_grace=5)
+    loop = asyncio.get_running_loop()
+    real = loop.call_at
+    made = []
+
+    def flaky(when, cb, *a, **k):
+        if not _is_advance(cb):
+            return real(when, cb, *a, **k)
+        if made:
+            raise OSError("timer 2")
+        handle = real(when, cb, *a, **k)
+        made.append(handle)
+        return _FailingCancelHandle(handle)          # its rollback cancel() fails -> that failure is logged (and the log fails)
+    loop.call_at = flaky
+    try:
+        with pytest.raises(OSError, match="timer 2"):
+            await w.stop()
+    finally:
+        del loop.call_at
+    assert w.state is St.RUNNING and not w._cancel_requested and t.cancel_calls == 0 and not w._timers
+    made[0].cancel()
+    inv(w)
+    assert await w.stop() is Out.STOPPED
+
+
+@pytest.mark.asyncio
+async def test_logging_failure_in_the_done_callback_never_reaches_the_loop(ctx, failing_logger):
+    gate = ctx.gate()
+    w, t = await started(ctx, finish_when(gate, RuntimeError("late")), stop_timeout=1, cancel_grace=1)
+    gate.set()
+    await settle(6)                                   # the callback path finalizes with a failing logger
+    assert w.finalized and w.state is St.STOPPED and w.outcome is Out.CHILD_ERROR
+    assert not ctx.handler_calls
+
+
+@pytest.mark.asyncio
+async def test_logging_failure_cannot_escape_a_late_caller_abandonment(ctx, failing_logger):
+    """The late caller (timers never ran, both deadlines overdue) performs the abandonment itself, inside
+    stop(): the ERROR log written at that transition must not escape."""
+    loop = asyncio.get_running_loop()
+    rel = ctx.gate()
+    w, t = await started(ctx, swallower(rel), stop_timeout=30, cancel_grace=30)
+    first = asyncio.create_task(w.stop())
+    await settle()
+    first.cancel()
+    await asyncio.gather(first, return_exceptions=True)
+    for h in w._timers:
+        h.cancel()                                   # white-box: no timer callback will run
+    base = loop.time()
+    w._escalate_at, w._abandon_at = base - 2.0, base - 1.0
+    assert await w.stop() is Out.TIMED_OUT           # abandoned BY THIS CALLER; the failing log must not escape
+    assert w.state is St.ABANDONED and t.cancel_calls == 2 and not w._timers
+    inv(w)
+    rel.set()
+    await settle(5)

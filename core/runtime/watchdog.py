@@ -223,6 +223,15 @@ class GraphExecutionWatchdog:
         return self._finalized
 
     # ── helpers ─────────────────────────────────────────────────────────────────────────────────────
+    def _log(self, level: int, msg: str, *args) -> None:
+        """Best-effort diagnostics. A logging failure (a broken handler, a failing ``repr``) must never
+        alter the lifecycle: it can run before the finalization commit, inside timer callbacks and while
+        a rollback is propagating the original exception (design sections 15 and 17)."""
+        try:
+            logger.log(level, msg, *args)
+        except Exception:
+            pass
+
     def _label(self) -> str:
         try:
             return str(self.graph.root.node_id)
@@ -243,7 +252,7 @@ class GraphExecutionWatchdog:
             try:
                 handle.cancel()
             except Exception as exc:   # an inert leftover handle only calls the idempotent _advance()
-                logger.error("graph.watchdog.timer_cancel_failed execution=%s error=%r", self._label(), exc)
+                self._log(logging.ERROR, "graph.watchdog.timer_cancel_failed execution=%s error=%r", self._label(), exc)
 
     # ── start() ─────────────────────────────────────────────────────────────────────────────────────
     def start(self) -> None:
@@ -274,14 +283,14 @@ class GraphExecutionWatchdog:
         try:
             self._finalize(task)
         except Exception as exc:                    # the done-callback never raises Exception
-            logger.error("graph.watchdog.finalizer_failed execution=%s error=%r", self._label(), exc)
+            self._log(logging.ERROR, "graph.watchdog.finalizer_failed execution=%s error=%r", self._label(), exc)
 
     # ── finalizer: two stages, one commit point, never raises Exception ─────────────────────────────
     def _finalize(self, task: asyncio.Task) -> None:
         if self._finalized or task is not self._task:
             return
         if not task.done():
-            logger.error("graph.watchdog.finalize_on_pending_task execution=%s", self._label())
+            self._log(logging.ERROR, "graph.watchdog.finalize_on_pending_task execution=%s", self._label())
             return
         if self.task_result is None:                # stage 1: classification; retrieval at most once
             try:
@@ -294,7 +303,7 @@ class GraphExecutionWatchdog:
                 result, exc = "cancelled", None
             except Exception as retrieval_error:    # retrieval itself failed: recorded, never lost
                 result, exc = "error", retrieval_error
-                logger.error("graph.watchdog.exception_retrieval_failed execution=%s error=%r",
+                self._log(logging.ERROR, "graph.watchdog.exception_retrieval_failed execution=%s error=%r",
                              self._label(), retrieval_error)
             self.task_result, self.child_exception = result, exc
         self._cancel_timers()                       # stage 2: commit (assignments + guarded timer cancels)
@@ -304,7 +313,7 @@ class GraphExecutionWatchdog:
         self._task, self._loop, self._state = None, None, WatchdogState.STOPPED
         self._finalized = True                      # LAST
         if self.task_result == "error":
-            logger.warning("graph.watchdog.child_failed execution=%s error=%r",
+            self._log(logging.WARNING, "graph.watchdog.child_failed execution=%s error=%r",
                            self._label(), self.child_exception)
 
     # ── _advance(): await-free, idempotent, never raises Exception ──────────────────────────────────
@@ -327,13 +336,13 @@ class GraphExecutionWatchdog:
                 try:
                     task.cancel()
                 except Exception as exc:
-                    logger.error("graph.watchdog.escalation_cancel_failed execution=%s error=%r",
+                    self._log(logging.ERROR, "graph.watchdog.escalation_cancel_failed execution=%s error=%r",
                                  self._label(), exc)
         if self._state is WatchdogState.STOPPING and self._due(self._abandon_at):
             self._state = WatchdogState.ABANDONED
             self._outcome = WatchdogStopOutcome.TIMED_OUT
             self._cancel_timers()
-            logger.error(
+            self._log(logging.ERROR, 
                 "graph.watchdog.abandoned execution=%s stop_timeout=%.3fs cancel_grace=%.3fs -- the "
                 "child task may still be pending (cancellation is cooperative)",
                 self._label(), self.stop_timeout, self.cancel_grace)
@@ -354,7 +363,7 @@ class GraphExecutionWatchdog:
                 try:
                     handle.cancel()
                 except Exception as exc:
-                    logger.error("graph.watchdog.rollback_timer_cancel_failed execution=%s error=%r",
+                    self._log(logging.ERROR, "graph.watchdog.rollback_timer_cancel_failed execution=%s error=%r",
                                  self._label(), exc)
             raise                                   # state stays RUNNING; nothing recorded as requested
         self._timers = handles                      # commit: assignments only
