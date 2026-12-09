@@ -187,11 +187,16 @@ class ClaimStore(Protocol):
     ) -> AcquireOutcome:
         """Take the claim (returning its fencing token) or report the live holder."""
 
-    async def renew(self, instance_id: str, *, holder_id: str, ttl_s: float) -> bool:
-        """Extend the lease; ``False`` if ``holder_id`` no longer holds the claim."""
+    async def renew(
+        self, instance_id: str, *, holder_id: str, fencing_token: int, ttl_s: float
+    ) -> bool:
+        """Extend the lease; ``False`` unless this exact claim (holder AND token) is the
+        stored one AND its lease has not yet expired.  An expired lease is never revived:
+        a late renewal reports the claim gone, even if nobody has taken it over yet."""
 
     async def verify(self, instance_id: str, *, holder_id: str, fencing_token: int) -> bool:
-        """``True`` iff this exact claim (holder and token) is still the stored one."""
+        """``True`` iff this exact claim (holder and token) is the stored one and its lease
+        has not expired (checked at the store, not only by the holder's local deadline)."""
 
     async def release(self, instance_id: str, *, holder_id: str) -> None:
         """Drop the claim if (and only if) ``holder_id`` still holds it."""
@@ -288,12 +293,19 @@ class SqliteClaimStore:
                     conn.execute("ROLLBACK")
                 raise
 
-    def _renew_sync(self, instance_id: str, holder_id: str, ttl_s: float) -> bool:
+    def _renew_sync(
+        self, instance_id: str, holder_id: str, fencing_token: int, ttl_s: float
+    ) -> bool:
+        # One conditional UPDATE: the exact claim (holder AND token) AND a lease that has not
+        # expired.  Without the expiry condition a holder that resumed after a suspend could
+        # revive an expired row and win the race against a new claimant.
         with closing(self._connect()) as conn:
+            now = self._clock()
             cur = conn.execute(
                 "UPDATE workflow_instance_claims SET lease_expires_at = ? "
-                "WHERE instance_id = ? AND holder_id = ?",
-                (self._clock() + ttl_s, instance_id, holder_id),
+                "WHERE instance_id = ? AND holder_id = ? AND fencing_token = ? "
+                "AND lease_expires_at > ?",
+                (now + ttl_s, instance_id, holder_id, fencing_token, now),
             )
             return cur.rowcount == 1
 
@@ -301,8 +313,9 @@ class SqliteClaimStore:
         with closing(self._connect()) as conn:
             row = conn.execute(
                 "SELECT 1 FROM workflow_instance_claims "
-                "WHERE instance_id = ? AND holder_id = ? AND fencing_token = ?",
-                (instance_id, holder_id, fencing_token),
+                "WHERE instance_id = ? AND holder_id = ? AND fencing_token = ? "
+                "AND lease_expires_at > ?",
+                (instance_id, holder_id, fencing_token, self._clock()),
             ).fetchone()
             return row is not None
 
@@ -318,8 +331,12 @@ class SqliteClaimStore:
     ) -> AcquireOutcome:
         return await asyncio.to_thread(self._acquire_sync, instance_id, holder_id, operation, ttl_s)
 
-    async def renew(self, instance_id: str, *, holder_id: str, ttl_s: float) -> bool:
-        return await asyncio.to_thread(self._renew_sync, instance_id, holder_id, ttl_s)
+    async def renew(
+        self, instance_id: str, *, holder_id: str, fencing_token: int, ttl_s: float
+    ) -> bool:
+        return await asyncio.to_thread(
+            self._renew_sync, instance_id, holder_id, fencing_token, ttl_s
+        )
 
     async def verify(self, instance_id: str, *, holder_id: str, fencing_token: int) -> bool:
         return await asyncio.to_thread(self._verify_sync, instance_id, holder_id, fencing_token)
@@ -426,7 +443,7 @@ class ClaimHandle:
             logger.warning("claim verify could not reach the store for '%s': %s", self.instance_id, exc)
             return True
         if not held:
-            self.mark_lost("claim is no longer the stored one (fenced out by a newer claimant)")
+            self.mark_lost("claim is no longer held (expired, or fenced out by a newer claimant)")
             return False
         return True
 
@@ -549,13 +566,22 @@ class InstanceGuard:
                 self._active.pop(instance_id, None)
 
     async def _renew_loop(self, handle: ClaimHandle) -> None:
-        assert self._store is not None
+        assert self._store is not None and handle.fencing_token is not None
         while True:
             await asyncio.sleep(self._renew_interval_s)
+            if handle._past_deadline():
+                # A heartbeat that wakes up after its own lease ran out (a suspended host, a
+                # starved loop) must report the loss, never try to revive the lease: the
+                # claim may already belong to someone else, or be about to.
+                handle.mark_lost("lease deadline passed before a renewal could be attempted")
+                return
             started = (time.monotonic(), time.time())
             try:
                 renewed = await self._store.renew(
-                    handle.instance_id, holder_id=handle.holder_id, ttl_s=self._ttl_s
+                    handle.instance_id,
+                    holder_id=handle.holder_id,
+                    fencing_token=handle.fencing_token,
+                    ttl_s=self._ttl_s,
                 )
             except asyncio.CancelledError:
                 raise

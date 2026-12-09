@@ -111,7 +111,7 @@ class _ScriptedStore:
         self.acquired.append((instance_id, holder_id))
         return AcquireOutcome(fencing_token=self._token)
 
-    async def renew(self, instance_id, *, holder_id, ttl_s):
+    async def renew(self, instance_id, *, holder_id, fencing_token, ttl_s):
         self.renew_calls += 1
         if self.lose_when is not None:
             return not self.lose_when()
@@ -135,7 +135,7 @@ class _StallRenewStore(SqliteClaimStore):
     """A real store whose renewals never complete: models a holder whose heartbeat is
     starved (a blocked event loop, a suspended laptop). No loss is ever signalled."""
 
-    async def renew(self, instance_id, *, holder_id, ttl_s):
+    async def renew(self, instance_id, *, holder_id, fencing_token, ttl_s):
         await asyncio.sleep(3600)
 
 
@@ -338,7 +338,7 @@ class TestSqliteClaimStore:
         clock.advance(10.5)  # the old holder crashed: nobody renewed
         new = await store.acquire("i", holder_id="new", operation="resume", ttl_s=10)
         assert new.holder is None and new.fencing_token > old.fencing_token
-        assert await store.renew("i", holder_id="old", ttl_s=10) is False  # stale holder is told so
+        assert await store.renew("i", holder_id="old", fencing_token=1, ttl_s=10) is False  # stale holder is told so
         await store.release("i", holder_id="old")  # ... and cannot free the new holder's claim
         third = await store.acquire("i", holder_id="third", operation="resume", ttl_s=10)
         assert third.holder is not None and third.holder.holder_id == "new"
@@ -351,22 +351,83 @@ class TestSqliteClaimStore:
         assert await store.verify("i", holder_id="B", fencing_token=out.fencing_token) is False
         assert await store.verify("i", holder_id="A", fencing_token=out.fencing_token + 1) is False
         assert await store.verify("other", holder_id="A", fencing_token=out.fencing_token) is False
-        # expired but nobody else took it: still the stored claim, so exclusivity still holds
+        # expired and nobody took it yet: NOT live. The store itself refuses to call an expired
+        # lease held (D-3 condition), so a verify that straddles the holder's local deadline
+        # cannot succeed on a lease that has already run out.
         clock.advance(11)
-        assert await store.verify("i", holder_id="A", fencing_token=out.fencing_token) is True
+        assert await store.verify("i", holder_id="A", fencing_token=out.fencing_token) is False
         # taken over: the stale holder is fenced out
+        clock.advance(0)
         newer = await store.acquire("i", holder_id="B", operation="x", ttl_s=10)
         assert await store.verify("i", holder_id="A", fencing_token=out.fencing_token) is False
         assert await store.verify("i", holder_id="B", fencing_token=newer.fencing_token) is True
         await store.release("i", holder_id="B")
         assert await store.verify("i", holder_id="B", fencing_token=newer.fencing_token) is False
 
+    async def test_fencing_tokens_stay_strictly_increasing_through_purge_and_restart(self, tmp_path):
+        """C1. The token comes from one epoch row that is never purged, so it cannot fall back
+        when expired claim rows are deleted, nor when the process (and its store object) restarts."""
+        clock = _Clock()
+        db = str(tmp_path / "c.db")
+        store = SqliteClaimStore(db, clock=clock)
+        first = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
+        clock.advance(10.5)  # the lease expires; the row is still there
+        second = await store.acquire("i", holder_id="B", operation="resume", ttl_s=10)
+        assert second.fencing_token > first.fencing_token
+        # let B's row expire AND be purged by someone else's acquire, leaving the table empty of
+        # any row a MAX(token)+1 scheme could count from
+        clock.advance(10.5)
+        other = await store.acquire("unrelated", holder_id="C", operation="execute", ttl_s=10)
+        assert _claim_rows(db) == 1  # only "unrelated" remains: B's expired row was purged
+        assert other.fencing_token > second.fencing_token
+        await store.release("unrelated", holder_id="C")
+        assert _claim_rows(db) == 0
+        # restart: a brand-new store object on the same file (the process was restarted)
+        reopened = SqliteClaimStore(db, clock=clock)
+        after = await reopened.acquire("i", holder_id="D", operation="execute", ttl_s=10)
+        assert after.fencing_token > other.fencing_token
+        again = await reopened.acquire("another", holder_id="E", operation="execute", ttl_s=10)
+        assert again.fencing_token == after.fencing_token + 1
+
+    async def test_an_expired_lease_cannot_be_renewed_even_before_anyone_takes_it(self, tmp_path):
+        """The ordering the older test did not cover: the OLD holder's late renewal reaches the
+        store FIRST, before any new claimant. It must be told the claim is gone, must not
+        extend the row, and must not stop the new claimant from acquiring."""
+        clock = _Clock()
+        store = SqliteClaimStore(str(tmp_path / "c.db"), clock=clock)
+        old = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
+        clock.advance(10.5)  # A was suspended past its lease and wakes up
+        assert await store.renew(
+            "i", holder_id="A", fencing_token=old.fencing_token, ttl_s=10) is False
+        assert await store.verify("i", holder_id="A", fencing_token=old.fencing_token) is False
+        new = await store.acquire("i", holder_id="B", operation="resume", ttl_s=10)
+        assert new.holder is None and new.fencing_token > old.fencing_token  # B is not refused
+
+    async def test_renew_is_bound_to_the_exact_fencing_token(self, tmp_path):
+        clock = _Clock()
+        store = SqliteClaimStore(str(tmp_path / "c.db"), clock=clock)
+        out = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
+        clock.advance(5)
+        # right holder, wrong token: refused, and the lease is NOT extended
+        assert await store.renew(
+            "i", holder_id="A", fencing_token=out.fencing_token + 1, ttl_s=10) is False
+        clock.advance(6)  # 11 s after acquire: only the ORIGINAL expiry applies
+        assert await store.verify("i", holder_id="A", fencing_token=out.fencing_token) is False
+
+    async def test_renew_at_the_expiry_instant_is_too_late(self, tmp_path):
+        clock = _Clock()
+        store = SqliteClaimStore(str(tmp_path / "c.db"), clock=clock)
+        out = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
+        clock.advance(10)  # lease_expires_at <= now: acquire purges such a row, so must renew refuse it
+        assert await store.renew(
+            "i", holder_id="A", fencing_token=out.fencing_token, ttl_s=10) is False
+
     async def test_renew_extends_and_release_frees(self, tmp_path):
         clock = _Clock()
         store = SqliteClaimStore(str(tmp_path / "c.db"), clock=clock)
-        await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
+        out = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
         clock.advance(8)
-        assert await store.renew("i", holder_id="A", ttl_s=10) is True
+        assert await store.renew("i", holder_id="A", fencing_token=out.fencing_token, ttl_s=10) is True
         clock.advance(8)  # past the original expiry, inside the renewed one
         assert (await store.acquire("i", holder_id="B", operation="resume", ttl_s=10)).holder is not None
         await store.release("i", holder_id="A")
@@ -430,8 +491,49 @@ class TestClaimHandle:
             assert await handle.verify() is True  # unreachable, but the local deadline still holds
             await asyncio.sleep(0.5)               # ... and it only ever shrinks
             assert handle.lost is True
-            assert "could not be renewed" in handle.lost_reason
+            # either deadline path may fire first: a failed renewal past the deadline, or the
+            # heartbeat waking up after it and refusing to try
+            assert ("could not be renewed" in handle.lost_reason
+                    or "deadline passed" in handle.lost_reason)
             assert await handle.verify() is False
+
+    async def test_a_late_heartbeat_marks_the_claim_lost_and_never_attempts_a_renewal(self):
+        """A holder that is suspended past its lease (the event loop is blocked here) must,
+        when its heartbeat wakes up, report the loss. It must not call renew(): the old code
+        renewed the expired row, and could win that race against a new claimant."""
+        store = _ScriptedStore()  # a renew() would SUCCEED, so only the guard can prevent it
+        guard = InstanceGuard(store, ttl_s=0.3, renew_interval_s=0.05)
+        async with guard.claim("i", operation="resume") as handle:
+            time.sleep(0.45)  # synchronous: models a suspended process; the lease runs out
+            await asyncio.sleep(0.2)  # the heartbeat wakes up now, after the deadline
+            assert handle.lost is True
+            assert "deadline passed" in handle.lost_reason
+            assert store.renew_calls == 0  # it never even tried
+
+    async def test_a_failed_renewal_never_advances_the_local_deadline(self):
+        store = _ScriptedStore(renew_results=[False])
+        guard = InstanceGuard(store, ttl_s=5, renew_interval_s=0.05)
+        async with guard.claim("i", operation="resume") as handle:
+            before = handle._deadline_mono
+            await asyncio.sleep(0.3)
+            assert handle.lost is True
+            assert handle._deadline_mono == before
+
+    async def test_the_heartbeat_renews_with_the_claims_own_fencing_token(self):
+        class Spy(_ScriptedStore):
+            seen: list = []
+
+            async def renew(self, instance_id, *, holder_id, fencing_token, ttl_s):
+                type(self).seen.append(fencing_token)
+                return await super().renew(
+                    instance_id, holder_id=holder_id, fencing_token=fencing_token, ttl_s=ttl_s)
+
+        Spy.seen = []
+        guard = InstanceGuard(Spy(), ttl_s=5, renew_interval_s=0.05)
+        async with guard.claim("i", operation="resume") as handle:
+            await asyncio.sleep(0.3)
+            assert handle.lost is False
+        assert Spy.seen and set(Spy.seen) == {handle.fencing_token}
 
     async def test_on_lost_runs_once_synchronously_with_a_reason(self):
         calls: list = []
