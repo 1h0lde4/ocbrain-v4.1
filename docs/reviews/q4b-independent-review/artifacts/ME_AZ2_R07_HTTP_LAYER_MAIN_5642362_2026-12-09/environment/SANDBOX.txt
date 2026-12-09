@@ -1,0 +1,5 @@
+uname: Linux 6.18.44-fc-v1422 x86_64
+cpus: 1
+memory (MB): 3991
+huggingface.co resolves: no  (probes ran with HF_HUB_OFFLINE=1)
+torch/transformers/sentence-transformers installed: 0

@@ -1,0 +1,67 @@
+{
+ "K1_interaction_ids_for_[same,same,different]_queries_run_concurrently": {
+  "values": [
+   "interaction:26136a3d93f7",
+   "interaction:a243dfd41069",
+   "interaction:a243dfd41069"
+  ],
+  "distinct": 2
+ },
+ "K2 /query with client execution_id": {
+  "http": 400,
+  "execution_ids_in_events": [],
+  "instance_ids_in_events": [],
+  "execution_id_equals_instance_id": false
+ },
+ "K2 /brain/v2/query (no execution_id field)": {
+  "http": 400,
+  "execution_ids_in_events": [],
+  "instance_ids_in_events": [],
+  "execution_id_equals_instance_id": false
+ },
+ "K3 real ModelRouterAdapter: router raises RuntimeError": {
+  "adapters_registered": [
+   "ModelRouterAdapter"
+  ],
+  "fake_adapter_calls": 0,
+  "workflow.completed.success": [],
+  "worker.completed.success": [],
+  "orchestrator.query_completed.outcome": [],
+  "http": {
+   "status": 400,
+   "success": null,
+   "error": null,
+   "answer": "None"
+  }
+ },
+ "K3 real ModelRouterAdapter: router returns ExecutionOutcome PROVIDER_FAILURE": {
+  "adapters_registered": [
+   "ModelRouterAdapter"
+  ],
+  "fake_adapter_calls": 0,
+  "workflow.completed.success": [],
+  "worker.completed.success": [],
+  "orchestrator.query_completed.outcome": [],
+  "http": {
+   "status": 400,
+   "success": null,
+   "error": null,
+   "answer": "None"
+  }
+ },
+ "K3 real ModelRouterAdapter: router returns normal answer": {
+  "adapters_registered": [
+   "ModelRouterAdapter"
+  ],
+  "fake_adapter_calls": 0,
+  "workflow.completed.success": [],
+  "worker.completed.success": [],
+  "orchestrator.query_completed.outcome": [],
+  "http": {
+   "status": 400,
+   "success": null,
+   "error": null,
+   "answer": "None"
+  }
+ }
+}

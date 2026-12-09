@@ -1,0 +1,4 @@
+python: Python 3.12.3
+pip: pip 24.0 from /tmp/az2/venv/lib/python3.12/site-packages/pip (python 3
+pytest: 9.2.0
+fastapi: 0.162.0  httpx: 0.28.1  uvicorn: 0.54.0  starlette: 1.10.0  pydantic: 2.14.1

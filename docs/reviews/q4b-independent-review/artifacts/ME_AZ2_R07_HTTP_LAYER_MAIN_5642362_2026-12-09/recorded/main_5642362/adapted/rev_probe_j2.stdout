@@ -1,0 +1,5 @@
+status codes: [200, 200, 200, 200]
+trace id seen at handle() entry per request: [('HTTP-1', '715fec64-5e1'), ('HTTP-2', '2780ac73-d83'), ('HTTP-3', 'f5044a80-017'), ('HTTP-4', 'b4cff152-573')]
+distinct ambient trace ids at handle() entry: 4 of 4 requests (sequential x2, concurrent x2, one keep-alive client connection)
+trace ids found in cognitive.* events (count per id): {'f5044a80-017': 6, 'b4cff152-573': 6, '2780ac73-d83': 6, '715fec64-5e1': 6}
+adapter failure via real /query: {'status': 200, 'success': True, 'error': None, 'answer': '', 'adapter_calls': 1}

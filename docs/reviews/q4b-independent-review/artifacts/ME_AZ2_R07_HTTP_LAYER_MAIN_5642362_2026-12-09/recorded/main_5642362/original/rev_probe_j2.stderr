@@ -1,0 +1,5 @@
+api.auth_denied reason=missing method=POST path='/query' client='127.0.0.1'
+api.auth_denied reason=missing method=POST path='/query' client='127.0.0.1'
+api.auth_denied reason=missing method=POST path='/query' client='127.0.0.1'
+api.auth_denied reason=missing method=POST path='/query' client='127.0.0.1'
+api.auth_denied reason=missing method=POST path='/query' client='127.0.0.1'

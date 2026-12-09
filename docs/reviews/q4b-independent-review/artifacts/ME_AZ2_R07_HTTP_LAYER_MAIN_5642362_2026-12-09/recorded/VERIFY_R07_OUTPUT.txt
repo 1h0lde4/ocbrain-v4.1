@@ -1,0 +1,36 @@
+CHECK A1 PASS | baseline tree admits all four control requests | [200, 200, 200, 200]
+CHECK A2 PASS | main: no token 401, wrong token 401, valid token + non-local Host 400, valid token + local Host 200 | [401, 401, 400, 200]
+CHECK A3 PASS | main, unmodified probe I: refused before the handler (exit 1, AssertionError: 400) | rc=1
+CHECK A4 PASS | main, unmodified probe J2: all four /query calls and the failing-adapter call refused (401) | 
+CHECK A5 PASS | main, unmodified probe K: every HTTP call refused (400), none reached a handler | [400, 400, 400, 400, 400]
+CHECK A6 PASS | baseline: the five unmodified probes and the control exit 0 | 
+CHECK A7 PASS | main: the three adapted probes and the control exit 0 | 
+CHECK A8 PASS | main: the two in-process probes J3 and J4 (no HTTP) exit 0 unmodified | 
+CHECK B1.1 PASS | baseline run of rev_probe_i equals the review's recorded output (normalised) | 
+CHECK B1.2 PASS | baseline run of rev_probe_j2 equals the review's recorded output (normalised) | 
+CHECK B1.3 PASS | baseline run of rev_probe_k equals the review's recorded output (normalised) | 
+CHECK B1.4 PASS | baseline run of rev_probe_j3 equals the review's recorded output (normalised) | 
+CHECK B1.5 PASS | baseline run of rev_probe_j4 equals the review's recorded output (normalised) | 
+CHECK B2.1 PASS | main run of rev_probe_i (adapted) equals the review's recorded output (normalised) | 
+CHECK B2.2 PASS | main run of rev_probe_j2 (adapted) equals the review's recorded output (normalised) | 
+CHECK B2.3 PASS | main run of rev_probe_k (adapted) equals the review's recorded output (normalised) | 
+CHECK B2.4 PASS | main run of rev_probe_j3 (unmodified) equals the review's recorded output (normalised) | 
+CHECK B2.5 PASS | main run of rev_probe_j4 (unmodified) equals the review's recorded output (normalised) | 
+CHECK B3.baseline PASS | probe I memory per unknown-id request (baseline) within 15% of the review's recorded values | measured [4776, 4168] vs recorded [4764, 4181]
+CHECK B3.main PASS | probe I memory per unknown-id request (main) within 15% of the review's recorded values | measured [4778, 4180] vs recorded [4764, 4181]
+CHECK C1 PASS | RV-C1: a repeated execution_id reuses ONE graph object and the second (failed) run overwrites the first | [['DUP-1', 'failed'], ['a', 'failed'], ['b', 'pending']]
+CHECK C2 PASS | RV-C1: concurrent runs with the same execution_id share one graph | 
+CHECK C3 PASS | RV-C1: 2000 unknown-id GETs (valid token, local Host) add 2000 graphs and 2000 queues; no eviction API is present | graphs=2000 queues=2000 bytes/request=4778
+CHECK C4 PASS | RV-C1: after a process restart (7 persisted events) the registry holds no graph, a fresh graph projects as 'pending' and the events endpoint delivers nothing (no replay from persisted history) | line length 509
+CHECK C5 PASS | RV-D3: two identical queries share one interaction_id, a different query gets another (3 queries, 2 distinct) | ['interaction:26136a3d93f7', 'interaction:a243dfd41069', 'interaction:a243dfd41069']
+CHECK C6 PASS | RV-D4: /query with a client execution_id: execution_id != instance_id | ['CLIENT-X']
+CHECK C7 PASS | RV-D4: /brain/v2/query (no execution_id): execution_id == instance_id | 
+CHECK C8 PASS | RV-D4: execution.completed has two payload schemas on the success path ('request_id' and 'execution_id') | 
+CHECK C9 PASS | RV-D4: none of the listed event payloads (8 event types, success and failure paths) carries both execution_id and instance_id | not exhaustive: 8 event types
+CHECK C10 PASS | RV-D5: real uvicorn, valid token: four /query requests (2 sequential, 2 concurrent) see four distinct ambient trace ids | 
+CHECK C11 PASS | RV-E1(i): real uvicorn /query over a failing adapter returns HTTP 200, success true, empty answer | 
+CHECK C12 PASS | RV-E1(i): real ModelRouterAdapter, provider exception and ExecutionOutcome failure: workflow.completed success=false, orchestrator.query_completed outcome='success', HTTP 200 success=true, empty answer | 
+CHECK C13 PASS | RV-E1(i) control: a normal router answer gives workflow success=true and the answer text | 
+CHECK C14 PASS | the registered capability adapter in every K3 case is the real ModelRouterAdapter (the fake was cleared) | 
+
+34 of 34 checks passed (expected 34 checks)

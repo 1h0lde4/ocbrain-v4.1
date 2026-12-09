@@ -1,0 +1,6 @@
+baseline commit: 2491ae469edd6ef1267a14604c4f8f40d698f7ea
+main commit    : 5642362e12d236c681158cc47d7e3a87a614e784
+extraction     : git archive <commit> | tar -x into a clean directory outside the repository checkout (one per commit)
+baseline       : 559 tracked files in git; 559 files extracted before the runs (recorded/TREE_INTEGRITY.txt)
+main           : 576 tracked files in git; 576 files extracted before the runs
+counts agree: yes

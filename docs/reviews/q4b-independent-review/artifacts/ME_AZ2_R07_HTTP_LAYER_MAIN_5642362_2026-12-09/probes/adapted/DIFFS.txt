@@ -1,0 +1,27 @@
+--- original/rev_probe_i.py
++++ adapted/rev_probe_i.py
+@@ -50 +50 @@
+-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api.app), base_url="http://t", headers={"X-OCBrain-Local": "1"}) as c:
++    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api.app), base_url="http://127.0.0.1", headers={"X-OCBrain-Local": "1", "Authorization": "Bearer " + os.environ["OCBRAIN_API_TOKEN"]}) as c:
+--- original/rev_probe_k.py
++++ adapted/rev_probe_k.py
+@@ -4 +4 @@
+-import asyncio, sys, json, importlib.util, tempfile, pathlib
++import asyncio, sys, json, importlib.util, tempfile, pathlib, os
+@@ -14 +14 @@
+-H = {"X-OCBrain-Local": "1"}
++H = {"X-OCBrain-Local": "1", "Authorization": "Bearer " + os.environ["OCBRAIN_API_TOKEN"]}
+@@ -31 +31 @@
+-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api.app), base_url="http://t", headers=H) as c:
++        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api.app), base_url="http://127.0.0.1", headers=H) as c:
+@@ -50 +50 @@
+-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api.app), base_url="http://t", headers=H) as c:
++            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api.app), base_url="http://127.0.0.1", headers=H) as c:
+--- original/rev_probe_j2.py
++++ adapted/rev_probe_j2.py
+@@ -3 +3 @@
+-import asyncio, sys, json, importlib.util, tempfile, pathlib, collections
++import asyncio, sys, json, importlib.util, tempfile, pathlib, collections, os
+@@ -22 +22 @@
+-    tmp = pathlib.Path(tempfile.mkdtemp()); H = {"X-OCBrain-Local": "1"}
++    tmp = pathlib.Path(tempfile.mkdtemp()); H = {"X-OCBrain-Local": "1", "Authorization": "Bearer " + os.environ["OCBRAIN_API_TOKEN"]}

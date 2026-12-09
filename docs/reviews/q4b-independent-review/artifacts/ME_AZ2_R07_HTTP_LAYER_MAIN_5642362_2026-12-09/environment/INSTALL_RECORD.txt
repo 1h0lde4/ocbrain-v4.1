@@ -1,0 +1,6 @@
+pins file used: pins.txt (copy of ME_AZ1_SIX_FILE_RUN_2026-11-24/environment/pins_4a4783c.txt)
+sha256 of pins used : 7d14fb2ede5d2eadaefc4a77c261e06339adfa27a093e730da9c89d029b0a1ac
+sha256 of AZ1 file  : 7d14fb2ede5d2eadaefc4a77c261e06339adfa27a093e730da9c89d029b0a1ac
+pins entries: 129; the 19-package CUDA/torch chain was excluded in that file (torch, nvidia-*, triton, transformers, sentence-transformers)
+installed packages in the venv (pip freeze lines): 129
+requirements.txt changed between the baseline and main: no (git diff --stat 2491ae4 origin/main -- requirements.txt is empty)

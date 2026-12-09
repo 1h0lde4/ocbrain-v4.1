@@ -1,0 +1,9 @@
+[W:05f2ba4f] Execution failed: boom
+Traceback (most recent call last):
+  File "/tmp/az2/src/base_2491ae4/core/workers/base.py", line 281, in execute
+    result = await self._run(context)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/az2/pkg/probes/original/rev_probe_i.py", line 18, in _run
+    if MODE.get(node) == "boom": raise RuntimeError("boom")
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: boom

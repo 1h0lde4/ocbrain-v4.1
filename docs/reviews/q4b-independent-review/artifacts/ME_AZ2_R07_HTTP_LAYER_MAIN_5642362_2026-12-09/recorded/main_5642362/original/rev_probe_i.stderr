@@ -1,0 +1,26 @@
+[W:f77128dd] Execution failed: boom
+Traceback (most recent call last):
+  File "/tmp/az2/src/main_5642362/core/workers/base.py", line 281, in execute
+    result = await self._run(context)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/az2/pkg/probes/original/rev_probe_i.py", line 18, in _run
+    if MODE.get(node) == "boom": raise RuntimeError("boom")
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: boom
+api.auth_denied reason=host method=GET path='/executions/unknown-0' client='127.0.0.1' host='t'
+Traceback (most recent call last):
+  File "/tmp/az2/pkg/probes/original/rev_probe_i.py", line 81, in <module>
+    asyncio.run(main())
+  File "/usr/lib/python3.12/asyncio/runners.py", line 194, in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/asyncio/runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/asyncio/base_events.py", line 687, in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+  File "/tmp/az2/pkg/probes/original/rev_probe_i.py", line 53, in main
+    r = await c.get(f"/executions/unknown-{i}"); assert r.status_code == 200, r.status_code
+                                                        ^^^^^^^^^^^^^^^^^^^^
+AssertionError: 400

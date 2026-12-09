@@ -1,0 +1,19 @@
+baseline: 559 files, tree fingerprint 2c54d7b242a4ace564394dbba9b977373d9d4f3bf86a5ede845c88c969b56a01
+main:     576 files, tree fingerprint 6bafffe63e502294cf4c358288ff476117ed2b3a19f73d9c9c2006e1bdad04bb
+--- after the runs ---
+baseline: files before=559 after=564 | added=5 removed=0 changed=1
+  ADDED ./.data/events/stream.db
+  ADDED ./.data/learning/shadow_dataset.jsonl
+  ADDED ./.data/memory/archive.db
+  ADDED ./.data/memory/unified.db
+  ADDED ./.data/runtime_state.sqlite
+  CHANGED ./data/context.sqlite
+tree_diff exit (baseline): 1
+main: files before=576 after=581 | added=5 removed=0 changed=1
+  ADDED ./.data/events/stream.db
+  ADDED ./.data/learning/shadow_dataset.jsonl
+  ADDED ./.data/memory/archive.db
+  ADDED ./.data/memory/unified.db
+  ADDED ./.data/runtime_state.sqlite
+  CHANGED ./data/context.sqlite
+tree_diff exit (main): 1

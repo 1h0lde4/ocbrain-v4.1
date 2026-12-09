@@ -1,0 +1,99 @@
+{
+ "K1_interaction_ids_for_[same,same,different]_queries_run_concurrently": {
+  "values": [
+   "interaction:26136a3d93f7",
+   "interaction:a243dfd41069",
+   "interaction:a243dfd41069"
+  ],
+  "distinct": 2
+ },
+ "K2 /query with client execution_id": {
+  "http": 200,
+  "execution_ids_in_events": [
+   "CLIENT-X"
+  ],
+  "instance_ids_in_events": [
+   "3c06907a-0e1b-4abe-b6aa-cd6e656b752e"
+  ],
+  "execution_id_equals_instance_id": false
+ },
+ "K2 /brain/v2/query (no execution_id field)": {
+  "http": 200,
+  "execution_ids_in_events": [
+   "5dd033b6-4050-4154-bb37-bf9768624b76"
+  ],
+  "instance_ids_in_events": [
+   "5dd033b6-4050-4154-bb37-bf9768624b76"
+  ],
+  "execution_id_equals_instance_id": true
+ },
+ "K3 real ModelRouterAdapter: router raises RuntimeError": {
+  "adapters_registered": [
+   "ModelRouterAdapter"
+  ],
+  "fake_adapter_calls": 0,
+  "workflow.completed.success": [
+   false
+  ],
+  "worker.completed.success": [
+   true,
+   true,
+   false
+  ],
+  "orchestrator.query_completed.outcome": [
+   "success"
+  ],
+  "http": {
+   "status": 200,
+   "success": true,
+   "error": null,
+   "answer": ""
+  }
+ },
+ "K3 real ModelRouterAdapter: router returns ExecutionOutcome PROVIDER_FAILURE": {
+  "adapters_registered": [
+   "ModelRouterAdapter"
+  ],
+  "fake_adapter_calls": 0,
+  "workflow.completed.success": [
+   false
+  ],
+  "worker.completed.success": [
+   true,
+   true,
+   false
+  ],
+  "orchestrator.query_completed.outcome": [
+   "success"
+  ],
+  "http": {
+   "status": 200,
+   "success": true,
+   "error": null,
+   "answer": ""
+  }
+ },
+ "K3 real ModelRouterAdapter: router returns normal answer": {
+  "adapters_registered": [
+   "ModelRouterAdapter"
+  ],
+  "fake_adapter_calls": 0,
+  "workflow.completed.success": [
+   true
+  ],
+  "worker.completed.success": [
+   true,
+   true,
+   true
+  ],
+  "orchestrator.query_completed.outcome": [
+   "success"
+  ],
+  "http": {
+   "status": 200,
+   "success": true,
+   "error": null,
+   "answer": "a real answer"
+  }
+ }
+}

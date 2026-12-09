@@ -1,0 +1,9 @@
+[W:b73abc44] Execution failed: boom
+Traceback (most recent call last):
+  File "/tmp/az2/src/main_5642362/core/workers/base.py", line 281, in execute
+    result = await self._run(context)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/az2/pkg/probes/adapted/rev_probe_i.py", line 18, in _run
+    if MODE.get(node) == "boom": raise RuntimeError("boom")
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: boom

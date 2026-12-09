@@ -1,0 +1,4 @@
+no Authorization header, Host 127.0.0.1    -> HTTP 200
+wrong bearer token, Host 127.0.0.1         -> HTTP 200
+valid bearer token, Host t (not local)     -> HTTP 200
+valid bearer token, Host 127.0.0.1         -> HTTP 200
