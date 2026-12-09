@@ -86,8 +86,13 @@ class _ScriptedStore:
     """In-memory ClaimStore whose behaviour a test scripts."""
 
     def __init__(self, *, busy_holder=None, acquire_exc=None, renew_results=None,
-                 verify_results=None) -> None:
+                 verify_results=None, lose_when=None) -> None:
         self.busy_holder = busy_holder
+        # ``lose_when``: a zero-argument predicate. While it is falsy every renewal succeeds;
+        # from the first renewal after it turns truthy the lease is reported lost. This makes
+        # "the loss happens while the node is running" independent of runner speed (a fixed
+        # delay is not: a slow Windows runner can fire it before the worker has even started).
+        self.lose_when = lose_when
         self.acquire_exc = acquire_exc
         self.renew_results = list(renew_results or [])
         self.verify_results = list(verify_results or [])
@@ -108,6 +113,8 @@ class _ScriptedStore:
 
     async def renew(self, instance_id, *, holder_id, ttl_s):
         self.renew_calls += 1
+        if self.lose_when is not None:
+            return not self.lose_when()
         outcome = self.renew_results.pop(0) if self.renew_results else True
         if isinstance(outcome, BaseException):
             raise outcome
@@ -601,8 +608,10 @@ class SwallowingWorker(AbstractCognitiveWorker):
     worker_type = "SwallowingWorker"
     stop = False
     swallowed = 0
+    started = False
 
     async def _run(self, context: WorkerContext) -> WorkerResult:
+        type(self).started = True
         give_up = time.monotonic() + 8.0  # a failing test must never hang the whole session
         while not type(self).stop and time.monotonic() < give_up:
             try:
@@ -804,9 +813,16 @@ class TestRuntimeIntegration:
 class TestLostClaimEnforcement:
 
     @staticmethod
-    def _losing_guard(**kw):
-        """A host guard whose very first renewal reports the claim gone."""
-        store = _ScriptedStore(renew_results=[False])
+    def _losing_guard(started=None, **kw):
+        """A host guard that reports the claim gone.
+
+        With ``started`` (a predicate), the loss is reported from the first renewal AFTER
+        the predicate is true, i.e. deterministically once the worker is inside its node.
+        Without it, the very first renewal reports the loss."""
+        if started is None:
+            store = _ScriptedStore(renew_results=[False])
+        else:
+            store = _ScriptedStore(lose_when=started)
         return store, InstanceGuard(store, ttl_s=0.6, renew_interval_s=0.05, **kw)
 
     async def test_a_worker_that_ignores_the_token_is_stopped(self, tmp_path):
@@ -831,7 +847,7 @@ class TestLostClaimEnforcement:
         worker may swallow it outright and finish normally. Nothing but the runtime's own
         node-boundary check on the token then stands between node a and node b."""
         StubbornStepWorker.reset()
-        _, guard = self._losing_guard()
+        _, guard = self._losing_guard(started=lambda: bool(StubbornStepWorker.ran))
         runtime = _runtime(tmp_path, StubbornStepWorker, guard=guard)
         result = await asyncio.wait_for(
             runtime.execute(_chain("StubbornStepWorker", sleep_a=0.4), query="q"), timeout=10)
@@ -842,7 +858,7 @@ class TestLostClaimEnforcement:
         """The cancel is absorbed into a failed attempt, which the retry loop would retry;
         only the token check at the top of the loop stops attempt 2."""
         StepWorker.reset()
-        _, guard = self._losing_guard()
+        _, guard = self._losing_guard(started=lambda: bool(StepWorker.ran))
         runtime = _runtime(tmp_path, StepWorker, guard=guard)
         result = await asyncio.wait_for(
             runtime.execute(_retrying("StepWorker", sleep_a=1.0), query="q"), timeout=10)
@@ -852,7 +868,8 @@ class TestLostClaimEnforcement:
     async def test_a_worker_that_swallows_cancellation_is_reported_unstopped_and_fenced(self, tmp_path):
         SwallowingWorker.stop = False
         SwallowingWorker.swallowed = 0
-        _, guard = self._losing_guard()
+        SwallowingWorker.started = False
+        _, guard = self._losing_guard(started=lambda: SwallowingWorker.started)
         runtime = _runtime(tmp_path, SwallowingWorker, guard=guard, grace=0.3)
         events = _record_events(runtime)
         try:
