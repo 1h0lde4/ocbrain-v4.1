@@ -1,0 +1,131 @@
+From f2925420c65bf75d154723a06cc685c3067b6d41 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 09:30:00 +0000
+Subject: [PATCH] test: wait for the worker instead of sleeping a fixed time in
+ the claim tests
+
+workflow-claim-windows failed once on main (be7519a, identical tree to the green PR head) in
+test_cancelling_the_caller_stops_the_run_and_releases_the_claim: assert [] == [('a', 1)]. The
+test slept 0.2 s then cancelled, assuming the worker was inside its node; on a slow Windows
+runner it was not yet. Same class of flaw as the three tests fixed in 13f910c.
+
+Replace the fixed sleeps that precede an assertion about worker/claim state with a bounded poll
+(_wait_until) in 9 tests: the 5 runtime tests (cancel-the-caller, atomic-fence newer claimant,
+no-success-indication, concurrent resumes exactly once, resume refused while execute runs) and
+4 heartbeat/acquire tests.
+
+Evidence: with ExecutionRuntime.invoke delayed 0.5 s, the old cancel-the-caller and
+concurrent-resumes tests fail and all 5 hardened runtime tests pass. Test-only change.
+---
+ tests/test_workflow_instance_guard.py | 32 +++++++++++++++++++--------
+ 1 file changed, 23 insertions(+), 9 deletions(-)
+
+diff --git a/tests/test_workflow_instance_guard.py b/tests/test_workflow_instance_guard.py
+index c93b35b..897456b 100644
+--- a/tests/test_workflow_instance_guard.py
++++ b/tests/test_workflow_instance_guard.py
+@@ -221,6 +221,18 @@ def _claim_rows(db_path) -> int:
+         return conn.execute("SELECT COUNT(*) FROM workflow_instance_claims").fetchone()[0]
+ 
+ 
++async def _wait_until(predicate, timeout: float = 15.0, interval: float = 0.01) -> None:
++    """Poll for a condition instead of sleeping a fixed time and hoping the runner got there.
++
++    A fixed sleep before an assertion about "the worker is inside its node" is a timing guess;
++    on a slow runner (the Windows CI job) the guess loses. This waits for the fact itself."""
++    deadline = time.monotonic() + timeout
++    while not predicate():
++        if time.monotonic() > deadline:
++            raise AssertionError(f"condition not reached within {timeout:.0f} s")
++        await asyncio.sleep(interval)
++
++
+ async def _enter(guard, instance_id, operation: str) -> None:
+     async with guard.claim(instance_id, operation=operation):
+         pass
+@@ -603,7 +615,7 @@ class TestClaimHandle:
+         guard = InstanceGuard(store, ttl_s=5, renew_interval_s=0.05)
+         async with guard.claim("i", operation="resume") as handle:
+             before = handle._deadline_mono
+-            await asyncio.sleep(0.3)
++            await _wait_until(lambda: handle.lost)
+             assert handle.lost is True
+             assert handle._deadline_mono == before
+ 
+@@ -619,7 +631,7 @@ class TestClaimHandle:
+         Spy.seen = []
+         guard = InstanceGuard(Spy(), ttl_s=5, renew_interval_s=0.05)
+         async with guard.claim("i", operation="resume") as handle:
+-            await asyncio.sleep(0.3)
++            await _wait_until(lambda: len(Spy.seen) >= 2)  # it has renewed more than once
+             assert handle.lost is False
+         assert Spy.seen and set(Spy.seen) == {handle.fencing_token}
+ 
+@@ -688,7 +700,7 @@ class TestGuardHostScope:
+         guard = InstanceGuard(store, ttl_s=5.0, renew_interval_s=0.05)
+         lost: list = []
+         async with guard.claim("inst-1", operation="execute", on_lost=lost.append):
+-            await asyncio.sleep(0.3)
++            await _wait_until(lambda: store.renew_calls >= 3)  # the error, then two successes
+         assert store.renew_calls >= 3 and lost == []
+ 
+     async def test_cancel_during_acquire_still_releases_a_possibly_committed_claim(self):
+@@ -700,7 +712,7 @@ class TestGuardHostScope:
+         store = SlowAcquire()
+         guard = InstanceGuard(store)
+         task = asyncio.create_task(_enter(guard, "inst-1", "resume"))
+-        await asyncio.sleep(0.05)
++        await _wait_until(lambda: bool(store.acquired))  # the acquire has "committed" and is in flight
+         task.cancel()
+         with contextlib.suppress(asyncio.CancelledError):
+             await task
+@@ -911,7 +923,9 @@ class TestRuntimeIntegration:
+         tasks = [asyncio.create_task(runtime.resume(_definition("GateWorker"), "inst-race"))
+                  for _ in range(8)]
+         try:
+-            await asyncio.sleep(0.3)  # one is inside the node; the other seven were refused at once
++            # one is inside the node and the other seven were refused at once: wait for those
++            # facts (seven finished, one invocation) rather than for a fixed time
++            await _wait_until(lambda: sum(t.done() for t in tasks) >= 7 and bool(GateWorker.invocations))
+             assert len(GateWorker.invocations) == 1
+         finally:
+             GateWorker.gate.set()  # a failing assertion must not leave tasks blocked
+@@ -933,7 +947,7 @@ class TestRuntimeIntegration:
+         GateWorker.reset()
+         runtime = _runtime(tmp_path, GateWorker)
+         running = asyncio.create_task(runtime.execute(_definition("GateWorker"), query="q"))
+-        await asyncio.sleep(0.2)
++        await _wait_until(lambda: bool(GateWorker.invocations))  # the execute is inside its node
+         (instance_id,) = list(runtime._instance_guard._active)  # the one in-flight execute
+         await _seed_pending_checkpoint(runtime, instance_id)
+         try:
+@@ -1109,7 +1123,7 @@ class TestLostClaimEnforcement:
+         db = runtime._event_stream.store.db_path
+         guard_b = InstanceGuard(SqliteClaimStore(db), ttl_s=30)
+         run = asyncio.create_task(runtime.execute(_chain("StepWorker", sleep_a=0.6), query="q"))
+-        await asyncio.sleep(0.15)
++        await _wait_until(lambda: bool(StepWorker.ran))  # node a is running
+         (instance_id,) = list(host_a.guard._active)
+         # A's lease "expired and was purged" while A kept running; B legitimately takes over.
+         with contextlib.closing(sqlite3.connect(str(db))) as conn:
+@@ -1147,7 +1161,7 @@ class TestLostClaimEnforcement:
+         db, guard = runtime._event_stream.store.db_path, host.guard
+         task = asyncio.create_task(
+             runtime.execute(_chain("StubbornStepWorker", sleep_a=0.5), query="q"))
+-        await asyncio.sleep(0.2)
++        await _wait_until(lambda: bool(StubbornStepWorker.ran))  # the worker is inside node a
+         assert _claim_rows(db) == 1
+         task.cancel()
+         with pytest.raises(asyncio.CancelledError):
+@@ -1393,7 +1407,7 @@ class TestOutcomeEventsAreProtected:
+         runtime._event_stream.subscribe("*", lambda e: broadcast.append(e.event_type))
+         guard_b = InstanceGuard(SqliteClaimStore(db), ttl_s=30)
+         run = asyncio.create_task(runtime.execute(_chain("StepWorker", sleep_a=0.6), query="q"))
+-        await asyncio.sleep(0.15)                       # node a is running
++        await _wait_until(lambda: bool(StepWorker.ran))  # node a is running
+         (instance_id,) = list(host.guard._active)
+         with contextlib.closing(sqlite3.connect(str(db))) as conn:
+             conn.execute("DELETE FROM workflow_instance_claims WHERE instance_id = ?", (instance_id,))
+-- 
+2.43.0
+
