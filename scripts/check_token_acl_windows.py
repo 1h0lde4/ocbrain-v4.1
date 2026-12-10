@@ -16,20 +16,33 @@ It uses stdlib + interface.auth only (no third-party install) and drives the rea
                them as explicit entries), seen two ways (icacls display names and SDDL
                SIDs); and that a deliberately loosened ACL (Everyone and Users: read) is
                repaired on the next load.
-  does NOT     attempt a read as a second user: the ACL listing is the evidence, not a
-               cross-account access test.
+  establishes  (second-account probe) that a throwaway standard local user cannot open the
+               token file in a directory that WOULD otherwise let it read: after creation,
+               after repair, after rotation, and at any moment while those happen.
+  does NOT     cover a domain account, another display language, a non-NTFS volume or an
+               administrator (who can take ownership); the race checks sample the timing
+               (many rounds), they are not a proof over all schedules.
+
+The probe creates a local user and deletes it again, so it runs only on a GitHub-hosted
+runner or with OCBRAIN_ACL_SECOND_ACCOUNT=1 (needs an elevated prompt).
 
 On failure it prints GitHub `::error::` annotations (readable through the checks API)
 and exits 1.  Outside Windows it prints a notice and exits 0.
 """
 from __future__ import annotations
 
+import contextlib
 import os
+import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable, Mapping
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -88,6 +101,255 @@ def private(path: Path, sid: str, label: str) -> None:
     allowed = {"SY", "BA", "OW", sid} | ({"LA"} if sid.endswith("-500") else set())
     check(f"{label}: SDDL trustees are only SYSTEM/Administrators/OWNER RIGHTS/the user", set(trustees) <= allowed, f"trustees={trustees}")
     check(f"{label}: SDDL contains the current user", bool(set(trustees) & {sid, "LA"}), f"trustees={trustees}")
+
+
+# -- Second-account probe -------------------------------------------------------
+USERS_SID = "*S-1-5-32-545"
+RACE_ROUNDS = 25
+
+
+def second_account_requested(env: Mapping[str, str]) -> tuple[bool, str]:
+    """The probe creates a user account: never by surprise, never skippable on the CI runner."""
+    if env.get("OCBRAIN_ACL_SECOND_ACCOUNT") == "1":
+        return True, "requested by OCBRAIN_ACL_SECOND_ACCOUNT=1"
+    if env.get("GITHUB_ACTIONS") == "true" and env.get("RUNNER_ENVIRONMENT") != "self-hosted":
+        return True, "GitHub-hosted runner"
+    return False, "it creates a local user; set OCBRAIN_ACL_SECOND_ACCOUNT=1 to run it here"
+
+
+@dataclass
+class Race:
+    """What the second account saw while the product worked."""
+
+    opens: int = 0
+    token_reads: int = 0
+    denied: int = 0
+    absent: int = 0
+    errors: list = field(default_factory=list)
+    operation_errors: list = field(default_factory=list)
+
+
+def open_outcome(exc: BaseException) -> str:
+    """Only an access refusal counts as "denied"."""
+    if isinstance(exc, PermissionError):
+        return "denied"
+    if isinstance(exc, FileNotFoundError):
+        return "absent"
+    return "error"
+
+
+def race_verdict(race: Race) -> tuple[bool, str]:
+    detail = f"opened {race.opens}, token read {race.token_reads}, refused {race.denied}"
+    if race.operation_errors:
+        return False, f"{detail}; product operation failed: {race.operation_errors[:2]}"
+    if race.errors:
+        return False, f"{detail}; unexpected errors: {race.errors[:2]}"
+    if race.opens:  # even an empty file: the handle outlives a later ACL change
+        return False, detail
+    if not race.denied:
+        return False, f"{detail}; vacuous: the second account never found the file"
+    return True, detail
+
+
+class SecondAccount:
+    """A throwaway standard local user.  Reads happen by impersonating it on the calling thread."""
+
+    def __init__(self) -> None:
+        self.name = "ocbp" + secrets.token_hex(4)  # at most 20 characters
+        self._password = "Ob1!" + secrets.token_hex(5)  # 14 characters: `net user` does not prompt
+        self._token = None
+        self._created = False
+
+    def __enter__(self) -> "SecondAccount":
+        import ctypes
+        from ctypes import wintypes
+
+        self._ct = ctypes
+        self._adv = ctypes.WinDLL("advapi32", use_last_error=True)
+        self._k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self._adv.LogonUserW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                                         wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+        self._adv.ImpersonateLoggedOnUser.argtypes = [wintypes.HANDLE]
+        self._adv.GetUserNameW.argtypes = [wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+        self._adv.CreateWellKnownSid.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p,
+                                                 ctypes.POINTER(wintypes.DWORD)]
+        self._adv.CheckTokenMembership.argtypes = [wintypes.HANDLE, ctypes.c_void_p,
+                                                   ctypes.POINTER(wintypes.BOOL)]
+        self._k32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+        res = subprocess.run(["net", "user", self.name, self._password, "/add"],
+                             capture_output=True, text=True, timeout=60)
+        if res.returncode != 0:
+            raise RuntimeError(f"net user /add exit {res.returncode}: {(res.stderr or res.stdout).strip()[:200]}")
+        self._created = True
+        try:
+            token = wintypes.HANDLE()
+            # LOGON32_LOGON_INTERACTIVE (2): the groups a user logged on at this machine has.
+            if not self._adv.LogonUserW(self.name, ".", self._password, 2, 0, ctypes.byref(token)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            self._token = token
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        if self._token is not None:
+            self._k32.CloseHandle(self._token)
+            self._token = None
+        if self._created:
+            res = subprocess.run(["net", "user", self.name, "/delete"], capture_output=True, text=True, timeout=60)
+            self._created = False
+            check("second account: removed afterwards", res.returncode == 0, f"net user /delete exit {res.returncode}")
+
+    @contextlib.contextmanager
+    def impersonated(self):
+        if not self._adv.ImpersonateLoggedOnUser(self._token):
+            raise self._ct.WinError(self._ct.get_last_error())
+        try:
+            yield
+        finally:
+            if not self._adv.RevertToSelf():  # every later check would run as the wrong user
+                annotate("error", "Windows token ACL", "RevertToSelf failed")
+                os._exit(3)
+
+    def identity(self) -> tuple[str, bool]:
+        """(user name, is a member of Administrators), as seen while impersonating."""
+        from ctypes import wintypes
+
+        ct = self._ct
+        admins, size = ct.create_string_buffer(68), wintypes.DWORD(68)
+        if not self._adv.CreateWellKnownSid(26, None, admins, ct.byref(size)):  # BuiltinAdministratorsSid
+            raise ct.WinError(ct.get_last_error())
+        with self.impersonated():
+            name, length, member = ct.create_unicode_buffer(257), wintypes.DWORD(257), wintypes.BOOL()
+            if not self._adv.GetUserNameW(name, ct.byref(length)):
+                raise ct.WinError(ct.get_last_error())
+            if not self._adv.CheckTokenMembership(None, admins, ct.byref(member)):
+                raise ct.WinError(ct.get_last_error())
+            return name.value, bool(member.value)
+
+    def read(self, path: Path) -> str:
+        """"read", "denied", "absent" or "error"."""
+        with self.impersonated():
+            try:
+                with open(path, "rb") as handle:
+                    handle.read()
+                return "read"
+            except Exception as exc:
+                return open_outcome(exc)
+
+
+def race(other: SecondAccount, paths: list[Path], operation: Callable[[], object], rounds: int) -> Race:
+    """Run ``operation`` ``rounds`` times while the second account keeps trying to open ``paths``."""
+    seen, stop, ready = Race(), threading.Event(), threading.Event()
+
+    def poll() -> None:
+        try:
+            with other.impersonated():
+                ready.set()
+                while not stop.is_set():
+                    for path in paths:
+                        try:
+                            with open(path, "rb") as handle:
+                                data = handle.read()
+                        except Exception as exc:
+                            kind = open_outcome(exc)
+                            if kind == "denied":
+                                seen.denied += 1
+                            elif kind == "absent":
+                                seen.absent += 1
+                            elif len(seen.errors) < 3:
+                                seen.errors.append(f"{type(exc).__name__}: {exc}"[:200])
+                        else:
+                            seen.opens += 1
+                            if len(data.strip()) >= 32:
+                                seen.token_reads += 1
+                    time.sleep(0)
+        except BaseException as exc:
+            seen.errors.append(f"poller: {type(exc).__name__}: {exc}"[:200])
+        finally:
+            ready.set()
+
+    thread = threading.Thread(target=poll, daemon=True)
+    thread.start()
+    ready.wait(10)
+    try:
+        for _ in range(rounds):
+            try:
+                operation()
+            except Exception as exc:
+                if len(seen.operation_errors) < 3:
+                    seen.operation_errors.append(f"{type(exc).__name__}: {exc}"[:200])
+            time.sleep(0.005)
+    finally:
+        stop.set()
+        thread.join(10)
+    return seen
+
+
+def second_account_checks(work: Path) -> None:
+    from interface import auth
+
+    requested, reason = second_account_requested(os.environ)
+    if not requested:
+        say(f"second-account probe SKIPPED: {reason}")
+        return
+    say(f"second-account probe: {reason}")
+    # A directory whose files every local user could read, unless the product prevents it.
+    shared = work / "shared"
+    shared.mkdir()
+    res = subprocess.run(["icacls", str(shared), "/grant", f"{USERS_SID}:(OI)(CI)(RX)"],
+                         capture_output=True, text=True, timeout=30)
+    check("setup: Users may read what is created in the shared directory", res.returncode == 0,
+          f"icacls exit {res.returncode}")
+    token_file = shared / "api_token"
+    tmp_file = token_file.with_name(f"{token_file.name}.{os.getpid()}.tmp")  # rotate_token()'s name
+    previous = os.environ.get(auth.ENV_TOKEN_FILE)
+    os.environ[auth.ENV_TOKEN_FILE] = str(token_file)
+    try:
+        with SecondAccount() as other:
+            name, is_admin = other.identity()
+            check("second account: impersonation in effect, not an administrator",
+                  name.lower() == other.name.lower() and not is_admin, f"running as {name}, admin={is_admin}")
+            plain = shared / "plain.txt"
+            plain.write_text("p" * 43)
+            outcome = other.read(plain)
+            check("control: the second account reads an unprotected file there", outcome == "read", outcome)
+            seen = race(other, [plain], lambda: plain.write_text("p" * 43), 5)
+            check("control: the race detector sees a readable file", seen.opens > 0 and seen.token_reads > 0,
+                  race_verdict(seen)[1])
+
+            def refused(label: str) -> None:
+                result = other.read(token_file)
+                check(f"second account cannot read the token {label}", result == "denied", result)
+
+            auth.load_or_create_token()
+            refused("after creation")
+            run("icacls", str(token_file), "/grant", f"{USERS_SID}:(R)")
+            outcome = other.read(token_file)
+            check("control: a loosened token file IS readable by the second account", outcome == "read", outcome)
+            auth.load_or_create_token()
+            refused("after the repair")
+            auth.rotate_token()
+            refused("after rotation")
+
+            def create() -> None:
+                token_file.unlink(missing_ok=True)
+                auth.load_or_create_token()
+
+            for label, paths, operation in (
+                ("while it is created", [token_file], create),
+                ("while an existing one is loaded", [token_file], auth.load_or_create_token),
+                ("while it is rotated", [token_file, tmp_file], auth.rotate_token),
+            ):
+                ok, detail = race_verdict(race(other, paths, operation, RACE_ROUNDS))
+                check(f"second account never opens the token {label} ({RACE_ROUNDS} rounds)", ok, detail)
+    finally:
+        if previous is None:
+            os.environ.pop(auth.ENV_TOKEN_FILE, None)
+        else:
+            os.environ[auth.ENV_TOKEN_FILE] = previous
 
 
 def main() -> int:
@@ -149,6 +411,9 @@ def main() -> int:
                     frozen.unlink()
                 if created_dir:
                     shutil.rmtree(frozen.parent, ignore_errors=True)
+
+        # 5. another user on the same machine, in a directory that would let it read
+        second_account_checks(work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
