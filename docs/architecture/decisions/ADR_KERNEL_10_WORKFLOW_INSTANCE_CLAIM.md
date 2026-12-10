@@ -1,6 +1,6 @@
 # ADR-KERNEL-10 — Workflow instance single-flight claim (DEBT-028)
 
-**Status:** PROPOSED. Nothing here is ACCEPTED. On Nov 23, 2026 the owner accepted decisions D-1, D-2 and D-4, made D-3 conditional, and stated that the **implementation is not accepted and no merge is authorized** until the five requirements in §10 are met. The decisions are recorded in §9; the status of each requirement is in §10. On Dec 9, 2026 the owner **ratified D-5** (atomic fencing in the EventStream's database) **with the conditions listed in §9** and authorized the implementation and pushes to the PR #114 branch only; merge and closing DEBT-028 remain unauthorized.
+**Status:** PROPOSED. Nothing here is ACCEPTED. On Nov 23, 2026 the owner accepted decisions D-1, D-2 and D-4, made D-3 conditional, and stated that the **implementation is not accepted and no merge is authorized** until the five requirements in §10 are met. The decisions are recorded in §9; the status of each requirement is in §10. On Dec 9, 2026 the owner **ratified D-5** (atomic fencing in the EventStream's database) **with the conditions listed in §9** and authorized the implementation and pushes to the PR #114 branch only. On Dec 10, 2026 the owner **confirmed the D-3 wording** and **authorized the merge of PR #114**; closing DEBT-028 remains unauthorized (D-4), and the ADR itself stays PROPOSED until the owner records its formal acceptance.
 **Date:** Nov 2026.
 **Origin:** the owner's instruction of Nov 21, 2026 that PR #81 (closed, unmerged, Nov 20) be **redone anew**, read together with
 the Oct 28, 2026 disposition recorded on DEBT-028: *deferred; the guard must coordinate at the actual deployment boundary; no code change is
@@ -132,7 +132,7 @@ Full suite after the D-5 change, merged with `main` `5642362` (sandbox without `
 |---|---|---|
 | D-1 | `process` default, `host` opt-in | **Accepted** |
 | D-2 | Reject immediately; never queue | **Accepted** |
-| D-3 | 60 s lease, renewed every 20 s | **Conditional.** Condition, as recorded in the Dec 9, 2026 review: *the 60-second lease and 20-second renewal interval are accepted only when expired claims cannot be revived, loss is detected and enforced, and stale holders cannot commit authoritative workflow state or report successful completion* (§4.4, §4.10, §10). **Exact wording to be confirmed by the owner.** |
+| D-3 | 60 s lease, renewed every 20 s | **Conditional.** Condition, as recorded in the Dec 9, 2026 review: *the 60-second lease and 20-second renewal interval are accepted only when expired claims cannot be revived, loss is detected and enforced, and stale holders cannot commit authoritative workflow state or report successful completion* (§4.4, §4.10, §10). **Wording confirmed by the owner on Dec 10, 2026.** |
 | D-4 | Keep DEBT-028 OPEN until a production `resume()` caller exists and is verified | **Accepted** |
 
 **D-5 (Dec 9, 2026): RATIFIED WITH CONDITIONS.** Move the durable claims and the fencing epoch into the EventStream's SQLite database and add an atomic fenced append. Conditions: one shared backend injected into both EventStream and InstanceGuard; claim check and protected insert in one transaction; expired claims cannot be renewed or verified live; fence rejection propagates as lost authority and is never swallowed; checkpoints and authoritative completion/outcome events are covered (both `execution.completed` producers, `workflow.completed`); the old standalone database's epoch is preserved; C1 proves monotonicity through purge, restart and migration; C3 covers all relevant producers; the #128 cancellation integration is tested against the final merge. This ratifies the design and authorizes the implementation and pushes to the PR #114 branch; it does not authorize merging or closing DEBT-028.
@@ -143,19 +143,19 @@ No merge is authorized. Status as of this revision:
 
 | # | Requirement | Status |
 |---|---|---|
-| 1 | Resolve the host-lease-loss overlap risk | **Implemented and verified locally, including atomic fencing (D-5), expired-lease handling and protected outcome events** (§4.4, §4.10, §6). Residual limits are stated in §4.4 and §4.10 and are not claimed to be solved. CI result on the final head pending. |
-| 2 | Correct invalid-instance-id handling, with an integration test | **Done and verified** (§4.9; 12 integration cases through `resume()`); CI green on 3.11 and 3.12 at the earlier head `98f2313`. Re-verification on the final head pending. |
-| 3 | End-to-end `main.py` start-up verification | **Re-verified locally on Dec 9, 2026 after the D-5 wiring change** by a manual boot in an isolated tree (§6). Not a CI test. |
-| 4 | A real cross-process host-scope test on Windows | **The `workflow-claim-windows` job passed at head `13f910c`** (the three timing-dependent tests were made deterministic; the real two-process kill test passed). The D-5 tests, including the new two-process fencing test, **have not yet run on Windows**. |
-| 5 | Fresh verification of the exact PR head and all required CI checks | **NOT DONE** for the final head. |
+| 1 | Resolve the host-lease-loss overlap risk | **Implemented and verified**, including atomic fencing (D-5), expired-lease handling and protected outcome events (§4.4, §4.10, §6). CI green at head `2bcea7c` (Dec 9, 2026). Residual limits are stated in §4.4 and §4.10 and are not claimed to be solved. |
+| 2 | Correct invalid-instance-id handling, with an integration test | **Done and verified** (§4.9; 12 integration cases through `resume()`); CI green on 3.11 and 3.12 at head `2bcea7c`. |
+| 3 | End-to-end `main.py` start-up verification | **Re-verified on Dec 9, 2026 after the D-5 wiring change** by a manual boot in an isolated tree (§6). Not a CI test. |
+| 4 | A real cross-process host-scope test on Windows | **Done.** The `workflow-claim-windows` job passed at head `2bcea7c`, running the whole guard file including the real two-process kill test and the real two-process fencing test (a child whose lease expired is refused by the store). |
+| 5 | Fresh verification of the exact PR head and all required CI checks | **Done at head `2bcea7c`** (tests 3.11 and 3.12, receipt, both Windows jobs, drift, CodeQL x3, with `main` at `5642362` already merged in). The head that is merged adds only this documentation update and is re-verified on PR #114 before the merge. |
 
 Second-review closure items (Dec 9, 2026), retained under their existing identifiers:
 
 | ID | Acceptance requirement | Status |
 |---|---|---|
-| C1 | Tokens strictly increasing after expired rows are purged, after reopening, and across the migration | **Implemented, verified locally** (§6). CI pending. |
-| C2 | Correct expired-lease renewal; atomic claim validation plus protected persistence in the shared database | **Implemented, verified locally** (§4.4). CI pending. |
+| C1 | Tokens strictly increasing after expired rows are purged, after reopening, and across the migration | **Implemented and verified** (§6); CI green at `2bcea7c`. |
+| C2 | Correct expired-lease renewal; atomic claim validation plus protected persistence in the shared database | **Implemented and verified** (§4.4); CI green at `2bcea7c`. |
 | C3 | Fence every authoritative completion/outcome producer; resolve the node-completion boundary | **Implemented, verified locally** (§4.10): checkpoints, both `execution.completed` producers, `execution.failed`, `workflow.completed`, COMPLETED progress reports. |
-| D-3 | Record the condition attached to the 60 s lease / 20 s renewal | **Recorded** (§9); the owner is asked to confirm the exact wording. |
+| D-3 | Record the condition attached to the 60 s lease / 20 s renewal | **Recorded and confirmed by the owner (Dec 10, 2026)** (§9). |
 | #128 | Cancellation integration tested against the final merge | **Implemented, verified locally** (§4.11) against merged `main` `5642362`. |
-| R5 | One pinned SHA, every required check | **OPEN.** |
+| R5 | One pinned SHA, every required check | **Done** at `2bcea7c`; the merged head is the same tree plus this documentation update and is re-verified on the PR. |
