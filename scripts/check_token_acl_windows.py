@@ -175,6 +175,7 @@ class SecondAccount:
                                                  ctypes.POINTER(wintypes.DWORD)]
         self._adv.CheckTokenMembership.argtypes = [wintypes.HANDLE, ctypes.c_void_p,
                                                    ctypes.POINTER(wintypes.BOOL)]
+        self._adv.DuplicateToken.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.POINTER(wintypes.HANDLE)]
         self._k32.CloseHandle.argtypes = [wintypes.HANDLE]
 
         res = subprocess.run(["net", "user", self.name, self._password, "/add"],
@@ -221,13 +222,21 @@ class SecondAccount:
         admins, size = ct.create_string_buffer(68), wintypes.DWORD(68)
         if not self._adv.CreateWellKnownSid(26, None, admins, ct.byref(size)):  # BuiltinAdministratorsSid
             raise ct.WinError(ct.get_last_error())
+        # Membership is asked of an impersonation copy of the token, as ourselves: asking
+        # "my own thread token" while impersonating is refused to the restricted user.
+        copy, member = wintypes.HANDLE(), wintypes.BOOL()
+        if not self._adv.DuplicateToken(self._token, 2, ct.byref(copy)):  # SecurityImpersonation
+            raise ct.WinError(ct.get_last_error())
+        try:
+            if not self._adv.CheckTokenMembership(copy, admins, ct.byref(member)):
+                raise ct.WinError(ct.get_last_error())
+        finally:
+            self._k32.CloseHandle(copy)
         with self.impersonated():
-            name, length, member = ct.create_unicode_buffer(257), wintypes.DWORD(257), wintypes.BOOL()
+            name, length = ct.create_unicode_buffer(257), wintypes.DWORD(257)
             if not self._adv.GetUserNameW(name, ct.byref(length)):
                 raise ct.WinError(ct.get_last_error())
-            if not self._adv.CheckTokenMembership(None, admins, ct.byref(member)):
-                raise ct.WinError(ct.get_last_error())
-            return name.value, bool(member.value)
+        return name.value, bool(member.value)
 
     def read(self, path: Path) -> str:
         """"read", "denied", "absent" or "error"."""
