@@ -117,7 +117,11 @@ class ExecutionRuntime:
             metadata: Additional execution metadata.
 
         Returns:
-            WorkerResult — always. Never raises.
+            WorkerResult — always for an ordinary outcome; no ``Exception``
+            escapes. ``asyncio.CancelledError`` (and any other
+            ``BaseException``) is never swallowed here: WorkingMemory is
+            cleared first, then the exception propagates, and no
+            ``execution.completed`` event is emitted on that path (C-a).
         """
         start_time = time.time()
         self._total_invocations += 1
@@ -204,8 +208,21 @@ class ExecutionRuntime:
                 error=f"Unexpected execution error: {e}",
                 duration_ms=(time.time() - start_time) * 1000,
             )
+        finally:
+            # ── Step 4b: Clean up WorkingMemory FIRST (C-a) ──────────────
+            # clear() is synchronous, so it must run before any awaited
+            # event and on EVERY exit path -- including CancelledError and
+            # other BaseException, which skip steps 5-7 below. Running it
+            # here (not after the event) means a cancellation delivered
+            # during the awaited event emission can no longer leave the
+            # scratch state behind.
+            self._clear_working_memory(context)
 
         # ── Step 5: Emit runtime event ───────────────────────────────────
+        # Reached only when execute() returned a result or raised an
+        # ordinary Exception. A CancelledError escaping execute() leaves
+        # this function in step 4b, so no ordinary ``execution.completed``
+        # event is published for a cancelled invocation (C-a).
         try:
             await self._event_stream.append(
                 event_type="execution.completed",
@@ -222,11 +239,7 @@ class ExecutionRuntime:
         except Exception as e:
             logger.warning("ExecutionRuntime: event emission failed: %s", e)
 
-        # ── Step 6: Clean up WorkingMemory ───────────────────────────────
-        try:
-            context.working_memory.clear()
-        except Exception as e:
-            logger.warning("ExecutionRuntime: WorkingMemory cleanup failed: %s", e)
+        # ── Step 6: WorkingMemory was already cleaned up in step 4b ──────
 
         # ── Step 7: Record metrics ───────────────────────────────────────
         if not result.success:
@@ -236,6 +249,18 @@ class ExecutionRuntime:
         result.metadata["request_id"] = context.request_id
 
         return result
+
+    def _clear_working_memory(self, context: ExecutionContext) -> None:
+        """Clear the invocation's WorkingMemory. Synchronous; never raises.
+
+        A cleanup failure is logged and must never replace the exception or
+        result of the invocation (in particular it must not mask a
+        CancelledError that is already propagating).
+        """
+        try:
+            context.working_memory.clear()
+        except Exception as e:
+            logger.warning("ExecutionRuntime: WorkingMemory cleanup failed: %s", e)
 
     def stats(self) -> Dict[str, Any]:
         """Return runtime statistics for observability."""
