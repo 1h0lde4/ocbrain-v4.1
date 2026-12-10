@@ -37,7 +37,7 @@ from pathlib import Path
 
 import pytest
 
-from core.events.event_stream import EventStream, SQLiteEventStore
+from core.events.event_stream import EventStream, SQLiteEventStore, StreamEvent
 from core.governance.governance_kernel import get_governance_kernel
 from core.runtime.execution_runtime import ExecutionRuntime
 from core.runtime.worker_registry import WorkerRegistry
@@ -49,6 +49,7 @@ from core.workflow.definition import (
     WorkflowEdge,
     WorkflowNode,
 )
+from core.events.fencing import Fence, FencedOutError, FencingUnsupportedError
 from core.workflow.instance_guard import (
     AcquireOutcome,
     ClaimError,
@@ -60,6 +61,8 @@ from core.workflow.instance_guard import (
     InvalidInstanceIdError,
     SqliteClaimStore,
     validate_instance_id,
+    ClaimMigrationError,
+    migrate_legacy_claim_epoch,
 )
 from core.workflow.runtime import WorkflowNodeState, WorkflowRuntime
 
@@ -129,6 +132,70 @@ class _ScriptedStore:
 
     async def release(self, instance_id, *, holder_id):
         self.released.append((instance_id, holder_id))
+
+
+class _ScriptedSqlite(SqliteClaimStore):
+    """A REAL claim store on the EventStream's own database, with scripted renew/verify/acquire
+    hooks. Acquire and release stay real, so a protected write validates against a real claim row
+    (a scripted loss therefore never makes the store refuse; only the holder's own bookkeeping
+    does, which is exactly what those tests mean to exercise)."""
+
+    def __init__(self, event_store, *, acquire_exc=None, renew_results=None,
+                 verify_results=None, lose_when=None) -> None:
+        super().__init__(event_store.db_path, clock=event_store.clock)
+        self.acquire_exc = acquire_exc
+        self.renew_results = list(renew_results or [])
+        self.verify_results = list(verify_results or [])
+        self.lose_when = lose_when
+        self.verify_calls = 0
+        self.released = []
+
+    async def acquire(self, instance_id, *, holder_id, operation, ttl_s):
+        if self.acquire_exc is not None:
+            raise self.acquire_exc
+        return await super().acquire(
+            instance_id, holder_id=holder_id, operation=operation, ttl_s=ttl_s)
+
+    async def renew(self, instance_id, *, holder_id, fencing_token, ttl_s):
+        if self.lose_when is not None:
+            return not self.lose_when()
+        if self.renew_results:
+            outcome = self.renew_results.pop(0)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+        return await super().renew(
+            instance_id, holder_id=holder_id, fencing_token=fencing_token, ttl_s=ttl_s)
+
+    async def verify(self, instance_id, *, holder_id, fencing_token):
+        self.verify_calls += 1
+        if self.verify_results:
+            outcome = self.verify_results.pop(0)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+        return await super().verify(
+            instance_id, holder_id=holder_id, fencing_token=fencing_token)
+
+    async def release(self, instance_id, *, holder_id):
+        self.released.append((instance_id, holder_id))
+        await super().release(instance_id, holder_id=holder_id)
+
+
+class _Host:
+    """Builds a host-scope guard on the EventStream's OWN database once the runtime's stream
+    exists (D-5: claims and events share one backend, so there is no path to pass)."""
+
+    def __init__(self, make_store=None, **guard_kw) -> None:
+        self._make_store = make_store or SqliteClaimStore.from_event_store
+        self._guard_kw = guard_kw
+        self.store = None
+        self.guard = None
+
+    def __call__(self, event_store):
+        self.store = self._make_store(event_store)
+        self.guard = InstanceGuard(self.store, **self._guard_kw)
+        return self.guard
 
 
 class _StallRenewStore(SqliteClaimStore):
@@ -271,11 +338,32 @@ class TestGuardConstruction:
         assert InstanceGuard().scope is ClaimScope.PROCESS
         assert InstanceGuard.from_scope(" Process ").scope is ClaimScope.PROCESS
 
-    def test_host_scope_builds_a_durable_store(self, tmp_path):
-        db = tmp_path / "nested" / "claims.db"
-        guard = InstanceGuard.from_scope("host", db_path=str(db))
+    def test_host_scope_puts_the_claims_in_the_event_streams_own_database(self, tmp_path):
+        events = SQLiteEventStore(db_path=str(tmp_path / "nested" / "events.db"))
+        guard = InstanceGuard.from_scope("host", event_store=events)
         assert guard.scope is ClaimScope.HOST
-        assert db.exists()
+        assert guard.backend_key == events.backend_key  # ONE database, not an equal-looking path
+
+    def test_host_scope_without_an_event_store_is_an_error_not_a_fallback(self):
+        with pytest.raises(FencingUnsupportedError, match="event store"):
+            InstanceGuard.from_scope("host")
+
+    def test_host_scope_refuses_an_event_store_that_cannot_fence(self, tmp_path):
+        class NoFence(SQLiteEventStore):
+            @property
+            def supports_fencing(self) -> bool:  # a backend that cannot validate-and-insert atomically
+                return False
+
+        with pytest.raises(FencingUnsupportedError, match="atomically"):
+            InstanceGuard.from_scope(
+                "host", event_store=NoFence(db_path=str(tmp_path / "e.db")))
+
+    def test_the_runtime_refuses_claims_in_a_different_database_than_its_events(self, tmp_path):
+        """Not "a path that happens to look alike": claims in another file cannot be fenced
+        in the events' transaction, so host scope must stop at startup."""
+        other = InstanceGuard(SqliteClaimStore(str(tmp_path / "elsewhere.db")))
+        with pytest.raises(FencingUnsupportedError, match="share"):
+            _runtime(tmp_path, GateWorker, guard=other)
 
     def test_unknown_scope_is_an_error_not_a_fallback(self):
         with pytest.raises(ValueError, match="unknown workflow claim scope"):
@@ -761,6 +849,8 @@ def _runtime(tmp_path, *worker_classes, guard=None, grace=None) -> WorkflowRunti
     for cls in worker_classes:
         registry.register(cls)
     stream = EventStream(SQLiteEventStore(db_path=str(tmp_path / "events.db")))
+    if guard is not None and not hasattr(guard, "claim"):
+        guard = guard(stream.store)  # a _Host factory: built on the stream's own database
     extra = {} if grace is None else {"claim_stop_grace_s": grace}
     return WorkflowRuntime(
         execution_runtime=ExecutionRuntime(
@@ -776,9 +866,9 @@ def _record_events(runtime: WorkflowRuntime) -> list:
     seen: list = []
     original = runtime._emit_event
 
-    async def spy(event_type, payload):
+    async def spy(event_type, payload, **kw):
         seen.append((event_type, payload))
-        await original(event_type, payload)
+        await original(event_type, payload, **kw)
 
     runtime._emit_event = spy
     return seen
@@ -862,9 +952,8 @@ class TestRuntimeIntegration:
     async def test_an_invalid_instance_id_is_a_failed_result_never_an_exception(self, tmp_path, scope, bad):
         GateWorker.reset()
         GateWorker.gate = None
-        guard = (InstanceGuard() if scope == "process"
-                 else InstanceGuard(SqliteClaimStore(str(tmp_path / "claims.db"))))
-        runtime = _runtime(tmp_path, GateWorker, guard=guard)
+        runtime = _runtime(tmp_path, GateWorker, guard=InstanceGuard() if scope == "process" else _Host())
+        guard = runtime._instance_guard
         events = _record_events(runtime)
         result = await runtime.resume(_definition("GateWorker"), bad)  # must not raise
         assert result.success is False
@@ -889,17 +978,16 @@ class TestRuntimeIntegration:
     async def test_host_scope_execute_runs_and_leaves_no_claim_behind(self, tmp_path):
         GateWorker.reset()
         GateWorker.gate = None
-        db = tmp_path / "claims.db"
-        runtime = _runtime(tmp_path, GateWorker, guard=InstanceGuard(SqliteClaimStore(str(db))))
+        runtime = _runtime(tmp_path, GateWorker, guard=_Host())
         result = await runtime.execute(_definition("GateWorker"), query="q")
         assert result.success is True
-        assert _claim_rows(db) == 0
+        assert _claim_rows(runtime._event_stream.store.db_path) == 0
 
     async def test_host_scope_fails_closed_without_running_the_node(self, tmp_path):
         GateWorker.reset()
         GateWorker.gate = None
-        runtime = _runtime(tmp_path, GateWorker,
-                           guard=InstanceGuard(_ScriptedStore(acquire_exc=OSError("locked"))))
+        runtime = _runtime(tmp_path, GateWorker, guard=_Host(
+            make_store=lambda es: _ScriptedSqlite(es, acquire_exc=OSError("locked"))))
         events = _record_events(runtime)
         result = await runtime.execute(_definition("GateWorker"), query="q")
         assert result.success is False
@@ -922,15 +1010,15 @@ class TestLostClaimEnforcement:
         the predicate is true, i.e. deterministically once the worker is inside its node.
         Without it, the very first renewal reports the loss."""
         if started is None:
-            store = _ScriptedStore(renew_results=[False])
+            make = lambda es: _ScriptedSqlite(es, renew_results=[False])  # noqa: E731
         else:
-            store = _ScriptedStore(lose_when=started)
-        return store, InstanceGuard(store, ttl_s=0.6, renew_interval_s=0.05, **kw)
+            make = lambda es: _ScriptedSqlite(es, lose_when=started)  # noqa: E731
+        return _Host(make_store=make, ttl_s=0.6, renew_interval_s=0.05, **kw)
 
     async def test_a_worker_that_ignores_the_token_is_stopped(self, tmp_path):
         UncooperativeWorker.reached_after_sleep = False
-        store, guard = self._losing_guard()
-        runtime = _runtime(tmp_path, UncooperativeWorker, guard=guard)
+        host = self._losing_guard()
+        runtime = _runtime(tmp_path, UncooperativeWorker, guard=host)
         events = _record_events(runtime)
         started = time.monotonic()
         result = await asyncio.wait_for(
@@ -942,15 +1030,15 @@ class TestLostClaimEnforcement:
         assert UncooperativeWorker.reached_after_sleep is False  # it never got to run past its sleep
         lost = [p for (t, p) in events if t == "workflow.instance_claim_lost"]
         assert len(lost) == 1 and lost[0]["stopped"] is True and lost[0]["scope"] == "host"
-        assert store.released
+        assert host.store.released
 
     async def test_the_next_node_never_starts_when_the_worker_swallows_the_cancel_and_succeeds(self, tmp_path):
         """AbstractCognitiveWorker.execute() turns CancelledError into a failed node, and a
         worker may swallow it outright and finish normally. Nothing but the runtime's own
         node-boundary check on the token then stands between node a and node b."""
         StubbornStepWorker.reset()
-        _, guard = self._losing_guard(started=lambda: bool(StubbornStepWorker.ran))
-        runtime = _runtime(tmp_path, StubbornStepWorker, guard=guard)
+        runtime = _runtime(tmp_path, StubbornStepWorker, guard=self._losing_guard(
+            started=lambda: bool(StubbornStepWorker.ran)))
         result = await asyncio.wait_for(
             runtime.execute(_chain("StubbornStepWorker", sleep_a=0.4), query="q"), timeout=10)
         assert StubbornStepWorker.ran == [("a", 1)]  # a finished SUCCESSFULLY; b still never started
@@ -960,8 +1048,8 @@ class TestLostClaimEnforcement:
         """The cancel is absorbed into a failed attempt, which the retry loop would retry;
         only the token check at the top of the loop stops attempt 2."""
         StepWorker.reset()
-        _, guard = self._losing_guard(started=lambda: bool(StepWorker.ran))
-        runtime = _runtime(tmp_path, StepWorker, guard=guard)
+        runtime = _runtime(tmp_path, StepWorker, guard=self._losing_guard(
+            started=lambda: bool(StepWorker.ran)))
         result = await asyncio.wait_for(
             runtime.execute(_retrying("StepWorker", sleep_a=1.0), query="q"), timeout=10)
         assert StepWorker.ran == [("a", 1)]  # no attempt 2
@@ -971,8 +1059,8 @@ class TestLostClaimEnforcement:
         SwallowingWorker.stop = False
         SwallowingWorker.swallowed = 0
         SwallowingWorker.started = False
-        _, guard = self._losing_guard(started=lambda: SwallowingWorker.started)
-        runtime = _runtime(tmp_path, SwallowingWorker, guard=guard, grace=0.3)
+        runtime = _runtime(tmp_path, SwallowingWorker, grace=0.3, guard=self._losing_guard(
+            started=lambda: SwallowingWorker.started))
         events = _record_events(runtime)
         try:
             result = await asyncio.wait_for(
@@ -998,25 +1086,31 @@ class TestLostClaimEnforcement:
         """The heartbeat is starved (renewals never complete), so no loss is ever signalled.
         Only the fence at the checkpoint can notice that the lease is over."""
         StepWorker.reset()
-        guard = InstanceGuard(_StallRenewStore(str(tmp_path / "claims.db")),
-                              ttl_s=0.5, renew_interval_s=0.1)
-        runtime = _runtime(tmp_path, StepWorker, guard=guard)
+        runtime = _runtime(tmp_path, StepWorker, guard=_Host(
+            make_store=lambda es: _StallRenewStore(es.db_path, clock=es.clock),
+            ttl_s=0.5, renew_interval_s=0.1))
         result = await asyncio.wait_for(
             runtime.execute(_chain("StepWorker", sleep_a=0.9), query="q"), timeout=10)
         assert result.success is False and result.metadata["claim_failure"] == "claim_lost"
-        assert "deadline" in result.metadata["claim_lost_reason"]
+        reason = result.metadata["claim_lost_reason"]
+        # the fence minted at node start is judged at WRITE time: by the store (expired lease)
+        # or by the holder's own deadline, whichever speaks first
+        assert "expired" in reason or "deadline" in reason
         assert StepWorker.ran == [("a", 1)]                               # b never started
         assert await _checkpoint_of(runtime, result.instance_id) is None  # a never committed
 
     async def test_a_holder_fenced_out_by_a_newer_claimant_commits_nothing(self, tmp_path):
+        """The ATOMIC fence. A has not noticed anything (its heartbeat is idle, its local deadline
+        is far away, nothing called verify()); the first it learns is the store refusing its
+        checkpoint, inside the same transaction that would have written it."""
         StepWorker.reset()
-        db = tmp_path / "claims.db"
-        guard_a = InstanceGuard(SqliteClaimStore(str(db)), ttl_s=30)
-        guard_b = InstanceGuard(SqliteClaimStore(str(db)), ttl_s=30)
-        runtime = _runtime(tmp_path, StepWorker, guard=guard_a)
+        host_a = _Host(ttl_s=30)
+        runtime = _runtime(tmp_path, StepWorker, guard=host_a)
+        db = runtime._event_stream.store.db_path
+        guard_b = InstanceGuard(SqliteClaimStore(db), ttl_s=30)
         run = asyncio.create_task(runtime.execute(_chain("StepWorker", sleep_a=0.6), query="q"))
         await asyncio.sleep(0.15)
-        (instance_id,) = list(guard_a._active)
+        (instance_id,) = list(host_a.guard._active)
         # A's lease "expired and was purged" while A kept running; B legitimately takes over.
         with contextlib.closing(sqlite3.connect(str(db))) as conn:
             conn.execute("DELETE FROM workflow_instance_claims WHERE instance_id = ?", (instance_id,))
@@ -1025,14 +1119,14 @@ class TestLostClaimEnforcement:
             result = await asyncio.wait_for(run, timeout=10)
             assert await b_handle.verify() is True        # B's claim was never disturbed
         assert result.success is False and result.metadata["claim_failure"] == "claim_lost"
-        assert "fenced out" in result.metadata["claim_lost_reason"]
-        assert StepWorker.ran == [("a", 1)]
+        assert "refused by the store" in result.metadata["claim_lost_reason"]
+        assert StepWorker.ran == [("a", 1)]               # node b never started
         assert await _checkpoint_of(runtime, instance_id) is None
         assert _claim_rows(db) == 0  # A's release did not remove B's claim; B released its own
 
     async def test_a_run_that_finishes_without_exclusivity_does_not_report_success(self, tmp_path):
-        store = _ScriptedStore(verify_results=[False])
-        runtime = _runtime(tmp_path, StepWorker, guard=InstanceGuard(store))
+        host = _Host(make_store=lambda es: _ScriptedSqlite(es, verify_results=[False]))
+        runtime = _runtime(tmp_path, StepWorker, guard=host)
 
         async def run(token):  # commits nothing, so the only verify() is the final one
             from core.workflow.runtime import WorkflowResult
@@ -1041,16 +1135,16 @@ class TestLostClaimEnforcement:
         result = await runtime._run_guarded(_definition("StepWorker"), "inst-final", "execute", run, None)
         assert result.success is False
         assert result.metadata["claim_failure"] == "claim_lost"
-        assert store.verify_calls == 1
+        assert host.store.verify_calls == 1
 
     async def test_cancelling_the_caller_stops_the_run_and_releases_the_claim(self, tmp_path):
         """Swallow-then-succeed worker: the first CancelledError is absorbed and node a
         finishes successfully, so only the token (cancelled on this path too) keeps node b
         from starting with nobody left waiting for the result."""
         StubbornStepWorker.reset()
-        db = tmp_path / "claims.db"
-        guard = InstanceGuard(SqliteClaimStore(str(db)), ttl_s=30)
-        runtime = _runtime(tmp_path, StubbornStepWorker, guard=guard, grace=3.0)
+        host = _Host(ttl_s=30)
+        runtime = _runtime(tmp_path, StubbornStepWorker, guard=host, grace=3.0)
+        db, guard = runtime._event_stream.store.db_path, host.guard
         task = asyncio.create_task(
             runtime.execute(_chain("StubbornStepWorker", sleep_a=0.5), query="q"))
         await asyncio.sleep(0.2)
@@ -1064,7 +1158,489 @@ class TestLostClaimEnforcement:
         assert runtime._unstopped_runs == set()
 
 
+# ── D-5: atomic fencing in the shared database ───────────────────────────────
+
+
+def _rows(db, sql: str, *args) -> list:
+    with contextlib.closing(sqlite3.connect(str(db))) as conn:
+        return conn.execute(sql, args).fetchall()
+
+
+def _event_types(db) -> list:
+    return [r[0] for r in _rows(db, "SELECT event_type FROM events ORDER BY sequence")]
+
+
+def _stream_and_claims(tmp_path, clock=None):
+    store = SQLiteEventStore(db_path=str(tmp_path / "events.db"), clock=clock or time.time)
+    return EventStream(store), SqliteClaimStore.from_event_store(store), store
+
+
+class TestAtomicFencing:
+
+    async def test_a_live_fence_commits_the_event_and_broadcasts_it_after_commit(self, tmp_path):
+        stream, claims, store = _stream_and_claims(tmp_path)
+        seen = []
+        stream.subscribe("*", lambda e: seen.append(e.event_type))
+        out = await claims.acquire("i", holder_id="A", operation="execute", ttl_s=30)
+        event = await stream.append(
+            "t.protected", source="s", payload={"k": 1},
+            fence=Fence("i", "A", out.fencing_token))
+        assert event.sequence > 0
+        assert _event_types(store.db_path) == ["t.protected"]
+        await asyncio.sleep(0.05)
+        assert seen == ["t.protected"]
+
+    @pytest.mark.parametrize("how", ["no_claim", "wrong_token", "wrong_holder", "expired", "taken_over"])
+    async def test_a_stale_fence_is_refused_with_no_prior_verify_and_nothing_is_written(
+            self, tmp_path, how):
+        """The store decides, in the write itself. There is deliberately NO verify() before
+        the append here: a separate check could be overtaken, which is the whole point."""
+        clock = _Clock()
+        stream, claims, store = _stream_and_claims(tmp_path, clock)
+        seen, rejected = [], []
+        stream.subscribe("*", lambda e: seen.append(e.event_type))
+        out = await claims.acquire("i", holder_id="A", operation="execute", ttl_s=10)
+        token = out.fencing_token
+        if how == "no_claim":
+            await claims.release("i", holder_id="A")
+        elif how == "wrong_token":
+            token += 1
+        elif how == "expired":
+            clock.advance(10.5)
+        elif how == "taken_over":
+            clock.advance(10.5)
+            assert (await claims.acquire("i", holder_id="B", operation="resume", ttl_s=10)).holder is None
+        holder = "B" if how == "wrong_holder" else "A"
+        with pytest.raises(FencedOutError):
+            await stream.append(
+                "t.protected", source="s", payload={},
+                fence=Fence("i", holder, token, on_rejected=rejected.append))
+        assert _event_types(store.db_path) == []
+        await asyncio.sleep(0.05)
+        assert seen == []                      # a refused write is never broadcast
+        assert len(rejected) == 1              # and the holder was told, synchronously
+
+    async def test_the_check_and_the_insert_are_one_statement_in_one_transaction(self, tmp_path, monkeypatch):
+        import core.events.event_stream as es_module
+
+        stream, claims, store = _stream_and_claims(tmp_path)
+        out = await claims.acquire("i", holder_id="A", operation="execute", ttl_s=30)
+        statements: list = []
+        real_connect = sqlite3.connect
+
+        def tracing_connect(*a, **k):
+            conn = real_connect(*a, **k)
+            conn.set_trace_callback(statements.append)
+            return conn
+
+        monkeypatch.setattr(es_module.sqlite3, "connect", tracing_connect)
+        await stream.append("t.protected", source="s", payload={},
+                            fence=Fence("i", "A", out.fencing_token))
+        text = [s.strip().split()[0].upper() + " " + (s.split("FROM")[1].split()[0] if "FROM" in s and s.strip().upper().startswith("SELECT") else "") for s in statements]
+        assert statements[0].strip().upper() == "BEGIN IMMEDIATE"      # write reservation FIRST
+        assert statements[-1].strip().upper() == "COMMIT"
+        inserts = [s for s in statements if s.strip().upper().startswith("INSERT")]
+        assert len(inserts) == 1 and "WHERE EXISTS" in " ".join(inserts[0].split()).upper()
+        assert "workflow_instance_claims" in inserts[0]                # the claim check is INSIDE it
+        before_insert = statements[:statements.index(inserts[0])]
+        assert not any("workflow_instance_claims" in s for s in before_insert)  # no separate read
+
+    async def test_a_refusal_cannot_be_forgotten_by_a_caller_that_swallows_the_exception(self, tmp_path):
+        stream, claims, store = _stream_and_claims(tmp_path)
+        guard = InstanceGuard(claims, ttl_s=30, renew_interval_s=10)
+        lost = []
+        async with guard.claim("i", operation="execute", on_lost=lost.append) as handle:
+            fence = handle.fence()
+            await claims.release("i", holder_id=handle.holder_id)   # the claim is gone under it
+            with contextlib.suppress(FencedOutError):               # a careless caller
+                await stream.append("t.protected", source="s", payload={}, fence=fence)
+            assert handle.lost is True and len(lost) == 1           # still recorded, synchronously
+            assert "refused by the store" in handle.lost_reason
+            with pytest.raises(FencedOutError):                     # and no further write is even tried
+                handle.fence()
+
+    async def test_an_ordinary_persistence_failure_is_not_a_loss_of_authority(self, tmp_path, monkeypatch):
+        stream, claims, store = _stream_and_claims(tmp_path)
+        guard = InstanceGuard(claims, ttl_s=30, renew_interval_s=10)
+
+        def broken(event, fence):
+            raise sqlite3.OperationalError("disk I/O error")
+
+        monkeypatch.setattr(store, "_append_fenced_sync", broken)
+        async with guard.claim("i", operation="execute") as handle:
+            with pytest.raises(sqlite3.OperationalError):   # NOT FencedOutError, NOT swallowed here
+                await stream.append("t.protected", source="s", payload={}, fence=handle.fence())
+            assert handle.lost is False                     # the claim itself is intact
+
+    async def test_a_store_that_cannot_fence_refuses_instead_of_ignoring_the_fence(self, tmp_path):
+        class NoFence(SQLiteEventStore):
+            @property
+            def supports_fencing(self) -> bool:
+                return False
+
+        stream = EventStream(NoFence(db_path=str(tmp_path / "e.db")))
+        with pytest.raises(FencingUnsupportedError):
+            await stream.append("t.protected", source="s", payload={}, fence=Fence("i", "A", 1))
+        assert _event_types(str(tmp_path / "e.db")) == []
+
+    def test_a_takeover_never_lets_the_stale_holder_commit_after_it(self, tmp_path):
+        """There is no third outcome. A appends protected events in a tight loop while B takes
+        over in ONE transaction that also writes a marker event. Every event of A must come
+        BEFORE the marker, and A must eventually be refused. Repeated with varied timing."""
+        for round_no in range(30):
+            db = tmp_path / f"race{round_no}.db"
+            store = SQLiteEventStore(db_path=str(db))
+            claims = SqliteClaimStore.from_event_store(store)
+            token = claims._acquire_sync("i", "A", "execute", 60).fencing_token
+            fence = Fence("i", "A", token)
+            barrier = threading.Barrier(2)
+            outcome: dict = {"refused": False, "written": 0}
+
+            def stale_holder():
+                barrier.wait()
+                for n in range(20000):
+                    try:
+                        store._append_fenced_sync(StreamEvent(
+                            event_id=f"a-{n}", event_type="a.write", source="A",
+                            timestamp=time.time(), payload={"n": n}), fence)
+                        outcome["written"] += 1
+                    except FencedOutError:
+                        outcome["refused"] = True
+                        return
+
+            def new_claimant():
+                barrier.wait()
+                time.sleep((round_no % 7) * 0.0007)
+                with contextlib.closing(sqlite3.connect(str(db), timeout=30, isolation_level=None)) as c:
+                    c.execute("BEGIN IMMEDIATE")
+                    c.execute("DELETE FROM workflow_instance_claims WHERE instance_id = 'i'")
+                    c.execute("UPDATE workflow_claim_epoch SET value = value + 1 WHERE id = 1")
+                    new_token = c.execute("SELECT value FROM workflow_claim_epoch WHERE id = 1").fetchone()[0]
+                    now = time.time()
+                    c.execute(
+                        "INSERT INTO workflow_instance_claims (instance_id, holder_id, host, pid, "
+                        "operation, acquired_at, lease_expires_at, fencing_token) "
+                        "VALUES ('i', 'B', 'h', 1, 'resume', ?, ?, ?)", (now, now + 60, new_token))
+                    c.execute(
+                        "INSERT INTO events (event_id, event_type, source, timestamp, payload, checkpoint) "
+                        "VALUES ('takeover', 'takeover.marker', 'B', ?, '{}', '')", (now,))
+                    c.execute("COMMIT")
+
+            a, b = threading.Thread(target=stale_holder), threading.Thread(target=new_claimant)
+            a.start(); b.start(); a.join(60); b.join(60)
+            assert not a.is_alive() and not b.is_alive()
+            assert outcome["refused"] is True
+            marker = _rows(db, "SELECT sequence FROM events WHERE event_type = 'takeover.marker'")[0][0]
+            late = _rows(db, "SELECT COUNT(*) FROM events WHERE source = 'A' AND sequence > ?", marker)[0][0]
+            assert late == 0, f"round {round_no}: the stale holder committed {late} event(s) after the takeover"
+            assert _rows(db, "SELECT COUNT(*) FROM events WHERE source = 'A'")[0][0] == outcome["written"]
+
+
+class TestOutcomeEventsAreProtected:
+    """C3. A holder that lost its claim cannot publish a success (or any outcome) record."""
+
+    PROTECTED = ("execution.completed", "execution.failed", "execution.node.completed",
+                 "workflow.completed", "system.checkpoint")
+
+    @pytest.mark.parametrize("takeover_before", ["execution.completed", "workflow.completed"])
+    async def test_a_takeover_between_the_last_checkpoint_and_the_outcome_events(
+            self, tmp_path, takeover_before):
+        """The node finished and its checkpoint is durable; THEN a newer claimant takes over,
+        right before the workflow-level outcome events. None of them may be persisted."""
+        StepWorker.reset()
+        host = _Host(ttl_s=30)
+        runtime = _runtime(tmp_path, StepWorker, guard=host)
+        db = runtime._event_stream.store.db_path
+        guard_b = InstanceGuard(SqliteClaimStore(db), ttl_s=30)
+        original = runtime._emit_event
+        b_claim: list = []
+
+        async def takeover_then_emit(event_type, payload, **kw):
+            if event_type == takeover_before and not b_claim:
+                (instance_id,) = list(host.guard._active)
+                with contextlib.closing(sqlite3.connect(str(db))) as conn:
+                    conn.execute("DELETE FROM workflow_instance_claims WHERE instance_id = ?",
+                                 (instance_id,))
+                    conn.commit()
+                cm = guard_b.claim(instance_id, operation="resume")
+                await cm.__aenter__()
+                b_claim.append(cm)
+            await original(event_type, payload, **kw)
+
+        runtime._emit_event = takeover_then_emit
+        try:
+            result = await asyncio.wait_for(
+                runtime.execute(_definition("StepWorker"), query="q"), timeout=10)
+        finally:
+            for cm in b_claim:
+                await cm.__aexit__(None, None, None)
+        assert b_claim, "the takeover hook never fired"
+        assert result.success is False and result.metadata["claim_failure"] == "claim_lost"
+        rows = _rows(db, "SELECT event_type, source FROM events")
+        # the worker-level execution.completed (source ExecutionRuntime) was written while the
+        # claim was still live and is legitimate; the workflow-level outcome records are not
+        assert ("workflow.completed", "WorkflowRuntime") not in rows
+        assert ("execution.failed", "WorkflowRuntime") not in rows
+        root_completed = ("execution.completed", "WorkflowRuntime") in rows
+        assert root_completed == (takeover_before == "workflow.completed")  # only what preceded it
+
+    async def test_a_newer_claimant_means_no_success_indication_of_any_kind(self, tmp_path):
+        StepWorker.reset()
+        host = _Host(ttl_s=30)
+        runtime = _runtime(tmp_path, StepWorker, guard=host)
+        db = runtime._event_stream.store.db_path
+        broadcast: list = []
+        runtime._event_stream.subscribe("*", lambda e: broadcast.append(e.event_type))
+        guard_b = InstanceGuard(SqliteClaimStore(db), ttl_s=30)
+        run = asyncio.create_task(runtime.execute(_chain("StepWorker", sleep_a=0.6), query="q"))
+        await asyncio.sleep(0.15)                       # node a is running
+        (instance_id,) = list(host.guard._active)
+        with contextlib.closing(sqlite3.connect(str(db))) as conn:
+            conn.execute("DELETE FROM workflow_instance_claims WHERE instance_id = ?", (instance_id,))
+            conn.commit()
+        async with guard_b.claim(instance_id, operation="resume"):
+            result = await asyncio.wait_for(run, timeout=10)
+        assert result.success is False and result.metadata["claim_failure"] == "claim_lost"
+        assert StepWorker.ran == [("a", 1)]             # node b never started
+        persisted = set(_event_types(db))
+        assert not persisted & set(self.PROTECTED)
+        completed_status = [r for r in _rows(
+            db, "SELECT payload FROM events WHERE event_type IN "
+                "('execution.node.status', 'execution.node.completed')")
+            if '"status": "completed"' in r[0]]
+        assert completed_status == []                    # no node or root reported COMPLETED
+        await asyncio.sleep(0.05)
+        assert not set(broadcast) & set(self.PROTECTED)  # and nothing was broadcast either
+
+    async def test_a_worker_that_swallows_the_cancel_and_succeeds_publishes_nothing(self, tmp_path):
+        """The ordering gap the second review named: the worker reports success AFTER its
+        claim was lost, so the node-completion report comes before the checkpoint write.
+        Both must be refused; node b must not start; the graph must not show the root done."""
+        from core.runtime.execution_graph import ExecutionStatus, execution_registry
+
+        StubbornStepWorker.reset()
+        runtime = _runtime(tmp_path, StubbornStepWorker, guard=TestLostClaimEnforcement._losing_guard(
+            started=lambda: bool(StubbornStepWorker.ran)))
+        result = await asyncio.wait_for(
+            runtime.execute(_chain("StubbornStepWorker", sleep_a=0.4), query="q"), timeout=10)
+        db = runtime._event_stream.store.db_path
+        assert StubbornStepWorker.ran == [("a", 1)] and result.metadata["claim_failure"] == "claim_lost"
+        assert not set(_event_types(db)) & set(self.PROTECTED)
+        root = execution_registry.get(result.instance_id).root
+        assert root.status in (ExecutionStatus.FAILED, ExecutionStatus.CANCELLED)
+
+    def test_every_progress_monitor_in_the_workflow_runtime_carries_a_fence_provider(self):
+        """Structural tripwire: a ProgressMonitor built without a fence provider would publish
+        COMPLETED reports unprotected (this was a real omission: one monitor per node)."""
+        import ast
+
+        source = (REPO_ROOT / "core" / "workflow" / "runtime.py").read_text(encoding="utf-8")
+        calls = [n for n in ast.walk(ast.parse(source))
+                 if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "ProgressMonitor"]
+        assert len(calls) >= 2
+        for call in calls:
+            assert "fence_provider" in {k.arg for k in call.keywords}, \
+                f"ProgressMonitor at runtime.py:{call.lineno} has no fence_provider"
+
+    async def test_an_ordinary_checkpoint_failure_keeps_its_containment(self, tmp_path, monkeypatch):
+        from core.workflow.runtime import WorkflowResult
+
+        host = _Host(ttl_s=30)
+        runtime = _runtime(tmp_path, StepWorker, guard=host)
+        store = runtime._event_stream.store
+        saved: list = []
+
+        def broken(event, fence):
+            raise sqlite3.OperationalError("disk I/O error")
+
+        monkeypatch.setattr(store, "_append_fenced_sync", broken)
+
+        async def run(token):
+            saved.append(await runtime._save_checkpoint(
+                "inst-x", "w", {"a": WorkflowNodeState(node_id="a", status=NodeStatus.PENDING)}))
+            return WorkflowResult(success=True, workflow_id="w", instance_id="inst-x")
+
+        result = await runtime._run_guarded(_definition("StepWorker"), "inst-x", "execute", run, None)
+        assert saved == [False]                 # not written, and reported as such
+        assert result.success is True           # failure containment is unchanged (no loss of authority)
+
+
+class NativeCancelWorker(AbstractCognitiveWorker):
+    """execute() lets a native cancellation propagate (post-#128 behaviour)."""
+
+    worker_type = "NativeCancelWorker"
+    started = False
+
+    async def execute(self, context):  # type: ignore[override]
+        type(self).started = True
+        await asyncio.sleep(3600)
+        return WorkerResult(success=True)
+
+    async def _run(self, context: WorkerContext) -> WorkerResult:  # pragma: no cover
+        return WorkerResult(success=True)
+
+
+class TestNativeCancellationAfterClaimLoss:
+    """Integration with main #128: a worker that propagates CancelledError."""
+
+    async def test_the_run_is_finalized_the_watchdog_stopped_and_nothing_is_reported_done(
+            self, tmp_path, monkeypatch):
+        from core.runtime.execution_graph import ExecutionStatus, execution_registry
+        from core.runtime.watchdog import GraphExecutionWatchdog
+
+        stops: list = []
+        real_stop = GraphExecutionWatchdog.stop
+
+        async def counting_stop(self):
+            stops.append(1)
+            return await real_stop(self)
+
+        monkeypatch.setattr(GraphExecutionWatchdog, "stop", counting_stop)
+        NativeCancelWorker.started = False
+        runtime = _runtime(tmp_path, NativeCancelWorker, guard=TestLostClaimEnforcement._losing_guard(
+            started=lambda: NativeCancelWorker.started))
+        result = await asyncio.wait_for(
+            runtime.execute(_chain("NativeCancelWorker"), query="q"), timeout=10)
+        db = runtime._event_stream.store.db_path
+        assert result.success is False and result.metadata["claim_failure"] == "claim_lost"
+        assert result.metadata["claim_stopped"] is True
+        assert stops, "the watchdog was left running"
+        graph = execution_registry.get(result.instance_id)
+        assert graph.root.status is ExecutionStatus.CANCELLED   # not 'running', not 'completed'
+        types = _event_types(db)
+        assert "execution.completed" not in types               # #128: none for a cancelled invocation
+        assert not set(types) & set(TestOutcomeEventsAreProtected.PROTECTED)
+        assert _claim_rows(db) == 0                              # the claim was released
+        assert runtime._unstopped_runs == set()
+
+
+# ── D-5: migration of the standalone claims database ─────────────────────────
+
+
+def _legacy_db(path, *, epoch: int, live_claim: bool = False, clock=time.time) -> None:
+    store = SqliteClaimStore(str(path), clock=clock)
+    with contextlib.closing(store._connect()) as conn:
+        conn.execute("UPDATE workflow_claim_epoch SET value = ? WHERE id = 1", (epoch,))
+        if live_claim:
+            now = clock()
+            conn.execute(
+                "INSERT INTO workflow_instance_claims (instance_id, holder_id, host, pid, operation, "
+                "acquired_at, lease_expires_at, fencing_token) VALUES ('i', 'old', 'h', 1, 'execute', ?, ?, ?)",
+                (now, now + 600, epoch))
+
+
+def _epoch(db) -> int:
+    return _rows(db, "SELECT value FROM workflow_claim_epoch WHERE id = 1")[0][0]
+
+
+class TestLegacyClaimsMigration:
+
+    def test_the_fencing_epoch_survives_the_move_and_is_never_reset(self, tmp_path):
+        legacy = tmp_path / "workflow_claims.db"
+        _legacy_db(legacy, epoch=41)
+        events = SQLiteEventStore(db_path=str(tmp_path / "events.db"))
+        guard = InstanceGuard.from_scope("host", event_store=events, legacy_db_path=str(legacy))
+        assert _epoch(events.db_path) == 41
+        out = asyncio.run(guard._store.acquire("x", holder_id="n", operation="execute", ttl_s=10))
+        assert out.fencing_token == 42                   # strictly above every legacy token
+        assert not legacy.exists() and (tmp_path / "workflow_claims.db.migrated").exists()  # retained, inactive
+
+    def test_a_higher_new_epoch_is_kept(self, tmp_path):
+        legacy = tmp_path / "workflow_claims.db"
+        _legacy_db(legacy, epoch=5)
+        events = SQLiteEventStore(db_path=str(tmp_path / "events.db"))
+        claims = SqliteClaimStore.from_event_store(events)
+        with contextlib.closing(claims._connect()) as conn:
+            conn.execute("UPDATE workflow_claim_epoch SET value = 90 WHERE id = 1")
+        assert migrate_legacy_claim_epoch(claims, str(legacy)) == 5
+        assert _epoch(events.db_path) == 90               # max(), never a reset to the legacy value
+
+    def test_it_refuses_while_the_legacy_file_records_a_live_claim(self, tmp_path):
+        legacy = tmp_path / "workflow_claims.db"
+        _legacy_db(legacy, epoch=9, live_claim=True)
+        events = SQLiteEventStore(db_path=str(tmp_path / "events.db"))
+        with pytest.raises(ClaimMigrationError, match="unexpired"):
+            InstanceGuard.from_scope("host", event_store=events, legacy_db_path=str(legacy))
+        assert legacy.exists() and _epoch(events.db_path) == 0     # nothing moved, nothing renamed
+
+    def test_it_fails_closed_on_an_unreadable_legacy_file(self, tmp_path):
+        legacy = tmp_path / "workflow_claims.db"
+        legacy.write_bytes(b"this is not a sqlite database" * 50)
+        events = SQLiteEventStore(db_path=str(tmp_path / "events.db"))
+        with pytest.raises(ClaimMigrationError, match="could not be read"):
+            InstanceGuard.from_scope("host", event_store=events, legacy_db_path=str(legacy))
+
+    def test_no_legacy_file_is_nothing_to_do_and_a_rerun_is_harmless(self, tmp_path):
+        events = SQLiteEventStore(db_path=str(tmp_path / "events.db"))
+        claims = SqliteClaimStore.from_event_store(events)
+        assert migrate_legacy_claim_epoch(claims, str(tmp_path / "absent.db")) is None
+        legacy = tmp_path / "workflow_claims.db"
+        _legacy_db(legacy, epoch=3)
+        assert migrate_legacy_claim_epoch(claims, str(legacy)) == 3
+        assert migrate_legacy_claim_epoch(claims, str(legacy)) is None   # file was retired
+        assert _epoch(events.db_path) == 3
+
+    def test_tokens_stay_monotonic_through_purge_restart_and_migration(self, tmp_path):
+        """C1, end to end: an old token, the migration, a purge and a restart."""
+        legacy = tmp_path / "workflow_claims.db"
+        _legacy_db(legacy, epoch=12)
+        clock = _Clock()
+        events = SQLiteEventStore(db_path=str(tmp_path / "events.db"), clock=clock)
+        guard = InstanceGuard.from_scope("host", event_store=events, legacy_db_path=str(legacy))
+        t1 = asyncio.run(guard._store.acquire("i", holder_id="A", operation="execute", ttl_s=10)).fencing_token
+        clock.advance(10.5)
+        t2 = asyncio.run(guard._store.acquire("i", holder_id="B", operation="resume", ttl_s=10)).fencing_token
+        clock.advance(10.5)
+        asyncio.run(guard._store.acquire("other", holder_id="C", operation="execute", ttl_s=10))  # purges B
+        reopened = SqliteClaimStore.from_event_store(SQLiteEventStore(db_path=events.db_path, clock=clock))
+        t3 = asyncio.run(reopened.acquire("i", holder_id="D", operation="execute", ttl_s=10)).fencing_token
+        assert 12 < t1 < t2 < t3
+
+
+
 # ── Two real processes ───────────────────────────────────────────────────────
+
+
+class TestCrossProcessFencing:
+
+    async def test_a_real_process_whose_lease_expires_is_refused_by_the_store(self, tmp_path):
+        """Two real processes on one events database. The child publishes protected events and
+        never renews; when its lease runs out the STORE refuses its next write. Then the parent
+        takes over with a larger token and writes; every child event precedes the parent's."""
+        db = str(tmp_path / "events.db")
+        store = SQLiteEventStore(db_path=db)
+        child = subprocess.Popen(
+            [sys.executable, str(REPO_ROOT / "tests" / "_fenced_writer_child.py"),
+             str(REPO_ROOT), db, "inst-fence", "1.0"],
+            stdout=subprocess.PIPE, text=True,
+        )
+        watchdog = threading.Timer(60, child.kill)  # never let a broken child hang the suite
+        watchdog.start()
+        try:
+            claimed = child.stdout.readline().split()
+            assert claimed[0] == "CLAIMED"
+            child_token = int(claimed[1])
+            refused = child.stdout.readline().split()       # blocks until the lease has run out
+            assert refused[0] == "REFUSED"
+            assert child.wait(timeout=30) == 0
+            written = int(refused[1])
+            assert written >= 1
+            assert _rows(db, "SELECT COUNT(*) FROM events WHERE source = 'child'")[0][0] == written
+
+            claims = SqliteClaimStore.from_event_store(store)
+            took = await claims.acquire("inst-fence", holder_id="parent", operation="resume", ttl_s=30)
+            assert took.holder is None and took.fencing_token > child_token
+            event = await EventStream(store).append(
+                "parent.write", source="parent", payload={},
+                fence=Fence("inst-fence", "parent", took.fencing_token))
+            last_child = _rows(db, "SELECT MAX(sequence) FROM events WHERE source = 'child'")[0][0]
+            assert last_child < event.sequence               # nothing from the child after takeover
+        finally:
+            watchdog.cancel()
+            if child.poll() is None:
+                child.kill()
+            child.wait()
+            child.stdout.close()
 
 
 class TestCrossProcess:

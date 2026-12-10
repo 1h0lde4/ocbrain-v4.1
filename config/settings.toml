@@ -31,11 +31,13 @@ creative_content_anchor_enabled = false
 # instance_id (execute()/resume() refuse a second concurrent run of one id).
 # "process" (default): exclusivity inside this process only, no I/O -- correct
 # while exactly one process owns the checkpoint store. "host": also a durable
-# lease in workflow_claim_db_path, shared by every process on this host that
-# uses the same file; fails closed if exclusivity cannot be established.
-# An unknown value stops startup. Not a multi-host lock.
+# lease, shared by every process on this host that uses the same events
+# database; fails closed if exclusivity cannot be established. The claims live
+# IN the EventStream's database (ADR-KERNEL-10, D-5), so there is no separate
+# claims path to set: a pre-D-5 standalone claims file
+# (.data/events/workflow_claims.db) is only read once, to carry its fencing
+# epoch over. An unknown value stops startup. Not a multi-host lock.
 workflow_claim_scope = "process"
-workflow_claim_db_path = ".data/events/workflow_claims.db"
 workflow_claim_lease_s = 60.0
 
 # Execution-budget defaults (K4.4). Distinct from max_recovery_attempts

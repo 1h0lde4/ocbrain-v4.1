@@ -27,6 +27,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from core.events.event_stream import EventStream, get_event_stream
 from core.runtime.execution_context import ExecutionContext
 from core.runtime.execution_runtime import ExecutionRuntime
+from core.events.fencing import FencedOutError, Fence, FencingUnsupportedError
 from core.runtime.cancellation import CancellationToken
 from core.runtime.execution_budget import ExecutionBudget
 from core.runtime.execution_graph import ExecutionStatus
@@ -311,6 +312,8 @@ class WorkflowRuntime:
         # pre-existing deployment; a durable host-wide guard is opt-in.
         self._instance_guard = instance_guard if instance_guard is not None else InstanceGuard()
         self._claim_stop_grace_s = claim_stop_grace_s
+        if self._instance_guard.scope is ClaimScope.HOST:
+            self._require_atomic_fencing()
         self._unstopped_runs: set = set()  # runs that did not confirm a stop; kept referenced, drained on end
         self._total_executions: int = 0
         self._total_failures: int = 0
@@ -508,33 +511,62 @@ class WorkflowRuntime:
             resumed_from=checkpoint_name,
         )
 
+    def _require_atomic_fencing(self) -> None:
+        """Host scope is only sound if claims and events share ONE backend that can fence.
+
+        A fence that is checked in one database and enforced in another is the
+        check-then-write gap this design removes (ADR-KERNEL-10, D-5), so this is a
+        startup error, never a warning and never a fallback.
+        """
+        store = self._event_stream.store
+        if not getattr(store, "supports_fencing", False):
+            raise FencingUnsupportedError(
+                f"workflow claim scope 'host' needs an event store that fences atomically; "
+                f"{type(store).__name__} cannot"
+            )
+        claim_key = self._instance_guard.backend_key
+        if claim_key is None or claim_key != getattr(store, "backend_key", None):
+            raise FencingUnsupportedError(
+                "workflow claim scope 'host' needs the claims and the EventStream to share "
+                f"one database (claims: {claim_key!r}, events: {getattr(store, 'backend_key', None)!r})"
+            )
+
+    def _fence_for(self, instance_id: Optional[str]) -> Optional[Fence]:
+        """The fence for a protected write made on behalf of ``instance_id``, if it is claimed.
+
+        ``None`` when there is no host-scope claim for that instance in this context (the
+        default ``process`` scope, or a write that is not part of a claimed run).  Raises
+        :class:`FencedOutError` -- after marking the claim lost -- when this run already
+        knows it has lost exclusivity: no store round trip is needed to refuse.
+        """
+        if instance_id is None:
+            return None
+        claim = _CURRENT_CLAIM.get()
+        if claim is None or claim.instance_id != instance_id:
+            return None
+        return claim.fence()
+
     def _checkpoint_name(self, instance_id: str) -> str:
         return f"workflow:{instance_id}"
 
     async def _save_checkpoint(
         self, instance_id: str, workflow_id: str,
         node_states: Dict[str, WorkflowNodeState],
-    ) -> None:
-        """Best-effort durable checkpoint after a node boundary (DEBT-003).
+    ) -> bool:
+        """Durable checkpoint after a node boundary (DEBT-003). ``True`` iff it was written.
 
-        Never raises: a checkpoint-write failure must not take down a
-        workflow that is otherwise executing correctly. This mirrors
-        _emit_event's existing failure-containment pattern in this same
-        class, not a new convention.
+        Never raises: an ORDINARY checkpoint-write failure must not take down a workflow that
+        is otherwise executing correctly. This mirrors _emit_event's failure-containment
+        pattern in this same class, not a new convention.
 
-        DEBT-028 / ADR-KERNEL-10 fencing: when this run holds a claim, it is
-        re-verified first. A run that has lost exclusivity (its lease expired
-        or a newer claimant holds the instance) writes NOTHING, even if its
-        code has not stopped yet.
+        DEBT-028 / ADR-KERNEL-10 fencing (D-5): under a host-scope claim the write is a
+        PROTECTED append, so the store validates the claim and inserts the checkpoint in one
+        transaction. A run that has lost exclusivity writes NOTHING, even if its code has not
+        stopped yet, and a refusal is not an ordinary failure: the claim is already marked
+        lost (token cancelled, supervisor woken) by the time this method sees it.
         """
-        claim = _CURRENT_CLAIM.get()
-        if claim is not None and claim.instance_id == instance_id and not await claim.verify():
-            logger.error(
-                "WorkflowRuntime: checkpoint for instance '%s' NOT written: exclusivity "
-                "was lost (%s)", instance_id, claim.lost_reason,
-            )
-            return
         try:
+            fence = self._fence_for(instance_id)
             await self._event_stream.create_checkpoint(
                 self._checkpoint_name(instance_id),
                 payload={
@@ -543,10 +575,18 @@ class WorkflowRuntime:
                     "node_states": {nid: s.to_dict() for nid, s in node_states.items()},
                     "saved_at": time.time(),
                 },
+                **({} if fence is None else {"fence": fence}),
+            )
+            return True
+        except FencedOutError as e:
+            logger.error(
+                "WorkflowRuntime: checkpoint for instance '%s' NOT written: exclusivity "
+                "was lost (%s)", instance_id, e.reason,
             )
         except Exception as e:
             logger.warning("WorkflowRuntime: checkpoint write failed for "
                             "instance '%s': %s", instance_id, e)
+        return False
 
     async def _run_guarded(
         self,
@@ -737,7 +777,10 @@ class WorkflowRuntime:
             execution_id, title=(metadata or {}).get("execution_title") or definition.name
         )
         execution_registry.attach_event_stream(self._event_stream)
-        monitor = ProgressMonitor(graph, self._event_stream)
+        monitor = ProgressMonitor(
+            graph, self._event_stream,
+            fence_provider=lambda: self._fence_for(instance_id),
+        )
         budget = (metadata or {}).get("execution_budget")
         if not isinstance(budget, ExecutionBudget):
             budget = self.default_budget_for(query)
@@ -811,6 +854,13 @@ class WorkflowRuntime:
                 metadata=run_metadata,
                 cancel_token=cancel_token,
             )
+        except asyncio.CancelledError:
+            # Native cancellation (the enforced stop of a lost claim, a cancelled caller, a
+            # worker that propagates it): the watchdog must not be orphaned and the reporting
+            # surface must not be left showing a running execution. Then propagate.
+            self._total_failures += 1
+            await self._finalize_cancelled(graph, monitor, watchdog)
+            raise
         except Exception as e:
             # Should never happen — _execute_from contains failures.
             # But if it does, we contain it here.
@@ -896,6 +946,7 @@ class WorkflowRuntime:
                 "summary": "Execution completed" if success else "Execution failed",
                 **({"constraint_violations": constraint_violations} if constraint_violations else {}),
             },
+            fence_instance=instance_id,   # authoritative outcome: a stale holder cannot publish it
         )
         await watchdog.stop()
 
@@ -927,9 +978,22 @@ class WorkflowRuntime:
             "success": success,
             "duration_ms": duration_ms,
             "nodes_executed": len(node_results),
-        })
+        }, fence_instance=instance_id)    # authoritative terminal record (success OR failure)
 
         return result
+
+    async def _finalize_cancelled(
+        self, graph: Any, monitor: ProgressMonitor, watchdog: GraphExecutionWatchdog,
+    ) -> None:
+        """Leave no orphaned watchdog and no 'running' execution behind a cancelled run."""
+        try:
+            await watchdog.stop()
+            await monitor.record_status(
+                graph.root.node_id, ExecutionStatus.CANCELLED,
+                summary="Execution cancelled", current_action="",
+            )
+        except Exception as e:  # cleanup must never replace the cancellation it follows
+            logger.warning("WorkflowRuntime: cancellation cleanup failed: %s", e)
 
     async def _execute_from(
         self,
@@ -1010,7 +1074,10 @@ class WorkflowRuntime:
         execution_id = metadata.get("execution_id", instance_id)
         graph = execution_registry.get(execution_id)
         if graph is not None:
-            monitor = ProgressMonitor(graph, self._event_stream)
+            monitor = ProgressMonitor(
+                graph, self._event_stream,
+                fence_provider=lambda: self._fence_for(instance_id),
+            )
             await monitor.record_status(
                 node_id, ExecutionStatus.RUNNING,
                 summary=f"Running {node.worker_type}",
@@ -1136,9 +1203,14 @@ class WorkflowRuntime:
                 cancellation_token=cancel_token,
             )
 
+            try:
+                fence = self._fence_for(metadata.get("instance_id"))
+            except FencedOutError as e:  # known lost before the node even starts: do not start it
+                return WorkerResult(success=False, error=f"Cancelled: instance claim lost ({e.reason})")
             result = await self._execution_runtime.invoke(
                 worker_type=node.worker_type,
                 context=ctx,
+                **({} if fence is None else {"fence": fence}),
             )
             last_result = result
 
@@ -1162,14 +1234,28 @@ class WorkflowRuntime:
 
         return last_result or WorkerResult(success=False, error="No attempts made")
 
-    async def _emit_event(self, event_type: str, payload: Dict[str, Any]) -> None:
-        """Emit a workflow lifecycle event. Failures are logged, never raised."""
+    async def _emit_event(
+        self, event_type: str, payload: Dict[str, Any], *, fence_instance: Optional[str] = None,
+    ) -> None:
+        """Emit a workflow lifecycle event. Failures are logged, never raised.
+
+        ``fence_instance`` marks an AUTHORITATIVE outcome event (the root execution outcome,
+        ``workflow.completed``): under a host-scope claim for that instance it is a protected
+        append, so a stale holder cannot publish it. Telemetry (started, progress, ...) stays
+        unfenced on purpose. A fence refusal is logged as a loss of authority, not as an
+        ordinary emission failure; the claim has already been marked lost.
+        """
         try:
+            fence = self._fence_for(fence_instance)
             await self._event_stream.append(
                 event_type=event_type,
                 source="WorkflowRuntime",
                 payload=payload,
+                **({} if fence is None else {"fence": fence}),
             )
+        except FencedOutError as e:
+            logger.error("WorkflowRuntime: '%s' NOT published: exclusivity was lost (%s)",
+                         event_type, e.reason)
         except Exception as e:
             logger.warning("WorkflowRuntime: event emission failed: %s", e)
 

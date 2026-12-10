@@ -30,12 +30,17 @@ alone is cooperative and proves nothing (ADR-KERNEL-10 section 4.4):
   waits, bounded, for it to actually end, so "stopped" is observed and not
   assumed.
 * **Fencing.**  Every claim carries a ``fencing_token`` drawn from one
-  monotonic epoch row, so any later claimant's token is strictly larger.
-  ``ClaimHandle.verify()`` answers "does this holder still have exclusivity
-  right now?" and is called before each checkpoint write and before a result is
-  returned: a stale holder whose code did not stop still cannot commit.  The
-  local lease deadline is checked first, so a holder stops trusting itself
-  *before* anyone else can take over.
+  monotonic epoch row, so any later claimant's token is strictly larger.  In
+  ``host`` scope the claims live in the EventStream's OWN SQLite database
+  (ADR-KERNEL-10, decision D-5), and every protected write -- a checkpoint, a
+  committed-node report, an outcome event -- is a single transaction that
+  validates the claim and inserts the event together
+  (``ClaimHandle.fence()`` -> ``EventStream.append(..., fence=...)``), so a
+  takeover cannot land between "check" and "write".  ``ClaimHandle.verify()``
+  remains the cheap pre-check and the final guard before a result is returned.
+  The local lease deadline is checked first, so a holder stops trusting itself
+  *before* anyone else can take over.  An expired lease is never renewed and
+  never reported as held: a late heartbeat marks the claim lost.
 
 What neither can do: stop code that cannot be interrupted (a blocking thread
 call) or undo an external side effect it already performed; that is DEBT-015
@@ -67,6 +72,7 @@ import uuid
 from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 from typing import (
     AsyncIterator,
     Awaitable,
@@ -78,9 +84,15 @@ from typing import (
     Union,
 )
 
+from core.events.fencing import FencedOutError, Fence, FencingUnsupportedError
+
 logger = logging.getLogger("ocbrain.workflow.instance_guard")
 
+# The pre-D-5 standalone claims file. It is no longer a place claims live: it is only the
+# SOURCE of a one-time epoch migration into the EventStream database (see
+# migrate_legacy_claim_epoch). Kept under its old name so existing deployments find it.
 DEFAULT_CLAIM_DB_PATH = ".data/events/workflow_claims.db"
+LEGACY_CLAIM_DB_PATH = DEFAULT_CLAIM_DB_PATH
 DEFAULT_LEASE_TTL_S = 60.0
 MAX_INSTANCE_ID_LEN = 256
 
@@ -100,6 +112,10 @@ class ClaimScope(str, Enum):
 
 class ClaimError(Exception):
     """Base of every error this module raises; the runtime maps all of them to a failed result."""
+
+
+class ClaimMigrationError(ClaimError):
+    """The legacy standalone claims database cannot be migrated safely (fail closed)."""
 
 
 class InvalidInstanceIdError(ClaimError, ValueError):
@@ -259,6 +275,33 @@ class SqliteClaimStore:
     def db_path(self) -> str:
         return self._db_path
 
+    @property
+    def backend_key(self) -> str:
+        """Identity of the database holding the claims (compared with the event store's)."""
+        return os.path.normcase(os.path.realpath(self._db_path))
+
+    @classmethod
+    def from_event_store(cls, event_store: object, *, busy_timeout_s: float = 5.0) -> "SqliteClaimStore":
+        """Claims in the EventStream's OWN database, judged by its clock (D-5).
+
+        This -- not "a path that happens to be equal" -- is how host scope gets atomic
+        fencing: the claim tables are created in the events database, and the claim store
+        and the event store read one clock, so the fenced INSERT and every claim operation
+        agree about "now".  Raises :class:`FencingUnsupportedError` for a store that cannot
+        enforce a fence atomically.
+        """
+        if not getattr(event_store, "supports_fencing", False):
+            raise FencingUnsupportedError(
+                f"{type(event_store).__name__} cannot enforce a fence atomically; "
+                "host scope needs an event store that validates the claim and inserts "
+                "the event in one transaction"
+            )
+        return cls(
+            getattr(event_store, "db_path"),
+            clock=getattr(event_store, "clock"),
+            busy_timeout_s=busy_timeout_s,
+        )
+
     def _connect(self) -> sqlite3.Connection:
         # isolation_level=None: autocommit; transactions are explicit below.
         return sqlite3.connect(self._db_path, timeout=self._busy_timeout_s, isolation_level=None)
@@ -345,6 +388,72 @@ class SqliteClaimStore:
         await asyncio.to_thread(self._release_sync, instance_id, holder_id)
 
 
+def migrate_legacy_claim_epoch(store: SqliteClaimStore, legacy_db_path: str) -> Optional[int]:
+    """Carry the fencing epoch of the pre-D-5 standalone claims file into ``store``.
+
+    Returns the legacy epoch that was merged, or ``None`` when there is nothing to migrate.
+
+    * The epoch only ever moves UP: the new value is ``max(new, legacy)`` in one
+      ``BEGIN IMMEDIATE`` transaction, so it is never reset to zero and a re-run is harmless.
+    * It refuses (``ClaimMigrationError``, fail closed) while the legacy file still records an
+      UNEXPIRED claim: an old-version process may be running against it, and it would no
+      longer coordinate with new ones.  Stop every old host-scope process first.
+    * The legacy file is read-only here and is RETAINED, renamed ``*.migrated`` once the new
+      epoch has been verified, as an inactive backup.  Nothing is deleted.
+    """
+    legacy = os.path.abspath(legacy_db_path)
+    if not os.path.exists(legacy) or os.path.normcase(os.path.realpath(legacy)) == store.backend_key:
+        return None
+    uri = Path(legacy).as_uri() + "?mode=ro"
+    try:
+        with closing(sqlite3.connect(uri, uri=True, timeout=5.0)) as old:
+            try:
+                row = old.execute("SELECT value FROM workflow_claim_epoch WHERE id = 1").fetchone()
+                legacy_epoch = int(row[0]) if row else 0
+                live = old.execute(
+                    "SELECT COUNT(*) FROM workflow_instance_claims WHERE lease_expires_at > ?",
+                    (store._clock(),),
+                ).fetchone()[0]
+            except sqlite3.OperationalError:
+                legacy_epoch, live = 0, 0  # a file from before the epoch table existed
+    except sqlite3.Error as exc:
+        raise ClaimMigrationError(
+            f"legacy claims database '{legacy}' could not be read ({exc}); "
+            "refusing to start host scope without carrying its fencing epoch over"
+        ) from exc
+    if live:
+        raise ClaimMigrationError(
+            f"legacy claims database '{legacy}' still records {live} unexpired claim(s): an "
+            "old-version host-scope process may be running. Stop every old process, then restart."
+        )
+    with closing(store._connect()) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute(
+                "UPDATE workflow_claim_epoch SET value = MAX(value, ?) WHERE id = 1", (legacy_epoch,)
+            )
+            merged = conn.execute("SELECT value FROM workflow_claim_epoch WHERE id = 1").fetchone()[0]
+            conn.execute("COMMIT")
+        except BaseException:
+            with contextlib.suppress(sqlite3.Error):
+                conn.execute("ROLLBACK")
+            raise
+    if merged < legacy_epoch:  # cannot happen; the check is the verification
+        raise ClaimMigrationError(f"epoch migration verification failed ({merged} < {legacy_epoch})")
+    backup = legacy + ".migrated"
+    try:
+        if os.path.exists(backup):
+            backup = f"{legacy}.migrated-{int(time.time())}"
+        os.replace(legacy, backup)
+    except OSError as exc:  # the epoch is already safe; a leftover file is only untidy
+        logger.warning("legacy claims database '%s' could not be renamed: %s", legacy, exc)
+    logger.warning(
+        "workflow claims: carried fencing epoch %d over from the legacy claims database into '%s'",
+        legacy_epoch, store.db_path,
+    )
+    return legacy_epoch
+
+
 class ClaimHandle:
     """What the holder of a claim holds: proof it can re-check, and a way to learn it lost it."""
 
@@ -413,6 +522,36 @@ class ClaimHandle:
         except Exception as exc:
             logger.error("on_lost handler failed for '%s': %s", self.instance_id, exc)
 
+    def fence(self) -> Optional[Fence]:
+        """The proof that accompanies a PROTECTED write, or ``None`` in ``process`` scope.
+
+        Pass it to ``EventStream.append(..., fence=...)``: the store then commits the event
+        only if this exact claim is still live, in the same transaction (no check-then-write
+        gap).  No I/O here: a holder that already knows it is lost, or is past its own lease
+        deadline, raises :class:`FencedOutError` without touching the store.  A refusal by
+        the store comes back through ``Fence.on_rejected`` and marks this claim lost, so it
+        can never be mistaken for an ordinary persistence warning.
+        """
+        if self.scope is ClaimScope.PROCESS:
+            return None
+        self._require_live()
+        assert self.fencing_token is not None
+        return Fence(self.instance_id, self.holder_id, self.fencing_token,
+                     on_rejected=self._on_fence_rejected, precheck=self._require_live)
+
+    def _require_live(self) -> None:
+        """No I/O: refuse if this holder already knows it lost the claim (or its own deadline
+        passed). Used when a fence is minted AND again when it is used, so a fence taken at the
+        start of a long node cannot be spent after the holder learned it was lost."""
+        if self.lost:
+            raise FencedOutError(self.instance_id, self._lost_reason or "claim lost")
+        if self._past_deadline():
+            self.mark_lost("lease deadline passed without a renewal")
+            raise FencedOutError(self.instance_id, self._lost_reason or "claim lost")
+
+    def _on_fence_rejected(self, reason: str) -> None:
+        self.mark_lost(f"a protected write was refused by the store ({reason})")
+
     async def verify(self) -> bool:
         """``True`` iff this holder still has exclusivity right now.
 
@@ -475,10 +614,19 @@ class InstanceGuard:
         cls,
         scope: str,
         *,
-        db_path: Optional[str] = None,
+        event_store: Optional[object] = None,
+        legacy_db_path: Optional[str] = None,
         ttl_s: float = DEFAULT_LEASE_TTL_S,
     ) -> "InstanceGuard":
-        """Build the guard for a configured scope.  An unknown scope is an error, never a fallback."""
+        """Build the guard for a configured scope.  An unknown scope is an error, never a fallback.
+
+        ``host`` scope takes the EventStream's own ``event_store`` (not a path): the claims
+        are created in its database and judged by its clock, so atomic fencing is possible
+        (D-5).  Without one, or with one that cannot fence, it raises: there is no fallback
+        to a separate claims file.  ``legacy_db_path`` is the old standalone claims file;
+        if it exists its fencing epoch is carried over (never reset to zero) before the
+        guard is returned, and it is refused while a live claim is still recorded in it.
+        """
         try:
             parsed = ClaimScope(str(scope).strip().lower())
         except ValueError:
@@ -486,7 +634,19 @@ class InstanceGuard:
             raise ValueError(f"unknown workflow claim scope {scope!r}; expected one of: {valid}") from None
         if parsed is ClaimScope.PROCESS:
             return cls(None, ttl_s=ttl_s)
-        return cls(SqliteClaimStore(db_path or DEFAULT_CLAIM_DB_PATH), ttl_s=ttl_s)
+        if event_store is None:
+            raise FencingUnsupportedError(
+                "workflow claim scope 'host' needs the EventStream's event store: claims "
+                "must live in the same database as the events they protect"
+            )
+        store = SqliteClaimStore.from_event_store(event_store)
+        migrate_legacy_claim_epoch(store, legacy_db_path or LEGACY_CLAIM_DB_PATH)
+        return cls(store, ttl_s=ttl_s)
+
+    @property
+    def backend_key(self) -> Optional[str]:
+        """Identity of the claim database (``None`` in ``process`` scope or for a custom store)."""
+        return getattr(self._store, "backend_key", None)
 
     @property
     def scope(self) -> ClaimScope:
@@ -623,15 +783,18 @@ __all__ = [
     "ClaimError",
     "ClaimHandle",
     "ClaimInfo",
+    "ClaimMigrationError",
     "ClaimScope",
     "ClaimStore",
     "ClaimUnavailableError",
     "DEFAULT_CLAIM_DB_PATH",
     "DEFAULT_LEASE_TTL_S",
+    "LEGACY_CLAIM_DB_PATH",
     "InstanceBusyError",
     "InstanceGuard",
     "InvalidInstanceIdError",
     "MAX_INSTANCE_ID_LEN",
+    "migrate_legacy_claim_epoch",
     "SqliteClaimStore",
     "validate_instance_id",
 ]
