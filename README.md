@@ -47,7 +47,7 @@ The current register distinguishes verified fixes from partial remediation and p
 
 - FZ-03 scheduler containment and FZ-04 semaphore permit conservation are fixed and verified on main.
 - FZ-07's core CI-gate defect is fixed and verified; its R-1 matching edge case remains open. PR #107 is diagnostic-only and explicitly **NOT FOR MERGE**.
-- FZ-01's workflow/API failure channel is not implemented. A decision record in an unmerged PR is not an implementation.
+- FZ-01's workflow/API failure channel is partially implemented (increment 1: workflow failures and contained exceptions are reported by `POST /query` as `success: false`); other outcome classes, streaming and `/brain/v2/query` are not covered yet and FZ-01 remains OPEN. See `docs/engineering/FZ01_RESULT_CHANNEL_INCREMENT_1.md`.
 - FZ-02 has merged provider-failure, stalled/deadline, and router-cleanup work, but end-to-end cancellation and terminal outcome semantics remain open. PR #104 is router-resource cleanup, not workflow cancellation.
 - FZ-05 execution-registry growth and EventStream retention remain open.
 - FZ-06 / DEBT-030 execution identity across event, workflow, and capability boundaries remains open.

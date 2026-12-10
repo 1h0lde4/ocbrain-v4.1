@@ -228,19 +228,37 @@ async def query(req: QueryRequest):
             )
 
         execution_id = req.execution_id or str(uuid.uuid4())
-        answer = await _orchestrator.handle(req.query, execution_id=execution_id)
-        
+        result = await _orchestrator.handle_result(
+            req.query, execution_id=execution_id)
+
+        meta = {
+            "version": "3.01",
+            "orchestrator": "v3",
+            "phase": 4,
+            "execution_id": execution_id,
+        }
+        if not result.success:
+            # FZ-01 (owner decision FZ-D1 option (a)): a classified failure
+            # is reported as one. Same HTTP 200 + success=False shape as
+            # the exception path below; ``error`` is the orchestrator's
+            # outcome code and ``error_id`` the opaque reference to the
+            # server-side log entry. result.text carries only that
+            # reference, never the raw failure text (CWE-209).
+            if result.error_ref:
+                meta["error_id"] = result.error_ref
+            return QueryResponse(
+                success=False,
+                answer=result.text,
+                error=result.outcome,
+                meta=meta,
+            )
+
         # Standardized Response Contract
         return QueryResponse(
             success=True,
-            answer=answer,
+            answer=result.text,
             data={"query": req.query},
-            meta={
-                "version": "3.01",
-                "orchestrator": "v3",
-                "phase": 4,
-                "execution_id": execution_id,
-            }
+            meta=meta,
         )
 
     except Exception as e:
