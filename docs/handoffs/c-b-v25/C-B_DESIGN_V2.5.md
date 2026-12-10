@@ -1,5 +1,7 @@
 # C-b design v2.5 — corrected normative lifecycle and supervision baseline
 
+> **STATUS UPDATE 2026-12-08 — this document is HISTORICAL as of its writing.** On 2026-12-07 the owner decided Q-B8…Q-B15 **exactly as recommended in §22** ("Authorize C-b with all my recommendations"; handoff item 24), and C-b was implemented in draft PR #131 (held from merge per Q-B11, so it lands with C-d). The statuses "OPEN — owner" in §22, the assessment line below and the statement that no production evidence exists describe the state at the time of writing; the current record is `handoff.md`. The design text itself is unchanged.
+
 **Assessment: READY FOR OWNER DECISIONS.** This is not an acceptance. **Implementation remains unauthorized.** No repository file was created or changed by this work.
 
 Prepared 2026-12-04 (sandbox clock, UTC). Source baseline: `main` = `e08f77e8f138f50d265a74ed4cc0157ad4cc2102` (the C-e merge). Read-only inspection only.

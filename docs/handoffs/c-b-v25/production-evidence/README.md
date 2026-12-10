@@ -1,0 +1,10 @@
+# C-b production evidence (PR #131) — reproducible record
+
+Independent review (2026-12-08) noted that the mutation harness and the T-B45 measurements of handoff version 11 were author-reported only. This directory makes them reproducible. **Scope: production-class unit evidence for the supervised `GraphExecutionWatchdog.stop()`. It is not integration evidence (T-B25, stage C-d) and not a production latency claim.**
+
+- Implementation under test: PR #131, branch `feat/c-b-watchdog-supervised-stop-dec2026`, head `fe1e937b38468129c447f822728a0c3e84c859f2` (the review's logging-containment fix on top of `06ab7f58`). Hosted CI on this head: run `48256272039`, all jobs success.
+- `cb_prod_mutations.py` — applies 18 mutations of `core/runtime/watchdog.py` to a checkout and runs `tests/test_watchdog_supervised_stop.py`; the original file is always restored. Usage: `python cb_prod_mutations.py --repo <checkout> --python <python> [--python ...]`.
+- `mutation_run_py312.txt` / `mutation_run_py311.txt` — raw outputs. **3.12: 18/18 caught. 3.11: 17/18 caught**; the 18th, mutation (l) (`start()` sets state after task creation), is observable only under an eager task factory (3.12+), and the test for it is skipped on 3.11 — not a gap in the test but a property of 3.11.
+- `cb_tb45_latency.py` / `tb45_latency_results.txt` — T-B45: stop() latency of the real `_run()` loop (n=200), a child with 20 ms cleanup (n=50), and abandonment lateness for a cancel-suppressing child (n=30 and n=4); python 3.12.3 and 3.11.15, Linux 6.18 x86_64, monotonic resolution 1e-9 s, **idle sandbox**. The only assertion is that abandonment is never earlier than the configured minimum. These are measurements, not guarantees.
+- Not covered by anything here: the three `WorkflowRuntime` call sites (T-B25), Windows, uvloop, CPython 3.13+.
+- Earlier figures in handoff version 11 ("43 tests", "16 mutations all caught") were the pre-review state on 3.12 only; they are superseded by the figures above (52 tests on 3.12, 51 + 1 skipped on 3.11; 18 mutations).
