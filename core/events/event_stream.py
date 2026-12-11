@@ -37,6 +37,13 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 
+from core.events.fencing import (
+    CLAIMS_TABLE,
+    FencedOutError,
+    Fence,
+    FencingUnsupportedError,
+)
+
 logger = logging.getLogger("ocbrain.events.stream")
 
 
@@ -116,6 +123,25 @@ class EventStore(ABC):
         """Append event and return its sequence number."""
         ...
 
+    # ── Fenced append (DEBT-028 / ADR-KERNEL-10, D-5) ────────────────────────
+    # An explicit capability, not a silent one: a backend that cannot validate a
+    # claim and insert the event in ONE transaction must not pretend to.
+
+    @property
+    def supports_fencing(self) -> bool:
+        """True iff :meth:`append_fenced` is atomic in this backend."""
+        return False
+
+    async def append_fenced(self, event: StreamEvent, fence: Fence) -> int:
+        """Append ``event`` only if ``fence`` is still the live claim, atomically.
+
+        Raises :class:`FencedOutError` (nothing written) when it is not, and
+        :class:`FencingUnsupportedError` when the backend cannot enforce a fence.
+        """
+        raise FencingUnsupportedError(
+            f"{type(self).__name__} cannot enforce a fence atomically"
+        )
+
     @abstractmethod
     async def query(self, *,
                     event_type: Optional[str] = None,
@@ -167,11 +193,35 @@ class SQLiteEventStore(EventStore):
     All writes are through a single connection to maintain sequence ordering.
     """
 
-    def __init__(self, db_path: str = ".data/events/stream.db") -> None:
+    def __init__(self, db_path: str = ".data/events/stream.db", *,
+                 clock: Callable[[], float] = time.time,
+                 busy_timeout_s: float = 5.0) -> None:
         self._db_path = db_path
+        # The clock a fence's lease expiry is judged by. It is the SAME clock the claim
+        # store uses (SqliteClaimStore.from_event_store shares it), so claim operations
+        # and the protected insert can never disagree about "now".
+        self._clock = clock
+        self._busy_timeout_s = busy_timeout_s
         os.makedirs(os.path.dirname(db_path), exist_ok=True)
         self._sequence: int = 0
         self._init_db()
+
+    @property
+    def db_path(self) -> str:
+        return self._db_path
+
+    @property
+    def clock(self) -> Callable[[], float]:
+        return self._clock
+
+    @property
+    def backend_key(self) -> str:
+        """Identity of the database this store writes to (claims must share it)."""
+        return os.path.normcase(os.path.realpath(self._db_path))
+
+    @property
+    def supports_fencing(self) -> bool:
+        return True
 
     def _init_db(self) -> None:
         """Initialize schema and recover sequence counter."""
@@ -226,6 +276,57 @@ class SQLiteEventStore(EventStore):
         """
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(None, self._append_sync, event)
+
+    async def append_fenced(self, event: StreamEvent, fence: Fence) -> int:
+        """Atomic fenced append (see :meth:`_append_fenced_sync`)."""
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(None, self._append_fenced_sync, event, fence)
+
+    def _append_fenced_sync(self, event: StreamEvent, fence: Fence) -> int:
+        """Insert ``event`` iff ``fence`` is the live claim, in ONE transaction.
+
+        ``BEGIN IMMEDIATE`` takes the write reservation first, so a competing acquire,
+        renew or release cannot interleave; the claim check is part of the INSERT itself
+        (``INSERT ... SELECT ... WHERE EXISTS``), not a separate read.  Exactly one of
+        two outcomes: the claim was live and the event is committed, or it was not and
+        nothing was written.  There is no third outcome in which a stale holder writes
+        after a newer claimant took over.
+        """
+        conn = sqlite3.connect(self._db_path, timeout=self._busy_timeout_s,
+                               isolation_level=None)
+        with closing(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = conn.execute(
+                    f"""INSERT INTO events
+                        (event_id, event_type, source, timestamp, payload, checkpoint)
+                        SELECT ?, ?, ?, ?, ?, ?
+                        WHERE EXISTS (
+                            SELECT 1 FROM {CLAIMS_TABLE}
+                            WHERE instance_id = ? AND holder_id = ?
+                              AND fencing_token = ? AND lease_expires_at > ?)""",
+                    (event.event_id, event.event_type, event.source,
+                     event.timestamp, json.dumps(event.payload, default=str),
+                     event.checkpoint,
+                     fence.instance_id, fence.holder_id, fence.fencing_token,
+                     self._clock()),
+                )
+                if cursor.rowcount != 1:
+                    conn.execute("ROLLBACK")
+                    raise FencedOutError(
+                        fence.instance_id,
+                        "the claim is gone, expired, or belongs to a newer claimant",
+                    )
+                seq = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+                conn.execute("COMMIT")
+            except BaseException:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass  # already rolled back / no transaction active
+                raise
+        self._sequence = seq
+        return seq
 
     def _append_sync(self, event: StreamEvent) -> int:
         with closing(sqlite3.connect(self._db_path)) as conn:
@@ -378,6 +479,11 @@ class EventStream:
         self._global_subscribers: List[Subscriber] = []
         logger.info("EventStream initialized")
 
+    @property
+    def store(self) -> EventStore:
+        """The persistence backend (host-scope claims must share it; see ADR-KERNEL-10)."""
+        return self._store
+
     def subscribe(self, event_type: str, handler: Subscriber) -> None:
         """Subscribe to events of a specific type.
 
@@ -409,7 +515,8 @@ class EventStream:
     async def append(self, event_type: str, *,
                      source: str = "",
                      payload: Optional[Dict[str, Any]] = None,
-                     checkpoint: str = "") -> StreamEvent:
+                     checkpoint: str = "",
+                     fence: Optional[Fence] = None) -> StreamEvent:
         """Create, persist, and broadcast an event.
 
         Args:
@@ -417,6 +524,10 @@ class EventStream:
             source: Originating component identifier.
             payload: Structured event data.
             checkpoint: If non-empty, marks this event as a checkpoint.
+            fence: If given, the event is a PROTECTED write: it is persisted only if
+                this claim is still live, atomically (DEBT-028 / ADR-KERNEL-10). A
+                refused write raises :class:`FencedOutError`, after ``fence.reject()``
+                has told the holder, and is never broadcast.
 
         Returns:
             The persisted StreamEvent with assigned sequence number.
@@ -432,7 +543,22 @@ class EventStream:
         )
 
         # Persist
-        seq = await self._store.append(event)
+        if fence is None:
+            seq = await self._store.append(event)
+        else:
+            if not self._store.supports_fencing:
+                raise FencingUnsupportedError(
+                    f"{type(self._store).__name__} does not support fenced appends; "
+                    "a protected write is refused rather than written unprotected"
+                )
+            fence.check()  # a holder that already knows it is lost writes nothing (no I/O)
+            try:
+                seq = await self._store.append_fenced(event, fence)
+            except FencedOutError as exc:
+                # Tell the holder FIRST (synchronously), so that however the caller
+                # then handles the exception, the loss of authority is already recorded.
+                fence.reject(exc.reason)
+                raise
         # frozen dataclass — recreate with sequence
         event = StreamEvent(
             event_id=event.event_id,
@@ -482,7 +608,8 @@ class EventStream:
             yield event
 
     async def create_checkpoint(self, name: str,
-                                 payload: Optional[Dict[str, Any]] = None
+                                 payload: Optional[Dict[str, Any]] = None,
+                                 fence: Optional[Fence] = None
                                  ) -> StreamEvent:
         """Create a named checkpoint event.
 
@@ -493,15 +620,19 @@ class EventStream:
         Args:
             name: Checkpoint name (e.g. "workflow:abc:step3").
             payload: Additional checkpoint state.
+            fence: Protected write (see :meth:`append`); passed on only when given, so
+                an EventStream subclass without the parameter keeps working.
 
         Returns:
             The persisted checkpoint StreamEvent.
         """
+        extra: Dict[str, Any] = {} if fence is None else {"fence": fence}
         return await self.append(
             event_type="system.checkpoint",
             source="EventStream",
             payload=payload or {},
             checkpoint=name,
+            **extra,
         )
 
     async def get_checkpoint(self, name: str) -> Optional[StreamEvent]:
