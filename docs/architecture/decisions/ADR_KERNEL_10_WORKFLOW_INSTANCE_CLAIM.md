@@ -1,6 +1,6 @@
 # ADR-KERNEL-10 — Workflow instance single-flight claim (DEBT-028)
 
-**Status:** PROPOSED. Nothing here is ACCEPTED. On Nov 23, 2026 the owner accepted decisions D-1, D-2 and D-4, made D-3 conditional, and stated that the **implementation is not accepted and no merge is authorized** until the five requirements in §10 are met. The decisions are recorded in §9; the status of each requirement is in §10. On Dec 9, 2026 the owner **ratified D-5** (atomic fencing in the EventStream's database) **with the conditions listed in §9** and authorized the implementation and pushes to the PR #114 branch only. On Dec 10, 2026 the owner **confirmed the D-3 wording** and **authorized the merge of PR #114**; closing DEBT-028 remains unauthorized (D-4), and the ADR itself stays PROPOSED until the owner records its formal acceptance.
+**Status:** IMPLEMENTED; **accepted by the owner on Dec 10, 2026**; not FINAL (no finalization criteria are defined). History: on Nov 23, 2026 the owner accepted decisions D-1, D-2 and D-4, made D-3 conditional, and stated that the implementation was not accepted and no merge was authorized until the five requirements in §10 were met. The decisions are recorded in §9; the status of each requirement is in §10. On Dec 9, 2026 the owner **ratified D-5** (atomic fencing in the EventStream's database) **with the conditions listed in §9** and authorized the implementation and pushes to the PR #114 branch only. On Dec 10, 2026 the owner **confirmed the D-3 wording**, **authorized the merge of PR #114**, and **accepted this ADR** (decisions D-1 to D-5 and the implementation). The implementation was merged to `main` by PR #114 (merge `be7519a`; the merged tree is identical to the tree whose checks passed). Closing DEBT-028 remains unauthorized (D-4): it stays OPEN until a production `resume()` caller exists and is verified.
 **Date:** Nov 2026.
 **Origin:** the owner's instruction of Nov 21, 2026 that PR #81 (closed, unmerged, Nov 20) be **redone anew**, read together with
 the Oct 28, 2026 disposition recorded on DEBT-028: *deferred; the guard must coordinate at the actual deployment boundary; no code change is
@@ -8,7 +8,7 @@ warranted before the deployment model is decided*. This ADR proposes that decisi
 **Related:** DEBT-028 (stays OPEN), DEBT-003 (checkpoint/resume), DEBT-015 sub-item (7) (side-effect idempotency, explicitly out of scope),
 PR #81 (closed), LAW 2 "Event Sourcing Over Hidden State", LAW 4 "Determinism Over Magic".
 
-Evidence tags: `[FACT]` verified against the repository at `main` `ef1351f`; `[PROPOSED]` a decision awaiting the owner; `[INFER]` reasoning, not observation.
+Evidence tags: `[FACT]` verified against the repository (§2 against `main` `ef1351f`, the state before this change; §4 and §6 against the implementation merged as `be7519a`); `[PROPOSED]` a decision as it was put to the owner, and every decision D-1 to D-5 is now accepted (§9); `[ACCEPTED]` accepted by the owner; `[INFER]` reasoning, not observation.
 
 ## 1. The requirement (the acceptance criteria)
 
@@ -27,7 +27,7 @@ From the DEBT-028 row and the Oct 28 independent review `[FACT]`:
 - Checkpoints live in the SQLite/WAL `EventStream`, which any process pointed at the same data directory can open. That, not the current process count, is the cross-process surface.
 - `resume()` reads the checkpoint **before** calling `_run`. A guard that wraps only `_run` leaves the read-then-run window open.
 
-## 3. Decision `[PROPOSED]`
+## 3. Decision `[ACCEPTED]`
 
 A **reject-fast single-flight claim** on `instance_id`, taken by both `execute()` and `resume()`:
 
@@ -42,7 +42,7 @@ A **reject-fast single-flight claim** on `instance_id`, taken by both `execute()
 
 An unknown value stops startup; there is no silent fallback.
 
-## 4. Design details `[PROPOSED]`
+## 4. Design details `[ACCEPTED, IMPLEMENTED]`
 
 1. **In-process layer.** A dict of in-flight ids guarded by a `threading.Lock` (the check-and-add is atomic and loop-independent). Entries exist only while a run is in flight and are removed on every exit path, so memory is bounded by concurrency.
 2. **Durable layer (`host` only).** Two tables in the **EventStream's own SQLite database** (decision D-5, §5, §9): `workflow_instance_claims(instance_id PRIMARY KEY, holder_id, host, pid, operation, acquired_at, lease_expires_at, fencing_token)` and the one-row `workflow_claim_epoch`. They are operational tables, not events; the EventStream stays the canonical event log. Acquire is a single `BEGIN IMMEDIATE` transaction that purges expired rows, then inserts or reports the live holder, so two processes cannot both win. The claim store is built **from the event store** (`SqliteClaimStore.from_event_store`) and reads the event store's clock, and `WorkflowRuntime` refuses `host` scope at construction unless the claims and the events resolve to one backend that supports atomic fencing: this is a shared backend, not a shared-looking path. Every SQLite call runs in a worker thread (`asyncio.to_thread`) with its own connection: nothing blocks the event loop.
@@ -136,6 +136,8 @@ Full suite after the D-5 change, merged with `main` `5642362` (sandbox without `
 | D-4 | Keep DEBT-028 OPEN until a production `resume()` caller exists and is verified | **Accepted** |
 
 **D-5 (Dec 9, 2026): RATIFIED WITH CONDITIONS.** Move the durable claims and the fencing epoch into the EventStream's SQLite database and add an atomic fenced append. Conditions: one shared backend injected into both EventStream and InstanceGuard; claim check and protected insert in one transaction; expired claims cannot be renewed or verified live; fence rejection propagates as lost authority and is never swallowed; checkpoints and authoritative completion/outcome events are covered (both `execution.completed` producers, `workflow.completed`); the old standalone database's epoch is preserved; C1 proves monotonicity through purge, restart and migration; C3 covers all relevant producers; the #128 cancellation integration is tested against the final merge. This ratifies the design and authorizes the implementation and pushes to the PR #114 branch; it does not authorize merging or closing DEBT-028.
+
+**ADR accepted (Dec 10, 2026).** The owner accepted ADR-KERNEL-10: decisions D-1 to D-5, D-3 with its confirmed wording, and the implementation merged by PR #114 (`be7519a`). Status IMPLEMENTED, not FINAL. DEBT-028 stays OPEN until a production `resume()` caller exists and is verified (D-4). Recorded follow-up on `main`: the optional job `workflow-claim-windows` failed once after the merge in a test with a fixed-sleep timing assumption (PR #134 replaces the sleeps with a wait for the condition); it is not a required check and was not a product defect.
 
 ## 10. Implementation acceptance: the owner's five pre-merge requirements
 
