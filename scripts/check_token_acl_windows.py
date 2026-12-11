@@ -393,6 +393,16 @@ def main() -> int:
         private(path, sid, "after repair")
         check("token unchanged by the repair", again == token)
 
+        # the lost-creation-race path relies on this error from the real CreateFileW call
+        label = "creating over an existing token file raises FileExistsError"
+        try:
+            os.close(auth._create_private_file(path))
+            check(label, False, "it succeeded")
+        except FileExistsError:
+            check(label, True)
+        except OSError as exc:
+            check(label, False, repr(exc)[:200])
+
         # 3. rotation keeps it private and leaves nothing behind
         new, _ = auth.rotate_token()
         check("rotation: new token differs", new != token)

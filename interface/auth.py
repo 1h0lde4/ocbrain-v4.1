@@ -235,6 +235,90 @@ def _sddl_trustees(sddl: str) -> list[str]:
     return trustees
 
 
+def _is_already_private(sddl: str, sid: str) -> bool:
+    """True when there is nothing to repair: nothing inherited from the directory, only allow
+    entries, nobody but this user and the unexcludable principals, and this user has full control.
+    """
+    dacl = re.search(r"D:([A-Z]*)((?:\([^()]*\))+)", sddl)
+    if dacl is None or "P" not in dacl.group(1):  # P: inheritance is blocked
+        return False
+    mine = {sid} | ({"LA"} if sid.endswith("-500") else set())
+    full_control = False
+    for ace in re.findall(r"\(([^()]*)\)", dacl.group(2)):
+        fields = ace.split(";")
+        if len(fields) < 6 or fields[0] != "A":
+            return False
+        if fields[5] in mine:
+            full_control = full_control or (fields[2] == "FA" and "IO" not in fields[1])
+        elif fields[5] not in _WINDOWS_ALWAYS_ALLOWED_TRUSTEES:
+            return False
+    return full_control
+
+
+def _create_private_file_windows(path: Path, sid: str) -> int:
+    """CreateFileW with an owner-only, non-inheriting DACL; returns a writable descriptor.
+
+    The security descriptor is applied by the same call that creates the file, so there is no
+    instant at which another account can open it.
+    """
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = [("nLength", wintypes.DWORD), ("lpSecurityDescriptor", wintypes.LPVOID),
+                    ("bInheritHandle", wintypes.BOOL)]
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    convert = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    convert.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(wintypes.LPVOID), wintypes.LPVOID]
+    convert.restype = wintypes.BOOL
+    create = kernel32.CreateFileW
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(SecurityAttributes),
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    create.restype = wintypes.HANDLE
+    kernel32.LocalFree.argtypes = [wintypes.LPVOID]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    descriptor = wintypes.LPVOID()
+    # D:P = protected DACL; one entry: allow, file all access, this user.  1 = SDDL_REVISION_1
+    if not convert(f"D:P(A;;FA;;;{sid})", 1, ctypes.byref(descriptor), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        attributes = SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, False)
+        handle = create(
+            str(path),
+            0x40000000,                 # GENERIC_WRITE
+            0x00000001 | 0x00000002,    # share read and write, as open() does
+            ctypes.byref(attributes),
+            1,                          # CREATE_NEW: never reuse an existing file
+            0x00000080,                 # FILE_ATTRIBUTE_NORMAL
+            None,
+        )
+        error = ctypes.get_last_error()
+    finally:
+        kernel32.LocalFree(descriptor)
+    if handle == wintypes.HANDLE(-1).value:  # INVALID_HANDLE_VALUE
+        raise ctypes.WinError(error)  # an existing file raises FileExistsError
+    try:
+        return msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_NOINHERIT)
+    except BaseException:
+        kernel32.CloseHandle(handle)
+        raise
+
+
+def _create_private_file(path: Path) -> int:
+    """Create ``path``, which must not exist, private from its first instant.
+
+    POSIX gets that from the mode.  Windows ignores the mode, and tightening the ACL afterwards
+    is too late: the content is readable in between, and a handle opened then keeps its access.
+    """
+    if _IS_WINDOWS:
+        return _create_private_file_windows(path, _windows_current_sid())
+    return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+
+
 def _restrict_to_owner_windows(path: Path) -> None:
     """Grant the current user full control, drop inherited entries, then verify that no
     OTHER principal (Everyone, Users, Authenticated Users, another account, ...) has access.
@@ -244,6 +328,8 @@ def _restrict_to_owner_windows(path: Path) -> None:
     Raises AuthConfigError if anything else remains.
     """
     sid = _windows_current_sid()
+    if _is_already_private(_windows_acl_sddl(path), sid):
+        return  # leave it alone: /reset would re-apply the directory's inherited entries for an instant
     # /reset first: /grant:r only replaces the entry for the named SID, so an explicit entry for
     # another principal (e.g. "Everyone: read" added later) would otherwise survive.  Then drop the
     # inherited entries and grant the current user.
@@ -269,7 +355,7 @@ def _restrict_to_owner_windows(path: Path) -> None:
 def _enforce_private_mode(path: Path) -> None:
     """The token file must be private: POSIX 0600, Windows owner-only ACL."""
     if _IS_WINDOWS:
-        _restrict_to_owner_windows(path)  # idempotent; also repairs a loosened ACL
+        _restrict_to_owner_windows(path)  # verifies; repairs a loosened ACL
         return
     mode = stat.S_IMODE(path.stat().st_mode)  # follows symlinks: the mode of the real file
     if not mode & 0o077:
@@ -337,13 +423,13 @@ def _token_from_file(path: Path) -> str:
     _ensure_token_dir(path)
     token = secrets.token_urlsafe(32)
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = _create_private_file(path)
     except FileExistsError:  # lost a creation race: use the winner's token
         _enforce_private_mode(path)
         return _validate_token(path.read_text(encoding="utf-8"), f"the token file {path}")
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(token + "\n")
-    _enforce_private_mode(path)  # Windows: owner-only ACL on the new file
+    _enforce_private_mode(path)  # verify what was created; fail closed otherwise
     log.info("Generated a new API token and stored it at %s.", path)
     return token
 
@@ -385,7 +471,7 @@ def rotate_token() -> tuple[str, Path]:
     _ensure_token_dir(path)
     token = secrets.token_urlsafe(32)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    fd = _create_private_file(tmp)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(token + "\n")

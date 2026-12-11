@@ -861,7 +861,8 @@ class TestWindowsAclLogic:
     @pytest.fixture
     def win(self, monkeypatch, tmp_path):
         calls: list[list[str]] = []
-        state = {"sid": self.SID, "sddl": None, "icacls_rc": 0, "whoami": None}
+        state = {"sid": self.SID, "sddl": None, "icacls_rc": 0, "whoami": None,
+                 "initial": None, "created": [], "acl_reads": 0}
 
         def fake(args):
             calls.append(list(args))
@@ -872,24 +873,59 @@ class TestWindowsAclLogic:
 
         monkeypatch.setattr(auth, "_IS_WINDOWS", True)
         monkeypatch.setattr(auth, "_run_tool", fake)
-        monkeypatch.setattr(auth, "_windows_acl_sddl",
-                            lambda path: state["sddl"] if state["sddl"] is not None else self.DEFAULT.format(sid=state["sid"]))
+        def fake_sddl(_path):
+            state["acl_reads"] += 1
+            # "initial" is the ACL a file carries until the icacls recipe has run on it
+            if state["initial"] is not None and not any("/grant:r" in c for c in calls):
+                return state["initial"].format(sid=state["sid"])
+            return state["sddl"] if state["sddl"] is not None else self.DEFAULT.format(sid=state["sid"])
+
+        def fake_create(path, sid):
+            state["created"].append((Path(path).name, sid, Path(path).exists()))
+            return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+
+        monkeypatch.setattr(auth, "_windows_acl_sddl", fake_sddl)
+        monkeypatch.setattr(auth, "_create_private_file_windows", fake_create)
         monkeypatch.delenv(auth.ENV_TOKEN, raising=False)
         monkeypatch.setenv(auth.ENV_TOKEN_FILE, str(tmp_path / "api_token"))
         return calls, state
 
-    def test_new_file_is_restricted_to_the_current_sid(self, win):
-        calls, _ = win
+    def test_a_new_file_is_created_private_before_anything_is_written(self, win):
+        # Windows ignores the POSIX mode, and tightening the ACL after writing left the token
+        # readable in between (measured by scripts/check_token_acl_windows.py).
+        calls, state = win
         auth.load_or_create_token()
-        steps = [c[2:] for c in calls if c[0] == "icacls" and c[2:3] != ["/save"]]
-        assert steps[:3] == [["/reset"], ["/inheritance:r"], ["/grant:r", f"*{self.SID}:(F)"]]
+        assert state["created"] == [("api_token", self.SID, False)]
+        assert not [c for c in calls if c[0] == "icacls"]
 
-    def test_existing_file_is_re_restricted_on_every_load(self, win):
-        calls, _ = win
+    def test_rotation_writes_into_a_file_created_private(self, win):
+        calls, state = win
         auth.load_or_create_token()
-        n = sum(1 for c in calls if "/grant:r" in c)
+        auth.rotate_token()
+        assert state["created"][1] == (f"api_token.{os.getpid()}.tmp", self.SID, False)
+        assert not [c for c in calls if c[0] == "icacls"]
+
+    def test_an_already_private_file_is_verified_on_every_load_and_left_alone(self, win):
+        calls, state = win
+        first = auth.load_or_create_token()
+        reads = state["acl_reads"]
+        assert auth.load_or_create_token() == first
+        assert state["acl_reads"] > reads
+        # /reset would re-apply the directory's inherited entries for an instant
+        assert not [c for c in calls if c[0] == "icacls"]
+
+    @pytest.mark.parametrize("initial", [
+        "D:AI(A;ID;FA;;;SY)(A;ID;FA;;;{sid})",       # still inheriting
+        "D:PAI(A;;FA;;;{sid})(A;;FR;;;BU)",           # another principal
+        "D:PAI(D;;FA;;;WD)(A;;FA;;;{sid})",           # a deny entry
+        "D:PAI(A;;FR;;;{sid})",                       # the user lacks full control
+    ])
+    def test_a_file_that_is_not_already_private_is_restricted(self, win, initial):
+        calls, state = win
+        state["initial"] = initial
         auth.load_or_create_token()
-        assert sum(1 for c in calls if "/grant:r" in c) == n + 1
+        steps = [c[2:] for c in calls if c[0] == "icacls"]
+        assert steps == [["/reset"], ["/inheritance:r"], ["/grant:r", f"*{self.SID}:(F)"]]
 
     def test_the_default_windows_entries_are_accepted(self, win):
         auth.load_or_create_token()   # SYSTEM, Administrators, OWNER RIGHTS and the user: what a real file has
@@ -928,6 +964,7 @@ class TestWindowsAclLogic:
 
     def test_icacls_failure_fails_closed(self, win):
         _, state = win
+        state["initial"] = "D:AI(A;ID;FA;;;{sid})"
         state["icacls_rc"] = 5
         with pytest.raises(auth.AuthConfigError, match="icacls /reset exit 5"):
             auth.load_or_create_token()
