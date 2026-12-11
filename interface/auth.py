@@ -321,8 +321,9 @@ def _refuse_if_reachable(path: Path, sid: str, sddl: str) -> None:
         named = ", ".join(_WINDOWS_TRUSTEE_NAMES.get(t, t) for t in extra)
         raise AuthConfigError(
             f"API token file {path} can be reached by other principals with access: {named}. "
-            "Treat that token as exposed: it is refused, and the file is left as it is, until you "
-            "replace it with `ocbrain token --rotate`."
+            "Treat that token as exposed. It is refused while the file stays like this: replace it with "
+            "`ocbrain token --rotate` (tightening the permissions by hand does not undo a copy that "
+            "may already exist)."
         )
     if not set(trustees) & mine:
         raise AuthConfigError(
@@ -336,8 +337,9 @@ def _require_private_windows(path: Path) -> None:
 
     The test is confidentiality, not one canonical set of entries.  A file that fails it is NOT
     repaired: it may already have been copied, and securing the file would erase the only record of
-    that, so the next start would accept the same token.  It stays refused, with its permissions
-    untouched, until ``ocbrain token --rotate`` replaces it.
+    that, so the next start would accept the same token.  While the exposing entry remains it stays
+    refused, with its permissions untouched.  ``ocbrain token --rotate`` is the supported recovery;
+    tightening the ACL by hand also ends the refusal but does not invalidate a copy that may exist.
 
     The only change ever made to a file that passes is to stop it inheriting from its directory
     (``icacls /inheritance:d`` keeps the current entries).  Nothing is granted or reset, so no

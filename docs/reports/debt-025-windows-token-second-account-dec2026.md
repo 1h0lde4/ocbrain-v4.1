@@ -46,10 +46,12 @@ On `1551f8a` a loosened token was also repaired, accepted, and the API answered 
 - The only change ever made to an accepted file is `icacls /inheritance:d` when it still inherits:
   it keeps the current entries and grants nothing. `/reset` and `/grant:r` are no longer used.
 - **A token file other principals can reach is refused, not repaired:** startup fails and requests
-  get 503, the message names the principals, and the file is left exactly as found. It is accepted
-  again only after `ocbrain token --rotate`. Securing it first would erase the only record of the
-  exposure, and the next start would accept the leaked token. After rotation the old token gets 401,
-  the new one 200 (checked through the real middleware on the runner).
+  get 503, the message names the principals, and the file is left exactly as found. It is refused
+  while the exposing entry remains; `ocbrain token --rotate` is the supported recovery. Tightening
+  the ACL by hand also ends the refusal but does not invalidate a copy that may already exist.
+  Securing the file ourselves first would erase the only record of the exposure, so the next start
+  would accept the leaked token. After rotation the old token gets 401, the new one 200 (checked
+  through the real middleware on the runner).
 - An entry the SDDL parser cannot read now fails closed. A conditional entry used to hide every
   entry after it.
 - POSIX is unchanged.
@@ -68,14 +70,31 @@ If the token file was ever in a directory other accounts can read, run `ocbrain 
 after upgrading. A token file other accounts can reach is now refused at start with a message
 naming them; the same command fixes it.
 
+## What this establishes, and what it does not
+
+Established (each with runner evidence): private creation from the first instant; no second-account
+access while the file is created, loaded or rotated, including an owner-only read ACL and a private
+file that still inherits; confidential ACLs left as they are; a token file with another principal's
+allow entry is refused; rotation replaces an exposed token; the real middleware rejects the old
+token and accepts the new one.
+
+**Not established, so DEBT-025 stays open:** untrusted file ownership; attacker-controlled parent
+directories (file replacement, reparse points); detection of an ACL-only change by a running server.
+
 ## Residual limits and open questions
 
-- A running server caches the token and re-reads the file only when it changes, so an ACL loosened
-  while it runs is noticed at the next start, not per request.
-- The record of exposure is the file's own ACL. If someone tightens it by hand instead of rotating,
-  the old token is accepted again.
-- File ownership and the directory are not checked: someone who can write to the directory can
-  plant a token file, and a file's owner can always change its ACL.
+- **A running server does not notice an ACL-only change.** It reloads the token only when the file's
+  modification time, size or inode changes (`_file_signature`). Changing only the ACL changes none
+  of them, so a running server keeps accepting its cached token after the file becomes reachable.
+  A restart, or any change to the file, re-checks it.
+- **Ownership is not checked, and access masks are not inspected.** An account that can create files
+  in the token directory before OCBrain does could create a token file it knows, with an ACL naming
+  only OCBrain's user and `OWNER RIGHTS` (it is the owner, so that entry means itself). The check
+  accepts such an ACL (confirmed against the parser; not run on a Windows runner). The content of a
+  token file has been trusted once its ACL passes since before this change; the previous recipe also
+  accepted a planted file whose ACL gave the user full control (reasoned from the code, not run).
+- **Directory rights are not covered.** The probe gives the second account read access only, not the
+  rights to add or delete files, so a replaced file or a reparse point is untested.
 - **POSIX still tightens a loose mode and keeps the token**, which differs from the Windows policy.
   Owner decision; not changed here.
 - Not tested: rotation while another process holds the old file open; domain accounts; non-NTFS
