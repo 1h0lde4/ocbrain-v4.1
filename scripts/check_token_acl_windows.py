@@ -17,8 +17,10 @@ It uses stdlib + interface.auth only (no third-party install) and drives the rea
                SIDs); and that a deliberately loosened ACL (Everyone and Users: read) is
                repaired on the next load.
   establishes  (second-account probe) that a throwaway standard local user cannot open the
-               token file in a directory that WOULD otherwise let it read: after creation,
-               after repair, after rotation, and at any moment while those happen.
+               token file in a directory that WOULD otherwise let it read: after creation
+               and rotation, and at any moment while those, a load, or a load of an
+               owner-only read ACL or of a private file that still inherits, happen;
+               and that a token whose file others could reach is refused, not repaired.
   does NOT     cover a domain account, another display language, a non-NTFS volume or an
                administrator (who can take ownership); the race checks sample the timing
                (many rounds), they are not a proof over all schedules.
@@ -31,8 +33,10 @@ and exits 1.  Outside Windows it prints a notice and exits 0.
 """
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -101,6 +105,46 @@ def private(path: Path, sid: str, label: str) -> None:
     allowed = {"SY", "BA", "OW", sid} | ({"LA"} if sid.endswith("-500") else set())
     check(f"{label}: SDDL trustees are only SYSTEM/Administrators/OWNER RIGHTS/the user", set(trustees) <= allowed, f"trustees={trustees}")
     check(f"{label}: SDDL contains the current user", bool(set(trustees) & {sid, "LA"}), f"trustees={trustees}")
+
+
+def dacl_protected(sddl: str) -> bool:
+    """True when the DACL blocks inheritance from the directory."""
+    found = re.search(r"D:([A-Z]*)", sddl)
+    return bool(found and "P" in found.group(1))
+
+
+def load_refusal() -> str:
+    """The refusal message when the token is refused, "" when it is accepted."""
+    from interface import auth
+
+    try:
+        auth.load_or_create_token()
+        return ""
+    except auth.AuthConfigError as exc:
+        return str(exc)
+
+
+def api_status(token: str) -> int:
+    """The status the real authentication middleware gives a request that carries ``token``."""
+    from interface import auth
+
+    sent: list = []
+
+    async def inner(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+
+    async def receive():
+        return {"type": "http.request", "body": b""}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET",
+             "path": "/health", "raw_path": b"/health", "query_string": b"", "root_path": "",
+             "scheme": "http", "server": ("127.0.0.1", 7437), "client": ("127.0.0.1", 50000),
+             "headers": [(b"host", b"localhost:7437"), (b"authorization", f"Bearer {token}".encode())]}
+    asyncio.run(auth.ApiAuthMiddleware(inner)(scope, receive, send))
+    return sent[0]["status"]
 
 
 # -- Second-account probe -------------------------------------------------------
@@ -338,10 +382,70 @@ def second_account_checks(work: Path) -> None:
             run("icacls", str(token_file), "/grant", f"{USERS_SID}:(R)")
             outcome = other.read(token_file)
             check("control: a loosened token file IS readable by the second account", outcome == "read", outcome)
-            auth.load_or_create_token()
-            refused("after the repair")
+            before = auth._windows_acl_sddl(token_file)
+            message = load_refusal()
+            check("loosened token file: refused, naming the rotation", "rotate" in message, message[:200])
+            check("loosened token file: left as it was", auth._windows_acl_sddl(token_file) == before)
             auth.rotate_token()
             refused("after rotation")
+            check("rotation ended the refusal", load_refusal() == "")
+
+            # A confidential ACL that is not the canonical one must not be rewritten while it is
+            # loaded: /reset would hand the file the directory's inherited entries (Users: read).
+            sid = auth._windows_current_sid()
+
+            def owner_read_only() -> None:
+                run("icacls", str(token_file), "/grant:r", f"*{sid}:(R)")
+
+            owner_read_only()
+            read_only = auth._windows_acl_sddl(token_file)
+            rights = re.findall(r"\(A;[^;]*;([^;]*);;;", read_only)
+            check("setup: protected, owner-only read ACL (no full control)",
+                  dacl_protected(read_only) and rights == ["FR"], read_only.strip()[:200])
+
+            def load_read_only() -> None:
+                owner_read_only()
+                auth.load_or_create_token()
+
+            ok, detail = race_verdict(race(other, [token_file], load_read_only, RACE_ROUNDS))
+            check("owner-only read ACL: the second account never opens the token while it is loaded", ok, detail)
+            owner_read_only()
+            auth.load_or_create_token()
+            check("owner-only read ACL: a load leaves it as it was", auth._windows_acl_sddl(token_file) == read_only)
+            try:
+                auth.rotate_token()
+                check("owner-only read ACL: rotation replaces the file", True)
+            except OSError as exc:
+                check("owner-only read ACL: rotation replaces the file", False, repr(exc)[:200])
+
+            # A private file that still inherits its entries (moved in from a private folder) is
+            # confidential until something recomputes inheritance from the shared directory.
+            private_dir = work / "private"
+            private_dir.mkdir()
+            run("icacls", str(private_dir), "/inheritance:r", "/grant:r", f"*{sid}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F")
+            moved = "m" * 43
+
+            def move_in() -> None:
+                source = private_dir / "token"
+                source.write_text(moved)
+                os.replace(source, token_file)
+
+            move_in()
+            inherited = auth._windows_acl_sddl(token_file)
+            check("setup: a private file that still inherits, moved into the shared directory",
+                  not dacl_protected(inherited) and other.read(token_file) == "denied", inherited.strip()[:200])
+
+            def load_moved() -> None:
+                move_in()
+                auth.load_or_create_token()
+
+            ok, detail = race_verdict(race(other, [token_file], load_moved, RACE_ROUNDS))
+            check("private file that still inherits: the second account never opens it while it is loaded", ok, detail)
+            move_in()
+            kept = auth.load_or_create_token()
+            after = auth._windows_acl_sddl(token_file)
+            check("private file that still inherits: now protected, token kept, still private",
+                  dacl_protected(after) and kept == moved and other.read(token_file) == "denied", after.strip()[:200])
 
             def create() -> None:
                 token_file.unlink(missing_ok=True)
@@ -377,21 +481,27 @@ def main() -> int:
         # 1. a freshly created token file
         path = work / "api_token"
         os.environ.pop(auth.ENV_TOKEN, None)
+        os.environ.pop(auth.ENV_MODE, None)  # authentication required, as in production
         os.environ[auth.ENV_TOKEN_FILE] = str(path)
         token = auth.load_or_create_token()
         say("icacls listing of the new file:\n" + run("icacls", str(path)).strip())
         private(path, sid, "new file")
 
-        # 2. a loosened ACL (Everyone + Users: read) is repaired on the next load; the token is unchanged
+        # 2. a loosened ACL (Everyone + Users: read): the token is refused and the file left as it is
+        #    until the token is rotated (fixing the ACL would erase the only record of the exposure)
         run("icacls", str(path), "/grant", "*S-1-1-0:(R)", "*S-1-5-32-545:(R)")
         loosened = [p.lower() for p in principals(path)]
         check("precondition: the ACL really was loosened (Everyone and Users present)",
               "everyone" in loosened and "builtin\\users" in loosened, f"listing={loosened}")
+        exposed_acl = auth._windows_acl_sddl(path)
+        for attempt in ("load", "load after a restart"):
+            auth.reset_cache_for_tests()
+            message = load_refusal()
+            check(f"exposed token: refused on {attempt}, naming the rotation", "rotate" in message, message[:200])
+        check("exposed token: its permissions are left as they were", auth._windows_acl_sddl(path) == exposed_acl)
         auth.reset_cache_for_tests()
-        again = auth.load_or_create_token()
-        say("after repair:\n" + run("icacls", str(path)).strip())
-        private(path, sid, "after repair")
-        check("token unchanged by the repair", again == token)
+        status = api_status(token)
+        check("exposed token: the API refuses even the leaked token itself (503)", status == 503, f"status {status}")
 
         # the lost-creation-race path relies on this error from the real CreateFileW call
         label = "creating over an existing token file raises FileExistsError"
@@ -408,6 +518,11 @@ def main() -> int:
         check("rotation: new token differs", new != token)
         private(path, sid, "after rotation")
         check("rotation: no temp files left", [p.name for p in work.iterdir()] == ["api_token"], str([p.name for p in work.iterdir()]))
+        auth.reset_cache_for_tests()
+        check("rotation ends the refusal: the new token loads", auth.load_or_create_token() == new)
+        old_status, new_status = api_status(token), api_status(new)
+        check("rotation: the old token is rejected (401)", old_status == 401, f"status {old_status}")
+        check("rotation: the new token is accepted (200)", new_status == 200, f"status {new_status}")
 
         # 4. the frozen-build default location (per-user LOCALAPPDATA directory)
         os.environ.pop(auth.ENV_TOKEN_FILE, None)

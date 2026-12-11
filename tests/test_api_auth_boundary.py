@@ -862,7 +862,7 @@ class TestWindowsAclLogic:
     def win(self, monkeypatch, tmp_path):
         calls: list[list[str]] = []
         state = {"sid": self.SID, "sddl": None, "icacls_rc": 0, "whoami": None,
-                 "initial": None, "created": [], "acl_reads": 0}
+                 "initial": None, "exposed": None, "created": [], "acl_reads": 0}
 
         def fake(args):
             calls.append(list(args))
@@ -873,11 +873,14 @@ class TestWindowsAclLogic:
 
         monkeypatch.setattr(auth, "_IS_WINDOWS", True)
         monkeypatch.setattr(auth, "_run_tool", fake)
-        def fake_sddl(_path):
+        def fake_sddl(path):
             state["acl_reads"] += 1
-            # "initial" is the ACL a file carries until the icacls recipe has run on it
-            if state["initial"] is not None and not any("/grant:r" in c for c in calls):
+            # "initial": the ACL a file carries until icacls has changed it
+            if state["initial"] is not None and not any(c[0] == "icacls" for c in calls):
                 return state["initial"].format(sid=state["sid"])
+            # "exposed": (token value, ACL) -- the ACL of that one token file; a rotated file is private
+            if state["exposed"] and Path(path).read_text().strip() == state["exposed"][0]:
+                return state["exposed"][1].format(sid=state["sid"])
             return state["sddl"] if state["sddl"] is not None else self.DEFAULT.format(sid=state["sid"])
 
         def fake_create(path, sid):
@@ -914,18 +917,71 @@ class TestWindowsAclLogic:
         # /reset would re-apply the directory's inherited entries for an instant
         assert not [c for c in calls if c[0] == "icacls"]
 
-    @pytest.mark.parametrize("initial", [
-        "D:AI(A;ID;FA;;;SY)(A;ID;FA;;;{sid})",       # still inheriting
-        "D:PAI(A;;FA;;;{sid})(A;;FR;;;BU)",           # another principal
-        "D:PAI(D;;FA;;;WD)(A;;FA;;;{sid})",           # a deny entry
-        "D:PAI(A;;FR;;;{sid})",                       # the user lacks full control
+    @pytest.mark.parametrize("acl", [
+        "D:PAI(A;;FR;;;{sid})",                                  # owner-only, read: confidential
+        "D:PAI(A;;FRFW;;;{sid})(A;;FA;;;SY)",                    # owner-only, no full control
+        "D:PAI(A;;FA;;;{sid})(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;OW)",
+        "D:PAI(D;;FA;;;WD)(A;;FA;;;{sid})",                      # a deny entry grants nothing
     ])
-    def test_a_file_that_is_not_already_private_is_restricted(self, win, initial):
+    def test_a_confidential_acl_is_never_rewritten(self, win, acl):
+        # Not being the canonical entry is not a reason to touch it: /reset hands the file the
+        # directory's inherited entries until the next command removes them.
         calls, state = win
-        state["initial"] = initial
+        state["initial"] = acl
         auth.load_or_create_token()
-        steps = [c[2:] for c in calls if c[0] == "icacls"]
-        assert steps == [["/reset"], ["/inheritance:r"], ["/grant:r", f"*{self.SID}:(F)"]]
+        assert not [c for c in calls if c[0] == "icacls"]
+
+    def test_a_private_file_that_still_inherits_only_stops_inheriting(self, win):
+        calls, state = win
+        state["initial"] = "D:AI(A;ID;FA;;;SY)(A;ID;FA;;;{sid})"
+        auth.load_or_create_token()
+        # one command that keeps the current entries: nothing is ever granted, so nothing is exposed
+        assert [c[1:] for c in calls if c[0] == "icacls"] == [[str(auth.token_path()), "/inheritance:d"]]
+
+    @pytest.mark.parametrize("extra", [
+        "(A;;FR;;;BU)", "(A;;FA;;;WD)", "(A;;FW;;;AU)",           # read, everything, write only
+        "(A;ID;FR;;;BU)",                                          # inherited from the directory
+    ])
+    def test_a_file_other_principals_can_reach_is_refused_and_never_repaired(self, win, extra):
+        calls, state = win
+        state["initial"] = "D:PAI(A;;FA;;;{sid})" + extra
+        with pytest.raises(auth.AuthConfigError, match="other principals") as exc:
+            auth.load_or_create_token()
+        assert "ocbrain token --rotate" in str(exc.value)
+        # securing it would erase the only record that it was exposed: the next start would accept it
+        assert not [c for c in calls if c[0] == "icacls"]
+
+    def test_the_refusal_survives_a_restart_and_ends_only_with_a_rotation(self, win):
+        calls, state = win
+        old = auth.load_or_create_token()
+        state["exposed"] = (old, "D:PAI(A;;FA;;;{sid})(A;;FR;;;BU)")
+        for _ in range(2):                                      # the second one is a restart
+            auth.reset_cache_for_tests()
+            with pytest.raises(auth.AuthConfigError, match="rotate"):
+                auth.load_or_create_token()
+        new, _ = auth.rotate_token()
+        assert new != old and auth.load_or_create_token() == new
+        assert not [c for c in calls if c[0] == "icacls"]
+
+    def test_after_exposure_the_old_token_stays_refused_and_is_rejected_after_rotation(self, win, monkeypatch, events):
+        calls, state = win
+        async def inner(scope, receive, send):
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+        guarded = auth.ApiAuthMiddleware(inner)
+        monkeypatch.delenv(auth.ENV_MODE, raising=False)
+        auth.reset_cache_for_tests()
+        old = auth.load_or_create_token()
+        assert call(guarded, "GET", "/health", bearer(old))[0] == 200
+        state["exposed"] = (old, "D:PAI(A;;FA;;;{sid})(A;;FR;;;BU)")
+        auth.reset_cache_for_tests()
+        assert call(guarded, "GET", "/health", bearer(old))[0] == 503   # even the leaked token itself
+        new, _ = auth.rotate_token()
+        auth.reset_cache_for_tests()
+        assert call(guarded, "GET", "/health", bearer(old))[0] == 401
+        assert call(guarded, "GET", "/health", bearer(new))[0] == 200
+        assert not [c for c in calls if c[0] == "icacls"]      # nothing was ever rewritten
+        auth.reset_cache_for_tests()
 
     def test_the_default_windows_entries_are_accepted(self, win):
         auth.load_or_create_token()   # SYSTEM, Administrators, OWNER RIGHTS and the user: what a real file has
@@ -966,7 +1022,7 @@ class TestWindowsAclLogic:
         _, state = win
         state["initial"] = "D:AI(A;ID;FA;;;{sid})"
         state["icacls_rc"] = 5
-        with pytest.raises(auth.AuthConfigError, match="icacls /reset exit 5"):
+        with pytest.raises(auth.AuthConfigError, match="icacls /inheritance:d exit 5"):
             auth.load_or_create_token()
 
     def test_unparseable_whoami_fails_closed(self, win):
@@ -979,6 +1035,13 @@ class TestWindowsAclLogic:
         _, state = win
         state["sddl"] = "nothing useful here"
         with pytest.raises(auth.AuthConfigError, match="DACL"):
+            auth.load_or_create_token()
+
+    def test_an_entry_the_parser_cannot_read_fails_closed(self, win):
+        # a conditional entry nests parentheses; everything after it used to be dropped silently
+        _, state = win
+        state["sddl"] = f"D:PAI(A;;FA;;;{self.SID})(XA;;FR;;;BU;(@User.x == 1))(A;;FR;;;WD)"
+        with pytest.raises(auth.AuthConfigError, match="parse"):
             auth.load_or_create_token()
 
     def test_sddl_parsing_reads_only_allow_entries_and_the_dacl(self):
