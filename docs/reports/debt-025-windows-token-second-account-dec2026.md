@@ -8,47 +8,77 @@ claiming cross-account isolation. **DEBT-025 stays open.**
 `scripts/check_token_acl_windows.py`, run by the `token-acl-windows` CI job, creates a throwaway
 standard local user, impersonates it and deletes it afterwards. The token is placed in a directory
 whose files `BUILTIN\Users` may read unless the product prevents it. The second account tries to
-open the file after creation, repair and rotation, and in a tight loop while creation, loading and
-rotation run (25 rounds each). Controls: the account is not an administrator, it can read an
-unprotected file and a deliberately loosened token there, the loop detects a readable file, and
-only an access refusal counts as "denied".
+open the file in a tight loop while the product creates, loads and rotates it (25 rounds each),
+while it loads an owner-only read ACL, and while it loads a private file that still inherits its
+entries. Controls: the account is not an administrator, it can read an unprotected file and a
+deliberately loosened token there, the loop detects a readable file, and only an access refusal
+counts as "denied". The real authentication middleware is also driven with the old and new token.
 
-## Finding
+## Findings
 
-Every end state was private. While the product was working, it was not.
+1. **Exposure window.** Every end state was private, but while the token was created, loaded or
+   rotated, a standard second account opened and read it. Windows ignores the `0600` mode, the token
+   was written before the ACL was restricted, and `icacls /reset` re-applied the directory's
+   inherited entries on every load.
+2. **The first fix (PR #133, `f212639`) covered only the canonical ACL.** It left a file alone only
+   if it had one exact ACL (user with full control, protected). Any other ACL went through `/reset`
+   again, including an owner-only *read* ACL and a private file that still inherited its entries,
+   so the same window reopened (review of #133; confirmed on the runner).
+3. **An exposed token was repaired and kept.** A file that other accounts could read was restricted
+   again and the same token stayed valid, although those accounts may have copied it.
 
-| Operation (25 rounds) | Before, `d85f862`: opened / token read | After, `a0d3a1d`: opened / token read / refused |
+| Second account, while the product… | before: opened / token read | after (`408c9c5`): opened / read / refused |
 |---|---|---|
-| creation | 7491 / 7487 | 0 / 0 / 27115 |
-| load of an existing token | 2091 / 2091 | 0 / 0 / 27034 |
-| rotation | 5172 / 5172 | 0 / 0 / 31160 |
+| creates the file | 7491 / 7487 (`d85f862`) | 0 / 0 / 36284 |
+| loads an existing file | 2091 / 2091 (`d85f862`) | 0 / 0 / 37007 |
+| rotates it | 5172 / 5172 (`d85f862`) | 0 / 0 / 39883 |
+| loads an owner-only read ACL | 3916 / 3916 (`1551f8a`, code of `f212639`) | 0 / 0 / 46741 |
+| loads a private file that still inherits | 3922 / 3922 (`1551f8a`, code of `f212639`) | 0 / 0 / 59134 |
 
-Causes: Windows ignores the `0600` mode, and the token was written before the ACL was restricted;
-on every load, `icacls /reset` re-applied the directory's inherited entries until
-`/inheritance:r` removed them.
+On `1551f8a` a loosened token was also repaired, accepted, and the API answered 200 to it.
 
-**Who was exposed:** Windows installs whose token file is in a directory other local accounts can
-read (reachable with `OCBRAIN_API_TOKEN_FILE`, or a source checkout in such a directory).
-POSIX creation already used mode `0600` and is unchanged.
+## Behaviour now
 
-## Change
+- New token and rotation temp files are created by `CreateFileW` with an owner-only, non-inheriting
+  DACL, so no other account can open them at any instant.
+- **Confidentiality is the test, not one canonical ACL.** A file is accepted if no principal other
+  than the user, SYSTEM, Administrators and OWNER RIGHTS has an allow entry. Full control is not required.
+- The only change ever made to an accepted file is `icacls /inheritance:d` when it still inherits:
+  it keeps the current entries and grants nothing. `/reset` and `/grant:r` are no longer used.
+- **A token file other principals can reach is refused, not repaired:** startup fails and requests
+  get 503, the message names the principals, and the file is left exactly as found. It is accepted
+  again only after `ocbrain token --rotate`. Securing it first would erase the only record of the
+  exposure, and the next start would accept the leaked token. After rotation the old token gets 401,
+  the new one 200 (checked through the real middleware on the runner).
+- An entry the SDDL parser cannot read now fails closed. A conditional entry used to hide every
+  entry after it.
+- POSIX is unchanged.
 
-- New token files and rotation temp files are created by `CreateFileW` with a protected
-  (non-inheriting), owner-only DACL.
-- The accepted `/reset`, `/inheritance:r`, `/grant:r (F)` recipe is unchanged but runs only on a
-  file that is not already private. Every load still verifies the ACL and fails closed.
-- This replaces "restricted again on every load" with "verified on every load".
+## Supersedes
+
+Row A12 of `api-exposure-and-auth-boundary-oct2026.md` (the `/reset`, `/inheritance:r`, `/grant:r`
+recipe on create, load and rotate, and "a loosened ACL is restored") and the wording around it.
+That report is also edited by #112 and #118, so it is reconciled after they merge, not here.
+Its observation that a new file carries explicit SYSTEM, Administrators and OWNER RIGHTS entries
+still holds, and is why those three are allowed.
 
 ## For existing installs
 
 If the token file was ever in a directory other accounts can read, run `ocbrain token --rotate`
-after upgrading: the earlier code could not keep it from being read.
+after upgrading. A token file other accounts can reach is now refused at start with a message
+naming them; the same command fixes it.
 
-## Residual limits
+## Residual limits and open questions
 
-- Repairing a file someone has loosened still runs `/reset`, which applies the directory's inherited
-  entries for an instant. That file was already exposed; whether a repair should also rotate the
-  token is an open policy question.
-- Not tested: domain accounts, non-NTFS volumes, a non-English Windows, and the frozen-build
-  default location with a second account. Administrators can always take ownership.
-- The loop checks sample timing over many rounds; they are not a proof over all schedules.
+- A running server caches the token and re-reads the file only when it changes, so an ACL loosened
+  while it runs is noticed at the next start, not per request.
+- The record of exposure is the file's own ACL. If someone tightens it by hand instead of rotating,
+  the old token is accepted again.
+- File ownership and the directory are not checked: someone who can write to the directory can
+  plant a token file, and a file's owner can always change its ACL.
+- **POSIX still tightens a loose mode and keeps the token**, which differs from the Windows policy.
+  Owner decision; not changed here.
+- Not tested: rotation while another process holds the old file open; domain accounts; non-NTFS
+  volumes; a non-English Windows; the frozen-build default location with a second account.
+  Administrators can always take ownership.
+- The race checks sample timing over many rounds; they are not a proof over all schedules.
