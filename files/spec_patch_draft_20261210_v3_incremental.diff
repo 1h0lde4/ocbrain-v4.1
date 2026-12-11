@@ -1,0 +1,49 @@
+--- a/docs/architecture/sandbox-network-isolation-master-specification.md
++++ b/docs/architecture/sandbox-network-isolation-master-specification.md
+@@ -178,7 +178,7 @@
+ 
+ ## 12. `NamespaceBackend` (ruling D4)
+ 
+-- **Current evidence.** A sandbox run with `allowed_hosts` reached a `0.0.0.0` host listener through its gateway `10.200.0.1`; a loopback listener refused (F24; observed once, one host, the backend otherwise unaudited). It advertises `NETWORK_ALLOWLIST` on `main`.
++- **Current evidence.** A sandbox run with `allowed_hosts` reached a `0.0.0.0` host listener through its gateway `10.200.0.1`; a loopback listener refused (F24; observed once, one host, the backend otherwise unaudited). The `NamespaceBackend` of the base branch advertises `NETWORK_ALLOWLIST`; `main`'s own `namespace_backend.py` does not (it is deny-all and its admission gate rejects `allowed_hosts`), so "on `main`" in this section and in DEBT-040 is read as the base branch's backend (OD-14).
+ - **The distinction the ruling requires.** Two different statements are kept apart everywhere: **advertised** (the backend lists the capability) and **contract-verified** (the shared conformance suite, `tests/core/sandbox/test_network_isolation_contract.py`, passes for that backend on a provisioned host). The contract-verified status is recorded per backend in the reconciliation document and evidenced by the suite; it is not a new public enum value (the addendum allows new `SandboxCapability` values only with a demonstrated cross-backend need, and none is needed to express this).
+ - **Process.** B04 runs the shared conformance cases against `NamespaceBackend` with strict expected-failure markers that name DEBT-040, so CI stays green while the gap is open and the marker fails the build the moment the gap closes without the marker being removed. Whether the remediation is the same pattern (a prefix-keyed rule on the host veth, by analogy; NOT TESTED) or a withdrawal of the claim from `NamespaceBackend` is **decision gate DG-2**, after B04. Withdrawing the claim changes behavior on `main` (admission would reject `allowed_hosts` requests) and reopens the DEBT-023 closure, so it is a user decision, not an engineering default.
+ - **Non-blocking.** The ruling says the F6 exposure "need not automatically block unrelated redesign work": batches for `DockerBackend` do not wait for DG-2.
+@@ -347,17 +347,17 @@
+ 
+ | Item | Content |
+ |---|---|
+-| Baseline | B01 merged on the base branch; `main`'s `namespace_backend.py` |
++| Baseline | B01 merged on the base branch; the base branch's `namespace_backend.py`, `admission.py` and `_net_proxy.py`, recorded by blob id (OD-14); not `main`'s `namespace_backend.py` |
+ | Purpose | Establish, by the shared suite, what `NamespaceBackend` does under the contract (ruling D4) |
+ | Dependencies | B01 |
+ | Scope | TC-17: parametrize B01's cases over `NamespaceBackend` with strict expected-failure markers naming DEBT-040; a findings section in the reconciliation document; the F24 probe turned into a committed case |
+ | Out of scope | Any change to `namespace_backend.py`; deciding remediation or withdrawal |
+ | Files | the suite from B01; the reconciliation document |
+-| Requirements | Cases skip with a reason when namespaces or `ip netns` are unavailable (as `test_allowed_hosts.py` does) |
++| Requirements | Cases skip with a reason when namespaces or `ip netns` are unavailable (as `test_allowed_hosts.py` does); a skip is not an acceptable B04 result, so the acceptance run is made on a host that satisfies the preflight (OD-15) |
+ | Tests | TC-17 |
+ | Acceptance | The F6 case fails for the documented reason and is marked strict; the sibling case is evaluated and its result recorded (not yet known, since `NamespaceBackend` allocates a distinct /30 per sandbox, which may already prevent it) |
+ | Invariants | INV-5 |
+-| Risks | The existing `test_allowed_hosts.py` has an environment gate; where it skips in CI the evidence is local |
++| Risks | The existing `test_allowed_hosts.py` has an environment gate, which includes a writable cgroup v1 memory controller; where it skips in CI the evidence is local, from a disposable host (OD-15) |
+ | Evidence | Run output |
+ | Resulting state | A recorded, tested picture of `NamespaceBackend`'s status; input to DG-2 |
+ | Eligible next | DG-2 |
+@@ -601,6 +601,8 @@
+ | OD-11 | **DECIDED (user, 2026-12-05): DG-1(a).** T-FW proceeds to P2. The decision text, the inputs and the recorded limits are under DG-1 in section 16 | Section 16 (DG-1); section 20 |
+ | OD-12 | **RULED (user, 2026-12-06: T-A1; extended to the whole chain by the user's answer of 2026-12-08).** The Track A packets (B10 to B13, B21, B22) are cut from the head of PR #86, so that B03 and the CI-remediation group are in each packet's ancestry, and each packet is stacked on the one before it (B11 on B10, B12 on B11, B13 on B12, B21 on B13, B22 on B21). The baseline wording "merged" in the B10, B11, B12, B13, B21 and B22 rows is read as "present in the packet's ancestry" until PR #86 and the packets are integrated. This is a recorded deviation from that wording. It does not merge PR #86 or any packet, and PR #86 stays DO NOT MERGE until the integration is complete (user disposition, 2026-11-26) | B10 to B13; B21; B22; section 16 |
+ | OD-13 | **RULED (user, 2026-12-08).** Batch B22 may change `handoff.md` at the repository root, for B22 only. Section 15's allowed list is unchanged for every other batch and `handoff.md` is not added to it. Any other root file, or `handoff.md` in any other batch, needs a fresh ruling under OD-7 | B22; section 15 |
++| OD-14 | **PROPOSED (drafted 2026-12-10 at the owner's request; not yet ruled. The owner replaces this word with RULED and the date.)** B04 audits the `NamespaceBackend` of the base branch: `core/sandbox/backends/namespace_backend.py` (git blob `533e86d30b841fa7a17a10c5f5b93d6007de70c6`), `core/sandbox/admission.py` (blob `cf704293cc2c0df9325d9436aa2b96462e8c0658`) and `core/sandbox/backends/_net_proxy.py` (blob `c603deaa8ac6e79bdffb7d6799416f300ae96df6`), as at `b01-base` `e2266603cf215c301af4a6b47124b44730d41f0f`. The B04 branch is cut from the base branch, and the evidence records the three blob ids actually under test; if they differ from these, the difference is reported before the run is used. "`main`'s `namespace_backend.py`" in B04's Baseline row and "on `main`" in section 12 are read accordingly: `main`'s own file (blob `b058fd7fc3a55321a55e835f1416a63cf6ca437d`) is deny-all and its admission gate rejects `allowed_hosts`, so it cannot exhibit F6. B04's findings section records the three blob ids and this provenance. B04 does not edit `KNOWN_ISSUES.md` (OD-7) | B04; section 12 |
++| OD-15 | **PROPOSED (drafted 2026-12-10 at the owner's request; not yet ruled. The owner replaces this word with RULED and the date.)** B04's gated run is made once on a disposable host that satisfies B04's preflight (a writable cgroup v1 memory controller, root, `unshare`, and `ip` from iproute2), recorded under OD-6 as local evidence; the host is created for the run and removed after it. A skip is not an acceptable B04 result. Hosted CI, which skips these cases, is recorded as a limit and not as evidence. Making `NamespaceBackend` run on a cgroup v2-only host is not part of B04 (it needs a change to `namespace_backend.py`, which B04 forbids); it is a separate scope, decided with DG-2. This ruling does not start B04 and does not authorize a host | B04; section 14 |
+ 
+ **Second review of the specification (October 4 2026) and its dispositions.** The reviewer read the earlier PROPOSED text; the dispositions are against the current text.
+ 
+@@ -617,6 +619,7 @@
+ **Still open (user decisions, not pre-decided here):**
+ - **B00's merge decisions** for PRs #48, #49 and #50, and the choice of the implementation base branch (section 16, B00). Each merge needs its own explicit instruction.
+ - **DG-2** (after B04). DG-1 was decided on 2026-12-05 (OD-11).
++- **OD-14 and OD-15** (proposed 2026-12-10): B04's baseline and its evidence route await a ruling.
+ 
+ ## 20. What this specification does not claim
+ 

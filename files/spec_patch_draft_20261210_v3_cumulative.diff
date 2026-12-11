@@ -1,0 +1,132 @@
+--- a/docs/architecture/sandbox-network-isolation-master-specification.md
++++ b/docs/architecture/sandbox-network-isolation-master-specification.md
+@@ -3,7 +3,7 @@
+ `DEBT-039 + F6 → C2 → NETWORK_ALLOWLIST → A1`
+ 
+ - **Date:** October 3 2026
+-- **Status:** **ACCEPTED as the baseline specification of the workstream `sandbox-network-isolation`** (user ruling OD-1, October 4 2026, after one editorial correction: the claim that port 3128 is "less common" was removed). **Decision gates DG-1 (mechanism) and DG-2 (`NamespaceBackend`) are preserved and not pre-decided.** This is a specification, not an implementation: nothing here is IMPLEMENTED or VERIFIED by it. **No repository code, test, capability or contract was changed**; the branch adds this file only.
++- **Status:** **ACCEPTED as the baseline specification of the workstream `sandbox-network-isolation`** (user ruling OD-1, October 4 2026, after one editorial correction: the claim that port 3128 is "less common" was removed). **Decision gate DG-1 (mechanism) was decided by the user on 2026-12-05, outcome (a) (OD-11); decision gate DG-2 (`NamespaceBackend`) is preserved and not pre-decided.** This is a specification, not an implementation: nothing here is IMPLEMENTED or VERIFIED by it. **No repository code, test, capability or contract was changed**; the branch adds this file only.
+ - **Rulings of October 4 2026 (OD-1 to OD-9):** recorded in section 19 and applied where they change the text below (port, canary image, provisioning path, capacity, evidence protocol, file boundary, DEBT-041 schedule, firewall-manager scope, TC-04 fixture).
+ - **Base:** `study/b3-host-firewall-supplement` at `34f4b38`, which sits on `study/sandbox-network-redesign` (`ee525d9`) and `sandbox-fabric` (`1b829fc`). Branch: `spec/sandbox-network-isolation-master`.
+ - **Authority order for this document:** the user's rulings (section 2; they interpret and do not amend the frozen base prompt, addendum and checklist, which are not modified), then those frozen documents, then the two studies (`docs/architecture/sandbox-network-redesign-study.md`, `docs/architecture/sandbox-b3-host-firewall-supplement-study.md`; findings F1 to F28), over this specification.
+@@ -178,7 +178,7 @@
+ 
+ ## 12. `NamespaceBackend` (ruling D4)
+ 
+-- **Current evidence.** A sandbox run with `allowed_hosts` reached a `0.0.0.0` host listener through its gateway `10.200.0.1`; a loopback listener refused (F24; observed once, one host, the backend otherwise unaudited). It advertises `NETWORK_ALLOWLIST` on `main`.
++- **Current evidence.** A sandbox run with `allowed_hosts` reached a `0.0.0.0` host listener through its gateway `10.200.0.1`; a loopback listener refused (F24; observed once, one host, the backend otherwise unaudited). The `NamespaceBackend` of the base branch advertises `NETWORK_ALLOWLIST`; `main`'s own `namespace_backend.py` does not (it is deny-all and its admission gate rejects `allowed_hosts`), so "on `main`" in this section and in DEBT-040 is read as the base branch's backend (OD-14).
+ - **The distinction the ruling requires.** Two different statements are kept apart everywhere: **advertised** (the backend lists the capability) and **contract-verified** (the shared conformance suite, `tests/core/sandbox/test_network_isolation_contract.py`, passes for that backend on a provisioned host). The contract-verified status is recorded per backend in the reconciliation document and evidenced by the suite; it is not a new public enum value (the addendum allows new `SandboxCapability` values only with a demonstrated cross-backend need, and none is needed to express this).
+ - **Process.** B04 runs the shared conformance cases against `NamespaceBackend` with strict expected-failure markers that name DEBT-040, so CI stays green while the gap is open and the marker fails the build the moment the gap closes without the marker being removed. Whether the remediation is the same pattern (a prefix-keyed rule on the host veth, by analogy; NOT TESTED) or a withdrawal of the claim from `NamespaceBackend` is **decision gate DG-2**, after B04. Withdrawing the claim changes behavior on `main` (admission would reject `allowed_hosts` requests) and reopens the DEBT-023 closure, so it is a user decision, not an engineering default.
+ - **Non-blocking.** The ruling says the F6 exposure "need not automatically block unrelated redesign work": batches for `DockerBackend` do not wait for DG-2.
+@@ -347,17 +347,17 @@
+ 
+ | Item | Content |
+ |---|---|
+-| Baseline | B01 merged on the base branch; `main`'s `namespace_backend.py` |
++| Baseline | B01 merged on the base branch; the base branch's `namespace_backend.py`, `admission.py` and `_net_proxy.py`, recorded by blob id (OD-14); not `main`'s `namespace_backend.py` |
+ | Purpose | Establish, by the shared suite, what `NamespaceBackend` does under the contract (ruling D4) |
+ | Dependencies | B01 |
+ | Scope | TC-17: parametrize B01's cases over `NamespaceBackend` with strict expected-failure markers naming DEBT-040; a findings section in the reconciliation document; the F24 probe turned into a committed case |
+ | Out of scope | Any change to `namespace_backend.py`; deciding remediation or withdrawal |
+ | Files | the suite from B01; the reconciliation document |
+-| Requirements | Cases skip with a reason when namespaces or `ip netns` are unavailable (as `test_allowed_hosts.py` does) |
++| Requirements | Cases skip with a reason when namespaces or `ip netns` are unavailable (as `test_allowed_hosts.py` does); a skip is not an acceptable B04 result, so the acceptance run is made on a host that satisfies the preflight (OD-15) |
+ | Tests | TC-17 |
+ | Acceptance | The F6 case fails for the documented reason and is marked strict; the sibling case is evaluated and its result recorded (not yet known, since `NamespaceBackend` allocates a distinct /30 per sandbox, which may already prevent it) |
+ | Invariants | INV-5 |
+-| Risks | The existing `test_allowed_hosts.py` has an environment gate; where it skips in CI the evidence is local |
++| Risks | The existing `test_allowed_hosts.py` has an environment gate, which includes a writable cgroup v1 memory controller; where it skips in CI the evidence is local, from a disposable host (OD-15) |
+ | Evidence | Run output |
+ | Resulting state | A recorded, tested picture of `NamespaceBackend`'s status; input to DG-2 |
+ | Eligible next | DG-2 |
+@@ -385,6 +385,8 @@
+ 
+ Inputs: the B3 study, this specification, B05, B01. Outcomes: (a) T-FW proceeds to P2; (b) H2 is selected and a supplement specification replaces sections 4, 7, 10 before P2; (c) a hybrid is specified. Criteria to apply: privilege and provisioning burden; lifecycle risk under D10/D11; IPv4/IPv6 behavior; complexity; evidence strength. Nothing in P2 starts before this decision.
+ 
++**Decision (user, 2026-12-05): outcome (a), T-FW proceeds to P2** (OD-11). Inputs used: the B3 study, this specification, B01 and the B05 comparative study (`docs/architecture/sandbox-b05-h2-comparative-study.md`), whose marks are P1 VERIFIED, P2 VERIFIED negative, P3 OPEN, L3 OPEN, C3 VERIFIED present and I2 UNVERIFIED; that study selects nothing. Recorded limits of the decision: the T-FW results are those of the B3 study and were not re-run in B05, while H2 was probed and failed on two rows (P2 negative, C3 present); P3 stays OPEN; the decision selects a mechanism and verifies nothing. It does not start P2, which still needs a provisioned host and the user's separate authorization.
++
+ #### DG-2. `NamespaceBackend` disposition (user decision)
+ 
+ Inputs: B04. Outcomes: (a) remediate to the isolation contract (B30); (b) withdraw `NETWORK_ALLOWLIST` from `NamespaceBackend` and reopen DEBT-023, as a deliberate behavior change on `main`; (c) leave advertised-but-unproven with DEBT-040 open and the strict markers in place, as an explicit, time-limited exception. DG-2 does not gate `DockerBackend` work.
+@@ -395,7 +397,7 @@
+ 
+ | Item | Content |
+ |---|---|
+-| Baseline | DG-1(a); B03 merged |
++| Baseline | DG-1(a); B03 merged (read as present in the packet's ancestry, OD-12) |
+ | Purpose | Make the host rules a reviewed, idempotent, removable, verifiable artifact outside the controller |
+ | Dependencies | DG-1, B03 |
+ | Scope | Install, verify and remove modes for the two rules of section 4.1 (or a re-verified chain form); the `PORT` constant and the interface prefix as the single shared source; the evidence record format; documentation of the privilege, of the nf_tables variant tested, and of the untested items (legacy iptables, firewall managers, reboot persistence) |
+@@ -414,7 +416,7 @@
+ 
+ | Item | Content |
+ |---|---|
+-| Baseline | B10 merged; B03 merged |
++| Baseline | B10 merged; B03 merged (each read as present in the packet's ancestry, OD-12) |
+ | Purpose | Replace the shared network with per-sandbox networks and bring them under D10 and D11 |
+ | Dependencies | B10, B03 |
+ | Scope | Network creation with the options of section 4.1, labels and naming; topology validation; unwind and `destroy()` extended; the start-up reaper; the capacity limiter wired in; the IPv6 guard wired in; the shared network no longer used (DEC-4) |
+@@ -433,7 +435,7 @@
+ 
+ | Item | Content |
+ |---|---|
+-| Baseline | B11 merged |
++| Baseline | B11 merged (read as present in the packet's ancestry, OD-12) |
+ | Purpose | Make enforcement verified at every create and make absent enforcement a refusal |
+ | Dependencies | B11 |
+ | Scope | `AllowlistProxy.start(PORT)` on the sandbox's own gateway; the canary of section 7 (a pre-provisioned, immutable-digest-pinned image that is never pulled during `create()`, positive and negative controls on every create, a time bound; the digest is fixed here after verification against the repository and host); refusal paths; structured logging of each decision; canary re-run policy |
+@@ -452,7 +454,7 @@
+ 
+ | Item | Content |
+ |---|---|
+-| Baseline | B12 merged |
++| Baseline | B12 merged (read as present in the packet's ancestry, OD-12) |
+ | Purpose | Flip the red gates and record C2 with evidence |
+ | Dependencies | B12 |
+ | Scope | Remove the strict expected-failure markers from the `DockerBackend` cases of B01; run G1, G3, G4, G5, G6 on a provisioned host; record the host fingerprint and results in the reconciliation document; mark C2 PASS for `DockerBackend`; update the matrix; separately, a `KNOWN_ISSUES.md` PR from `main` closing DEBT-039 and, for `DockerBackend`, DEBT-040 |
+@@ -492,7 +494,7 @@
+ 
+ | Item | Content |
+ |---|---|
+-| Baseline | B02 and B13 merged |
++| Baseline | B02 and B13 merged (B02 is merged on `b01-base`; B13 is read as present in the packet's ancestry, OD-12) |
+ | Purpose | Restore the claim, and with it close A1 |
+ | Dependencies | B02, B13 |
+ | Scope | `NETWORK_ALLOWLIST` added to `DockerBackend._CAPS` (9 of 12) in the same change as the A1 evidence; TC-18 and TC-19; the matrix updated: C2 PASS, A1 PASS |
+@@ -511,7 +513,7 @@
+ 
+ | Item | Content |
+ |---|---|
+-| Baseline | B21 merged |
++| Baseline | B21 merged (read as present in the packet's ancestry, OD-12) |
+ | Purpose | Record what changed and what did not |
+ | Dependencies | B21 |
+ | Scope | A reconciliation subsection stating the new matrix; `sandbox-fabric` remains explicitly incomplete because A9, C3 and D9 are open; the `KNOWN_ISSUES.md` updates for DEBT-021 by its own PR; a refreshed `handoff.md` |
+@@ -595,6 +597,12 @@
+ | OD-7 | **RATIFIED.** `contracts.py`, `admission.py`, `_net_proxy.py` and the frozen documents stay untouched. Allowed: the listed backend and network module, sandbox tests, the provisioning artifact, architecture documents, and `KNOWN_ISSUES.md` only through its own PR. Workstream name: `sandbox-network-isolation`. Anything outside needs a fresh ruling | Section 15 |
+ | OD-8 | **Not on the critical path.** DEBT-041 is defense in depth, scheduled after B13 and B21. The proof deliberately tests with `NET_RAW` present so that F28 stays a meaningful regression; the test fixture grants `NET_RAW` explicitly | Section 4.3; TC-04; dependency table |
+ | OD-9 | **Out of scope for B10.** ufw, firewalld, manager reloads and reboot persistence are documented as unverified or unsupported for v1; B10 verifies the exact firewall backend and variant it tested; the canary is the fail-closed detector; a manager-integration design is a separate workstream | Section 7.6; B10 |
++| OD-10 | **RATIFIED (user, by the instructions of 2026-11-24 and 2026-11-26; recorded 2026-12-03).** The 20-file CI-remediation group of PR #86 is ratified outside section 15, for the CI remediation of PR #86 only. Eighteen files lie outside section 15: `.github/workflows/ci.yml`; `scripts/ci_a9_verifier.py`, `scripts/ci_docker_engine.py`, `scripts/ci_docker_preflight.py`, `scripts/ci_junit_manifest.py`; `tests/ci/ci-constraints.txt`, `tests/ci/pytest-execution-manifest.json`; the four files under `tests/fixtures/ci/a9/` and the two under `tests/fixtures/ci/junit/`; `tests/test_ci_a9_verifier.py`, `tests/test_ci_docker_engine.py`, `tests/test_ci_docker_preflight.py`, `tests/test_ci_junit_manifest.py`, `tests/test_ci_workflow_config.py`. Two existing product tests are also in the group: `tests/core/sandbox/test_docker_backend.py` and `tests/core/sandbox/test_seccomp.py`. The ruling covers these paths and no others; any other path outside section 15 needs a fresh ruling under OD-7 | Section 15 |
++| OD-11 | **DECIDED (user, 2026-12-05): DG-1(a).** T-FW proceeds to P2. The decision text, the inputs and the recorded limits are under DG-1 in section 16 | Section 16 (DG-1); section 20 |
++| OD-12 | **RULED (user, 2026-12-06: T-A1; extended to the whole chain by the user's answer of 2026-12-08).** The Track A packets (B10 to B13, B21, B22) are cut from the head of PR #86, so that B03 and the CI-remediation group are in each packet's ancestry, and each packet is stacked on the one before it (B11 on B10, B12 on B11, B13 on B12, B21 on B13, B22 on B21). The baseline wording "merged" in the B10, B11, B12, B13, B21 and B22 rows is read as "present in the packet's ancestry" until PR #86 and the packets are integrated. This is a recorded deviation from that wording. It does not merge PR #86 or any packet, and PR #86 stays DO NOT MERGE until the integration is complete (user disposition, 2026-11-26) | B10 to B13; B21; B22; section 16 |
++| OD-13 | **RULED (user, 2026-12-08).** Batch B22 may change `handoff.md` at the repository root, for B22 only. Section 15's allowed list is unchanged for every other batch and `handoff.md` is not added to it. Any other root file, or `handoff.md` in any other batch, needs a fresh ruling under OD-7 | B22; section 15 |
++| OD-14 | **PROPOSED (drafted 2026-12-10 at the owner's request; not yet ruled. The owner replaces this word with RULED and the date.)** B04 audits the `NamespaceBackend` of the base branch: `core/sandbox/backends/namespace_backend.py` (git blob `533e86d30b841fa7a17a10c5f5b93d6007de70c6`), `core/sandbox/admission.py` (blob `cf704293cc2c0df9325d9436aa2b96462e8c0658`) and `core/sandbox/backends/_net_proxy.py` (blob `c603deaa8ac6e79bdffb7d6799416f300ae96df6`), as at `b01-base` `e2266603cf215c301af4a6b47124b44730d41f0f`. The B04 branch is cut from the base branch, and the evidence records the three blob ids actually under test; if they differ from these, the difference is reported before the run is used. "`main`'s `namespace_backend.py`" in B04's Baseline row and "on `main`" in section 12 are read accordingly: `main`'s own file (blob `b058fd7fc3a55321a55e835f1416a63cf6ca437d`) is deny-all and its admission gate rejects `allowed_hosts`, so it cannot exhibit F6. B04's findings section records the three blob ids and this provenance. B04 does not edit `KNOWN_ISSUES.md` (OD-7) | B04; section 12 |
++| OD-15 | **PROPOSED (drafted 2026-12-10 at the owner's request; not yet ruled. The owner replaces this word with RULED and the date.)** B04's gated run is made once on a disposable host that satisfies B04's preflight (a writable cgroup v1 memory controller, root, `unshare`, and `ip` from iproute2), recorded under OD-6 as local evidence; the host is created for the run and removed after it. A skip is not an acceptable B04 result. Hosted CI, which skips these cases, is recorded as a limit and not as evidence. Making `NamespaceBackend` run on a cgroup v2-only host is not part of B04 (it needs a change to `namespace_backend.py`, which B04 forbids); it is a separate scope, decided with DG-2. This ruling does not start B04 and does not authorize a host | B04; section 14 |
+ 
+ **Second review of the specification (October 4 2026) and its dispositions.** The reviewer read the earlier PROPOSED text; the dispositions are against the current text.
+ 
+@@ -610,11 +618,12 @@
+ 
+ **Still open (user decisions, not pre-decided here):**
+ - **B00's merge decisions** for PRs #48, #49 and #50, and the choice of the implementation base branch (section 16, B00). Each merge needs its own explicit instruction.
+-- **DG-1** (after B01 and B05) and **DG-2** (after B04).
++- **DG-2** (after B04). DG-1 was decided on 2026-12-05 (OD-11).
++- **OD-14 and OD-15** (proposed 2026-12-10): B04's baseline and its evidence route await a ruling.
+ 
+ ## 20. What this specification does not claim
+ 
+-- That any design here has been built, or that T-FW is the final choice (DG-1).
++- That any design here has been built or verified. DG-1(a) (OD-11) selects T-FW as the mechanism that proceeds to P2; that is a decision, not a verification, and P3 of the B05 study stays OPEN.
+ - That IPv6 isolation works (UNVERIFIED).
+ - That the legacy iptables variant, a firewall-manager reload or a reboot preserves the rules (not tested).
+ - That a forged *session* (as opposed to the first packets, F16 and F28) is possible or impossible.
