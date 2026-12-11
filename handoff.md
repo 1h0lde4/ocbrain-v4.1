@@ -1,3 +1,28 @@
+# Update — December 11, 2026 (v9). Read this before the v8 text below.
+
+Where this update and v8 disagree, this update is newer. Re-verify against the remote before acting.
+
+## State read from the remote
+- `main` = `4fb2de7` (v8 said `5642362`). Landed since: #114 (DEBT-028, ADR-KERNEL-10), #134, #135. All merged by the owner.
+- #112 `937e52a`, #115 `1beb235` (owner merged `main` into it; its own diff is unchanged), #118 `d87f463`, #123 `c16fdc5`: all open, not merged.
+- New: **#133** `fix/debt-025-windows-token-second-account-dec2026` at `f212639`, draft, not merged, all 10 checks green.
+
+## Section 17, item 5 (Windows second-account test): done in #133, awaiting owner review
+- It found a defect: on Windows another standard local user could read the token while it was created, loaded or rotated, when the token's directory is readable by that user. End states were private.
+- #133 fixes it (owner-only DACL applied at creation; the icacls recipe now runs only when a file needs repair). Evidence, affected installs and limits: `docs/reports/debt-025-windows-token-second-account-dec2026.md` on that branch.
+- **Owner decisions:** (1) accept "verified on every load" in place of "re-restricted on every load" (adjusts the accepted Windows ACL approach); (2) should repairing a loosened token also rotate it; (3) merge #133. After merge: rotate any token that was in a shared directory.
+- KNOWN_ISSUES.md was deliberately not edited; add the DEBT-025 note after #133 merges. DEBT-025 stays open.
+- Merge checks: #133 merges cleanly with `main`, #112 and #118 (auth tests pass on the merged trees). The conflicts in `fix/installer-apt-packaging` (#130) occur against `main` alone.
+
+## Unchanged
+Items 3, 7 and 9 still wait for the owner. Also to check before starting item 7: open PR #91 (registry roots and config isolation, DEBT-012) may overlap its config-writing-tests follow-up; not examined.
+
+## Working notes
+- Windows evidence is read from check-run annotations (REST API); job logs are not reachable from the sandbox.
+- No PR was merged and no history was rewritten in this session.
+
+---
+
 # Session Handoff
 
 > **Not for merge.** This file lives on a dedicated branch (`handoff/debt-025-followups-nov2026`) as a transfer record, not as project authority. A fresh session must verify it against the live repository before relying on any line (section 18).
