@@ -572,6 +572,10 @@ def entry() -> int:
     annotate("error" if code else "notice", "Windows token ACL " + ("FAILED" if code else "passed"), "\n".join(LOG)[-16000:])
     for item in FAILURES:
         annotate("error", "Windows token ACL check", item)
+    # GitHub shows only the first 4096 characters of the long annotation above
+    races = [ln for ln in LOG if ln.startswith(("PASS", "FAIL")) and "[opened " in ln]
+    if races:
+        annotate("notice", "Windows token ACL race results", "\n".join(ln[:230] for ln in races))
     return code
 
 
