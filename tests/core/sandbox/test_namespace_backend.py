@@ -36,6 +36,7 @@ import socket
 import subprocess
 import sys
 import time
+import uuid
 
 import pytest
 
@@ -211,29 +212,52 @@ async def test_timeout_terminates_long_running_command(backend, workspace):
         await backend.destroy(handle)
 
 
+async def _cancel_and_find_survivors(backend, workspace) -> list[str]:
+    """Run a long sleep in the sandbox, cancel it, and return the pids of any process still carrying its command line.
+
+    The survivor check greps the command lines of EVERY process on the machine, so the sleep gets a duration that is
+    unique to this run.  A fixed ``sleep 50`` also matched unrelated processes (another test run, a developer's shell,
+    a CI step that polls with ``sleep 50``) and failed the test for reasons that had nothing to do with the sandbox.
+    """
+    marker = f"5{uuid.uuid4().int % 10**7:07d}"      # about 58 days: it only ends if the sandbox kills it
+    policy = SandboxPolicy(workspace_dir=workspace, timeout_sec=60)
+    request = SandboxRequest(command=("sleep", marker), policy=policy)
+    handle = await backend.create(request)
+    try:
+        run_task = asyncio.create_task(backend.run(handle, request))
+        await asyncio.sleep(1.0)  # let the subprocess actually reach the sleep
+
+        await backend.cancel(handle)
+        result = await asyncio.wait_for(run_task, timeout=10)
+        assert result.termination_reason in (
+            TerminationReason.TIMEOUT,
+            TerminationReason.ERROR,
+            TerminationReason.CANCELLED,
+        )
+        return subprocess.run(
+            ["pgrep", "-f", f"sleep {marker}"], capture_output=True, text=True
+        ).stdout.split()
+    finally:
+        await backend.destroy(handle)
+
+
 @pytest.mark.asyncio
 async def test_cancel_kills_all_descendant_processes(backend, workspace):
-    policy = SandboxPolicy(workspace_dir=workspace, timeout_sec=60)
-    request = SandboxRequest(command=("sleep", "50"), policy=policy)
-    handle = await backend.create(request)
-
-    run_task = asyncio.create_task(backend.run(handle, request))
-    await asyncio.sleep(1.0)  # let the subprocess actually reach the sleep
-
-    await backend.cancel(handle)
-    result = await asyncio.wait_for(run_task, timeout=10)
-    assert result.termination_reason in (
-        TerminationReason.TIMEOUT,
-        TerminationReason.ERROR,
-        TerminationReason.CANCELLED,
-    )
-
-    leftover = subprocess.run(
-        ["pgrep", "-f", "sleep 50"], capture_output=True, text=True
-    ).stdout.split()
+    leftover = await _cancel_and_find_survivors(backend, workspace)
     assert leftover == [], f"orphaned process(es) survived cancel(): {leftover}"
 
-    await backend.destroy(handle)
+
+@pytest.mark.asyncio
+async def test_the_survivor_check_ignores_an_unrelated_sleep_50(backend, workspace):
+    """Regression: an unrelated process whose command line contains ``sleep 50`` must not fail the survivor check."""
+    unrelated = subprocess.Popen(["sleep", "50"])
+    try:
+        leftover = await _cancel_and_find_survivors(backend, workspace)
+        assert unrelated.poll() is None, "the unrelated process should still be running (the test must not kill it)"
+        assert leftover == [], f"orphaned process(es) survived cancel(): {leftover}"
+    finally:
+        unrelated.kill()
+        unrelated.wait()
 
 
 @pytest.mark.asyncio
