@@ -219,7 +219,7 @@ async def _cancel_and_find_survivors(backend, workspace) -> list[str]:
     unique to this run.  A fixed ``sleep 50`` also matched unrelated processes (another test run, a developer's shell,
     a CI step that polls with ``sleep 50``) and failed the test for reasons that had nothing to do with the sandbox.
     """
-    marker = f"5{uuid.uuid4().int % 10**7:07d}"      # about 58 days: it only ends if the sandbox kills it
+    marker = f"5{uuid.uuid4().int % 10**7:07d}"      # about 580 days: it only ends if the sandbox kills it
     policy = SandboxPolicy(workspace_dir=workspace, timeout_sec=60)
     request = SandboxRequest(command=("sleep", marker), policy=policy)
     handle = await backend.create(request)
