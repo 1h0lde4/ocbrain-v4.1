@@ -1,22 +1,25 @@
-# Update — December 11, 2026 (v11). Read this before the v8 text below.
+# Update — December 11, 2026 (v12). Read this before the v8 text below.
 
 Where this update and v8 disagree, this update is newer. Re-verify against the remote before acting.
 
 ## State read from the remote
-- `main` = `4fb2de7` (v8 said `5642362`). Landed since: #114 (DEBT-028, ADR-KERNEL-10), #134, #135, all merged by the owner.
-- #112 `937e52a`, #115 `1beb235`, #118 `d87f463`, #123 `c16fdc5`: open, not merged.
-- **#133** `fix/debt-025-windows-token-second-account-dec2026` at `73ab22a` (includes `main` `4fb2de7`): draft, not merged, all 10 checks green, GitHub mergeable_state clean. A throwaway CI-only PR (#136, closed, branch deleted) ran `main` + #112 + #118 + #133 merged fresh: no conflicts, every check passed, Windows probe included.
+- **#133 is MERGED** (merge commit `66582d1`, reviewed head `6f0a374`) on the owner's instruction: "Do a deeper review, if nothing is wrong merge". `main` = `66582d1`.
+- Still open, not merged: #112 `937e52a`, #115 `1beb235`, #118 `d87f463`, #123 `c16fdc5` (and #130, unrelated).
+- Handoff section 17 item 5 (Windows second-account test) is DONE and merged. DEBT-025 stays OPEN.
 
-## Section 17, item 5 (Windows second-account test): done in #133, awaiting owner review
-- Found: on Windows a second standard account could read the token while it was created, loaded or rotated (directory readable by it). Fixed with `CreateFileW` + owner-only DACL.
-- The owner pasted an external review of #133. Verified, both right: (1) any non-canonical ACL (owner-only read, a private file that still inherits) went through `icacls /reset` and reopened the window (runner: 3,916 and 3,922 reads); (2) an exposed token was repaired and kept (API answered 200 to it).
-- Now: confidentiality is the test; a token file others can reach is refused and left untouched until `ocbrain token --rotate`; `/reset` and `/grant:r` removed; only `icacls /inheritance:d` is ever applied to an accepted file. Deliberately NOT followed from the review: "secure the file, then fail closed" (the next start would accept the leaked token); so no `SetSecurityInfo` either.
-- Evidence, limits, what it supersedes: `docs/reports/debt-025-windows-token-second-account-dec2026.md` on that branch.
-- **Recovery contract (corrected after a second external review):** an exposed token is refused while the exposing entry remains; `ocbrain token --rotate` is the supported recovery; tightening the ACL by hand also ends the refusal without invalidating a copy. Code docstring, error message, report and PR body all say this now.
-- **What #133 does not establish (DEBT-025 stays open):** untrusted file ownership (a planted token with an ACL naming only the user and OWNER RIGHTS is accepted by the parser; code-confirmed, not run on Windows); attacker-controlled directories (replacement, reparse points; the probe gives the second account read access only); detection of an ACL-only change by a running server (cache signature is mtime, size, inode).
-- **Owner decisions pending:** merge #133 (the second review approves it as a scoped remediation; no merge instruction has been given); **POSIX** still tightens a loose mode and keeps the token, unlike Windows. The review recommends a separate PR making it fail closed and require rotation: **not started, waiting for the owner's go** (changes accepted PR #94 behaviour; also edits `interface/auth.py`, which #112 touches).
-- **After #112, #118 and #133 merge:** reconcile row A12 and the wording around it (lines 24 and E12's recipe remark) in `docs/reports/api-exposure-and-auth-boundary-oct2026.md`; it still describes the retired `/reset` recipe. It was not edited here to avoid conflicts with #112 and #118. KNOWN_ISSUES.md is also untouched; add the DEBT-025 note after #133 merges. DEBT-025 stays open.
-- Known limits worth a future item: a running server caches the token and does not re-read the ACL per request; ownership and the directory are not checked; rotation while another process holds the old file open is untested.
+## What the pre-merge review did (so it is not repeated)
+Re-read the whole production diff; pyflakes and a secret scan of the diff (3 unused imports found, all already on `main`); fact-checked every published number against GitHub's recorded runs (all matched); added and ran an **upgrade check** (a token file restricted by the previous code's exact recipe is accepted, read back as the same token, ACL untouched); re-merged `main` + #112 + #118 + #133 fresh on a throwaway CI-only PR (#136, closed, branch deleted): no conflicts, all checks green. Branch protection requires only `tests` and `drift-and-ownership`; the Windows probe is not required.
+
+## What is behaviourally new on `main` (Windows)
+New token files are created private from the first instant; a confidential ACL is never rewritten; a token file other principals can reach is refused (startup fails, requests 503) and left untouched; supported recovery is `ocbrain token --rotate` (a manual ACL fix also ends the refusal without invalidating a copy). Details: `docs/reports/debt-025-windows-token-second-account-dec2026.md`.
+
+## Open work (all waiting on the owner unless noted)
+1. **Reconcile row A12** (and the wording around it, line 24 and E12's recipe remark) in `docs/reports/api-exposure-and-auth-boundary-oct2026.md`: it still describes the retired `/reset` recipe. Do this after #112 and #118 land (they edit adjacent lines).
+2. **KNOWN_ISSUES.md / CURRENT_STATE.md:** add the DEBT-025 note for the Windows finding and its fix (deliberately not done in #133).
+3. **POSIX** still tightens a loose mode and keeps the token, unlike Windows. A separate PR making it fail closed and require rotation was recommended by the second external review; NOT started, waiting for the owner's go (changes PR #94 behaviour; edits `interface/auth.py`, which #112 touches).
+4. **DEBT-025 obligations #133 does not close:** untrusted file ownership (a planted token with an ACL naming only the user and OWNER RIGHTS is accepted by the parser; code-confirmed, not run on Windows); attacker-controlled directories (probe gives the second account read access only); an ACL-only change a running server does not notice (cache signature is mtime, size, inode).
+5. Owner's existing items: review/merge #112, #115, #118, #123; items 3, 7 and 9 of the v8 section 17.
+6. Tell users who ran with a token in a shared directory to run `ocbrain token --rotate` (release note).
 
 ## Unchanged
 Items 3, 7 and 9 still wait for the owner. Also to check before starting item 7: open PR #91 (registry roots and config isolation, DEBT-012) may overlap its config-writing-tests follow-up; not examined.
