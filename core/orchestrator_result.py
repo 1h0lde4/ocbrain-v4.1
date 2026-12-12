@@ -7,13 +7,17 @@ exception is not the primary result channel.
 
 Rules for this type:
 
-* It is the *same fact* the orchestrator already records as an event, not a second source of truth:
-  ``outcome`` / ``error_type`` / ``error_ref`` match the terminal ``orchestrator.query_failed`` event
-  payload (event sourcing: the result must be reconstructible from the event history).
+* For the classifications implemented in increment 1 it agrees with the terminal event, so it is not a
+  second source of truth: a classified failure emits ``orchestrator.query_failed`` (never
+  ``query_completed``) and the result's ``error_type`` / ``error_ref`` equal that event's payload.
+  ``outcome`` is NOT an event field; it is derived from the classification (``WorkflowFailure`` ->
+  ``workflow_failed``; a contained exception -> ``internal_error``). The agreement is limited to these
+  classifications: paths not classified yet (open decision R1) can emit ``query_failed`` while the result
+  says success, so the result cannot in general be reconstructed from the event history.
 * It never carries raw failure text. ``error_ref`` is an opaque reference minted by
   ``core.error_ref`` (CWE-209); the raw text stays in the server log and on the internal event channel.
-* ``text`` is exactly what ``handle()`` returns, so existing ``handle()`` callers see no change other
-  than the failure texts documented in docs/engineering/FZ01_RESULT_CHANNEL_INCREMENT_1.md.
+* ``text`` is exactly what ``handle()`` returns. ``handle()`` is unchanged for every path in increment 1
+  (what it should return after a K4.2 workflow failure is open decision R5).
 
 Increment 1 classifies only workflow failures and contained unexpected exceptions. Any path that has
 not been classified yet is returned as the default ``OrchestratorResult(text=...)``, i.e. exactly

@@ -196,6 +196,23 @@ class Orchestrator:
             return raw
         return OrchestratorResult(text=raw)
 
+    @staticmethod
+    def _record_shadow_interaction(**kwargs: Any) -> None:
+        """Best-effort shadow learning (a post-execution hook).
+
+        By the time this runs the answer exists and, on the K4.2 branch, the interaction has
+        already been persisted. A failure here must not turn a completed request into an
+        ``internal_error`` result or an apology reply, so it is logged and dropped: the same
+        policy as the non-blocking context save and memory write that precede it.
+        """
+        try:
+            shadow_learner.record_interaction(**kwargs)
+        except Exception as e:
+            logger.warning(
+                "[Orchestrator] Shadow learning failed (non-blocking; error_type=%s)",
+                type(e).__name__,
+            )
+
     async def handle(self, query: str, max_iterations: int = 5, *,
                      execution_id: str = "") -> str:
         """Public compatibility entry point (FZ-D1 option (a)): returns only the text of
@@ -650,8 +667,14 @@ class Orchestrator:
                     # the event keeps the raw text on the internal channel.
                     # Returning here, before the persistence below, keeps a
                     # failed interaction (an empty or partial answer) out of
-                    # memory, short-term context and the shadow learner. The
-                    # post-execution hooks above are deliberately unchanged.
+                    # the interaction memory record, the short-term context
+                    # and the shadow learner. The post-execution hooks above
+                    # are deliberately unchanged, so the evaluation and
+                    # reflection records they write (evidence of the failure)
+                    # are still persisted.
+                    # handle() keeps returning exactly what it returned
+                    # before (the workflow's output, usually ""); changing
+                    # that text for existing callers is open decision R5.
                     if not wf_result.success and not wf_result.constraint_violations:
                         ref = log_text_and_ref(
                             logger, "[Orchestrator] K4.2 workflow execution",
@@ -665,8 +688,7 @@ class Orchestrator:
                             "execution_path": "k42_cognitive_frontend",
                         })
                         return OrchestratorResult(
-                            text=("Sorry, I encountered an internal error: "
-                                  f"WorkflowFailure (ref {ref})"),
+                            text=answer,
                             success=False,
                             outcome=OUTCOME_WORKFLOW_FAILED,
                             error_type="WorkflowFailure",
@@ -724,7 +746,7 @@ class Orchestrator:
                         logger.warning("[Orchestrator] Memory write failed "
                                         "(non-blocking): %s", e)
 
-                    shadow_learner.record_interaction(
+                    self._record_shadow_interaction(
                         query=query,
                         answer=answer,
                         module_name=", ".join(capability_types),
@@ -852,7 +874,7 @@ class Orchestrator:
                     # PlannerWorker -- it is an orchestrator-level maturity
                     # tracking concern, not part of the governed worker
                     # contract, so it stays here for both paths.
-                    shadow_learner.record_interaction(
+                    self._record_shadow_interaction(
                         query=query,
                         answer=answer,
                         module_name=", ".join(modules_used),
@@ -998,7 +1020,7 @@ class Orchestrator:
                     logger.warning(f"[Orchestrator] Memory write failed (non-blocking): {e}")
 
                 # 7. Shadow Learning (Phase 3)
-                shadow_learner.record_interaction(
+                self._record_shadow_interaction(
                     query=query,
                     answer=answer,
                     module_name=", ".join(modules_used),
