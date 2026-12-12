@@ -17,15 +17,17 @@ Design:
 """
 
 import asyncio
+import contextvars
 import logging
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from core.events.event_stream import EventStream, get_event_stream
 from core.runtime.execution_context import ExecutionContext
 from core.runtime.execution_runtime import ExecutionRuntime
+from core.events.fencing import FencedOutError, Fence, FencingUnsupportedError
 from core.runtime.cancellation import CancellationToken
 from core.runtime.execution_budget import ExecutionBudget
 from core.runtime.execution_graph import ExecutionStatus
@@ -41,8 +43,49 @@ from core.workflow.definition import (
     WorkflowDefinition,
     WorkflowNode,
 )
+from core.workflow.instance_guard import (
+    ClaimError,
+    ClaimHandle,
+    ClaimScope,
+    ClaimUnavailableError,
+    InstanceBusyError,
+    InstanceGuard,
+    InvalidInstanceIdError,
+)
 
 logger = logging.getLogger("ocbrain.workflow.runtime")
+
+# The claim held by the run currently executing in this context (DEBT-028 /
+# ADR-KERNEL-10). _save_checkpoint consults it to FENCE a stale holder: a run
+# whose exclusivity is gone must not commit a checkpoint, whether or not its
+# code has stopped yet.
+_CURRENT_CLAIM: "contextvars.ContextVar[Optional[ClaimHandle]]" = contextvars.ContextVar(
+    "workflow_instance_claim", default=None,
+)
+
+# How long a run that lost its claim gets to actually end, after the enforced
+# stop, before the runtime reports it as NOT confirmed stopped.
+DEFAULT_CLAIM_STOP_GRACE_S = 5.0
+
+
+class _LostClaimControl:
+    """Per-run state shared by the guard's on_lost callback and the run supervisor.
+
+    Explicit, not hidden: one is created per host-scope run, passed to
+    InstanceGuard.claim(on_lost=...) and to the supervisor, and dies with the run.
+    """
+
+    def __init__(self, token: "CancellationToken") -> None:
+        self.token = token
+        self.lost = asyncio.Event()
+
+    def on_lost(self, reason: str) -> None:
+        # Synchronous on purpose: it runs inside ClaimHandle.mark_lost(), so the token
+        # is cancelled BEFORE the run can reach its next node boundary or retry. The task
+        # itself is cancelled by the supervisor, which wakes on `lost` the next time the
+        # run yields: the same moment a cancel from here would land.
+        self.lost.set()
+        self.token.cancel("instance claim lost")   # 1. runtime-owned node-boundary stop
 
 
 # ── Workflow Instance ─────────────────────────────────────────────────────────
@@ -258,12 +301,24 @@ class WorkflowRuntime:
         self,
         execution_runtime: ExecutionRuntime,
         event_stream: Optional[EventStream] = None,
+        *,
+        instance_guard: Optional[InstanceGuard] = None,
+        claim_stop_grace_s: float = DEFAULT_CLAIM_STOP_GRACE_S,
     ) -> None:
         self._execution_runtime = execution_runtime
         self._event_stream = event_stream or get_event_stream()
+        # DEBT-028 / ADR-KERNEL-10: single-flight guard on instance_id. The
+        # default guard is in-process only (zero I/O), which is exactly the
+        # pre-existing deployment; a durable host-wide guard is opt-in.
+        self._instance_guard = instance_guard if instance_guard is not None else InstanceGuard()
+        self._claim_stop_grace_s = claim_stop_grace_s
+        if self._instance_guard.scope is ClaimScope.HOST:
+            self._require_atomic_fencing()
+        self._unstopped_runs: set = set()  # runs that did not confirm a stop; kept referenced, drained on end
         self._total_executions: int = 0
         self._total_failures: int = 0
-        logger.info("WorkflowRuntime initialized")
+        logger.info("WorkflowRuntime initialized (instance claim scope=%s)",
+                    self._instance_guard.scope.value)
 
     @staticmethod
     def default_budget_for(query: str) -> ExecutionBudget:
@@ -321,13 +376,48 @@ class WorkflowRuntime:
             node.node_id: WorkflowNodeState(node_id=node.node_id)
             for node in definition.nodes
         }
-        return await self._run(
-            definition, instance_id, node_states, {},
-            query=query, session_id=session_id, metadata=metadata,
-            cancellation_token=cancellation_token,
+        return await self._run_guarded(
+            definition, instance_id, "execute",
+            lambda token: self._run(
+                definition, instance_id, node_states, {},
+                query=query, session_id=session_id, metadata=metadata,
+                cancellation_token=token,
+            ),
+            cancellation_token,
         )
 
     async def resume(
+        self,
+        definition: WorkflowDefinition,
+        instance_id: str,
+        *,
+        query: str = "",
+        session_id: str = "",
+        metadata: Optional[Dict[str, Any]] = None,
+        cancellation_token: Optional[CancellationToken] = None,
+    ) -> WorkflowResult:
+        """Resume a previously-interrupted execution from its last checkpoint.
+
+        DEBT-028 / ADR-KERNEL-10: runs under the single-flight claim on
+        `instance_id`, taken BEFORE the checkpoint is read so two concurrent
+        resumes cannot both read the same checkpoint and both re-run its
+        pending nodes. If the instance is already in flight, returns
+        WorkflowResult(success=False) with metadata["claim_failure"] set
+        (never raises, like every other failure here). The resume semantics
+        themselves -- what is reused, what is re-run, the budget, the accepted
+        side-effect limitation -- are documented on _resume_from_checkpoint.
+        """
+        return await self._run_guarded(
+            definition, instance_id, "resume",
+            lambda token: self._resume_from_checkpoint(
+                definition, instance_id,
+                query=query, session_id=session_id, metadata=metadata,
+                cancellation_token=token,
+            ),
+            cancellation_token,
+        )
+
+    async def _resume_from_checkpoint(
         self,
         definition: WorkflowDefinition,
         instance_id: str,
@@ -421,21 +511,62 @@ class WorkflowRuntime:
             resumed_from=checkpoint_name,
         )
 
+    def _require_atomic_fencing(self) -> None:
+        """Host scope is only sound if claims and events share ONE backend that can fence.
+
+        A fence that is checked in one database and enforced in another is the
+        check-then-write gap this design removes (ADR-KERNEL-10, D-5), so this is a
+        startup error, never a warning and never a fallback.
+        """
+        store = self._event_stream.store
+        if not getattr(store, "supports_fencing", False):
+            raise FencingUnsupportedError(
+                f"workflow claim scope 'host' needs an event store that fences atomically; "
+                f"{type(store).__name__} cannot"
+            )
+        claim_key = self._instance_guard.backend_key
+        if claim_key is None or claim_key != getattr(store, "backend_key", None):
+            raise FencingUnsupportedError(
+                "workflow claim scope 'host' needs the claims and the EventStream to share "
+                f"one database (claims: {claim_key!r}, events: {getattr(store, 'backend_key', None)!r})"
+            )
+
+    def _fence_for(self, instance_id: Optional[str]) -> Optional[Fence]:
+        """The fence for a protected write made on behalf of ``instance_id``, if it is claimed.
+
+        ``None`` when there is no host-scope claim for that instance in this context (the
+        default ``process`` scope, or a write that is not part of a claimed run).  Raises
+        :class:`FencedOutError` -- after marking the claim lost -- when this run already
+        knows it has lost exclusivity: no store round trip is needed to refuse.
+        """
+        if instance_id is None:
+            return None
+        claim = _CURRENT_CLAIM.get()
+        if claim is None or claim.instance_id != instance_id:
+            return None
+        return claim.fence()
+
     def _checkpoint_name(self, instance_id: str) -> str:
         return f"workflow:{instance_id}"
 
     async def _save_checkpoint(
         self, instance_id: str, workflow_id: str,
         node_states: Dict[str, WorkflowNodeState],
-    ) -> None:
-        """Best-effort durable checkpoint after a node boundary (DEBT-003).
+    ) -> bool:
+        """Durable checkpoint after a node boundary (DEBT-003). ``True`` iff it was written.
 
-        Never raises: a checkpoint-write failure must not take down a
-        workflow that is otherwise executing correctly. This mirrors
-        _emit_event's existing failure-containment pattern in this same
-        class, not a new convention.
+        Never raises: an ORDINARY checkpoint-write failure must not take down a workflow that
+        is otherwise executing correctly. This mirrors _emit_event's failure-containment
+        pattern in this same class, not a new convention.
+
+        DEBT-028 / ADR-KERNEL-10 fencing (D-5): under a host-scope claim the write is a
+        PROTECTED append, so the store validates the claim and inserts the checkpoint in one
+        transaction. A run that has lost exclusivity writes NOTHING, even if its code has not
+        stopped yet, and a refusal is not an ordinary failure: the claim is already marked
+        lost (token cancelled, supervisor woken) by the time this method sees it.
         """
         try:
+            fence = self._fence_for(instance_id)
             await self._event_stream.create_checkpoint(
                 self._checkpoint_name(instance_id),
                 payload={
@@ -444,10 +575,170 @@ class WorkflowRuntime:
                     "node_states": {nid: s.to_dict() for nid, s in node_states.items()},
                     "saved_at": time.time(),
                 },
+                **({} if fence is None else {"fence": fence}),
+            )
+            return True
+        except FencedOutError as e:
+            logger.error(
+                "WorkflowRuntime: checkpoint for instance '%s' NOT written: exclusivity "
+                "was lost (%s)", instance_id, e.reason,
             )
         except Exception as e:
             logger.warning("WorkflowRuntime: checkpoint write failed for "
                             "instance '%s': %s", instance_id, e)
+        return False
+
+    async def _run_guarded(
+        self,
+        definition: WorkflowDefinition,
+        instance_id: str,
+        operation: str,
+        run: Callable[[Optional[CancellationToken]], Awaitable[WorkflowResult]],
+        cancellation_token: Optional[CancellationToken],
+    ) -> WorkflowResult:
+        """Run `run` under the single-flight claim on `instance_id` (DEBT-028).
+
+        Never raises. Every refusal is a WorkflowResult(success=False) with
+        metadata["claim_failure"] in {"invalid_instance_id", "instance_busy",
+        "claim_unavailable", "claim_lost"} and an event.
+
+        `process` scope (the default) is the direct path: claim, run, release;
+        nothing here changes its behaviour.
+
+        `host` scope runs the workflow as a child task so that losing the
+        lease can be ENFORCED, not merely requested:
+          1. the token is cancelled, which stops further nodes and retries at
+             this class's own node-boundary checks (no worker cooperation);
+          2. the task is cancelled, interrupting the node in flight at its next
+             await (AbstractCognitiveWorker turns that into a failed node);
+          3. the task is awaited, bounded, so "stopped" is observed, not assumed;
+          4. whatever keeps running anyway is FENCED: _save_checkpoint and the
+             final result both re-verify the claim first.
+        """
+        scope = self._instance_guard.scope
+        shown_id = instance_id if isinstance(instance_id, str) else ""
+        control: Optional[_LostClaimControl] = None
+        if scope is ClaimScope.HOST:
+            control = _LostClaimControl(
+                cancellation_token if cancellation_token is not None else CancellationToken()
+            )
+        try:
+            async with self._instance_guard.claim(
+                instance_id, operation=operation,
+                on_lost=None if control is None else control.on_lost,
+            ) as handle:
+                if control is None:
+                    return await run(cancellation_token)
+                return await self._run_host_claimed(
+                    definition, shown_id, operation, run, control, handle,
+                )
+        except ClaimError as exc:
+            reason = {
+                InvalidInstanceIdError: "invalid_instance_id",
+                InstanceBusyError: "instance_busy",
+                ClaimUnavailableError: "claim_unavailable",
+            }.get(type(exc), "claim_error")
+            holder = getattr(exc, "holder", None)
+            if reason in ("claim_unavailable", "claim_error"):
+                logger.error("WorkflowRuntime: %s", exc)
+        await self._emit_event("workflow.instance_claim_rejected", {
+            "workflow_id": definition.workflow_id,
+            "instance_id": shown_id[:80] if shown_id else repr(instance_id)[:80],
+            "operation": operation,
+            "reason": reason,
+            "scope": scope.value,
+            "holder": None if holder is None else {
+                "host": holder.host, "pid": holder.pid, "operation": holder.operation,
+            },
+        })
+        messages = {
+            "invalid_instance_id": "the instance id is not valid",
+            "instance_busy": "it is already in flight",
+            "claim_unavailable": "exclusive claim could not be established",
+        }
+        return WorkflowResult(
+            success=False, workflow_id=definition.workflow_id, instance_id=shown_id,
+            error=f"workflow instance not run: {messages.get(reason, 'claim refused')}",
+            metadata={"claim_failure": reason, "claim_scope": scope.value},
+        )
+
+    def _reap_unstopped(self, task: "asyncio.Future[WorkflowResult]") -> None:
+        """An orphaned run has finally ended: forget it and retrieve its outcome, so an
+        exception it raised is not reported by asyncio as never retrieved."""
+        self._unstopped_runs.discard(task)
+        if not task.cancelled():
+            task.exception()
+
+    async def _run_host_claimed(
+        self,
+        definition: WorkflowDefinition,
+        instance_id: str,
+        operation: str,
+        run: Callable[[Optional[CancellationToken]], Awaitable[WorkflowResult]],
+        control: _LostClaimControl,
+        handle: ClaimHandle,
+    ) -> WorkflowResult:
+        lost = control.lost
+        ctx = _CURRENT_CLAIM.set(handle)
+        try:
+            work = asyncio.ensure_future(run(control.token))   # copies the context, claim included
+            waiter = asyncio.ensure_future(lost.wait())
+            try:
+                await asyncio.wait({work, waiter}, return_when=asyncio.FIRST_COMPLETED)
+            except asyncio.CancelledError:
+                # The caller was cancelled: stop the work too. The token matters as
+                # much as the task cancel: a worker's first CancelledError is
+                # absorbed into a failed node, and only the token stops the next node.
+                control.token.cancel("caller cancelled")
+                work.cancel()
+                await asyncio.wait({work}, timeout=self._claim_stop_grace_s)
+                raise
+            finally:
+                waiter.cancel()
+        finally:
+            _CURRENT_CLAIM.reset(ctx)
+
+        if not lost.is_set() and work.done():
+            if work.cancelled():
+                raise asyncio.CancelledError()
+            exc = work.exception()
+            if exc is not None:
+                raise exc
+            result = work.result()
+            if await handle.verify():                     # fence the success path
+                return result
+            lost.set()                                    # finished, but not exclusively
+        # ---- exclusivity was lost: 3. observe the stop, bounded
+        if not work.done():
+            work.cancel()
+            await asyncio.wait({work}, timeout=self._claim_stop_grace_s)
+        stopped = work.done()
+        if stopped:
+            if not work.cancelled():
+                work.exception()  # retrieve it, so asyncio does not warn that it never was
+        else:
+            self._unstopped_runs.add(work)
+            work.add_done_callback(self._reap_unstopped)
+            logger.error(
+                "WorkflowRuntime: instance '%s' did NOT confirm it stopped within %.1fs of losing "
+                "its claim; it is fenced (no checkpoint or result commit) but still running",
+                instance_id, self._claim_stop_grace_s,
+            )
+        await self._emit_event("workflow.instance_claim_lost", {
+            "workflow_id": definition.workflow_id,
+            "instance_id": instance_id,
+            "operation": operation,
+            "scope": handle.scope.value,
+            "reason": handle.lost_reason,
+            "stopped": stopped,
+        })
+        return WorkflowResult(
+            success=False, workflow_id=definition.workflow_id, instance_id=instance_id,
+            error=("workflow instance lost its exclusive claim and "
+                   + ("was stopped" if stopped else "did not confirm it stopped (fenced)")),
+            metadata={"claim_failure": "claim_lost", "claim_scope": handle.scope.value,
+                      "claim_lost_reason": handle.lost_reason, "claim_stopped": stopped},
+        )
 
     async def _run(
         self,
@@ -486,7 +777,10 @@ class WorkflowRuntime:
             execution_id, title=(metadata or {}).get("execution_title") or definition.name
         )
         execution_registry.attach_event_stream(self._event_stream)
-        monitor = ProgressMonitor(graph, self._event_stream)
+        monitor = ProgressMonitor(
+            graph, self._event_stream,
+            fence_provider=lambda: self._fence_for(instance_id),
+        )
         budget = (metadata or {}).get("execution_budget")
         if not isinstance(budget, ExecutionBudget):
             budget = self.default_budget_for(query)
@@ -560,6 +854,13 @@ class WorkflowRuntime:
                 metadata=run_metadata,
                 cancel_token=cancel_token,
             )
+        except asyncio.CancelledError:
+            # Native cancellation (the enforced stop of a lost claim, a cancelled caller, a
+            # worker that propagates it): the watchdog must not be orphaned and the reporting
+            # surface must not be left showing a running execution. Then propagate.
+            self._total_failures += 1
+            await self._finalize_cancelled(graph, monitor, watchdog)
+            raise
         except Exception as e:
             # Should never happen — _execute_from contains failures.
             # But if it does, we contain it here.
@@ -645,6 +946,7 @@ class WorkflowRuntime:
                 "summary": "Execution completed" if success else "Execution failed",
                 **({"constraint_violations": constraint_violations} if constraint_violations else {}),
             },
+            fence_instance=instance_id,   # authoritative outcome: a stale holder cannot publish it
         )
         await watchdog.stop()
 
@@ -676,9 +978,22 @@ class WorkflowRuntime:
             "success": success,
             "duration_ms": duration_ms,
             "nodes_executed": len(node_results),
-        })
+        }, fence_instance=instance_id)    # authoritative terminal record (success OR failure)
 
         return result
+
+    async def _finalize_cancelled(
+        self, graph: Any, monitor: ProgressMonitor, watchdog: GraphExecutionWatchdog,
+    ) -> None:
+        """Leave no orphaned watchdog and no 'running' execution behind a cancelled run."""
+        try:
+            await watchdog.stop()
+            await monitor.record_status(
+                graph.root.node_id, ExecutionStatus.CANCELLED,
+                summary="Execution cancelled", current_action="",
+            )
+        except Exception as e:  # cleanup must never replace the cancellation it follows
+            logger.warning("WorkflowRuntime: cancellation cleanup failed: %s", e)
 
     async def _execute_from(
         self,
@@ -759,7 +1074,10 @@ class WorkflowRuntime:
         execution_id = metadata.get("execution_id", instance_id)
         graph = execution_registry.get(execution_id)
         if graph is not None:
-            monitor = ProgressMonitor(graph, self._event_stream)
+            monitor = ProgressMonitor(
+                graph, self._event_stream,
+                fence_provider=lambda: self._fence_for(instance_id),
+            )
             await monitor.record_status(
                 node_id, ExecutionStatus.RUNNING,
                 summary=f"Running {node.worker_type}",
@@ -885,9 +1203,14 @@ class WorkflowRuntime:
                 cancellation_token=cancel_token,
             )
 
+            try:
+                fence = self._fence_for(metadata.get("instance_id"))
+            except FencedOutError as e:  # known lost before the node even starts: do not start it
+                return WorkerResult(success=False, error=f"Cancelled: instance claim lost ({e.reason})")
             result = await self._execution_runtime.invoke(
                 worker_type=node.worker_type,
                 context=ctx,
+                **({} if fence is None else {"fence": fence}),
             )
             last_result = result
 
@@ -911,14 +1234,28 @@ class WorkflowRuntime:
 
         return last_result or WorkerResult(success=False, error="No attempts made")
 
-    async def _emit_event(self, event_type: str, payload: Dict[str, Any]) -> None:
-        """Emit a workflow lifecycle event. Failures are logged, never raised."""
+    async def _emit_event(
+        self, event_type: str, payload: Dict[str, Any], *, fence_instance: Optional[str] = None,
+    ) -> None:
+        """Emit a workflow lifecycle event. Failures are logged, never raised.
+
+        ``fence_instance`` marks an AUTHORITATIVE outcome event (the root execution outcome,
+        ``workflow.completed``): under a host-scope claim for that instance it is a protected
+        append, so a stale holder cannot publish it. Telemetry (started, progress, ...) stays
+        unfenced on purpose. A fence refusal is logged as a loss of authority, not as an
+        ordinary emission failure; the claim has already been marked lost.
+        """
         try:
+            fence = self._fence_for(fence_instance)
             await self._event_stream.append(
                 event_type=event_type,
                 source="WorkflowRuntime",
                 payload=payload,
+                **({} if fence is None else {"fence": fence}),
             )
+        except FencedOutError as e:
+            logger.error("WorkflowRuntime: '%s' NOT published: exclusivity was lost (%s)",
+                         event_type, e.reason)
         except Exception as e:
             logger.warning("WorkflowRuntime: event emission failed: %s", e)
 
