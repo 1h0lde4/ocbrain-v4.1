@@ -524,6 +524,27 @@ def main() -> int:
         check("rotation: the old token is rejected (401)", old_status == 401, f"status {old_status}")
         check("rotation: the new token is accepted (200)", new_status == 200, f"status {new_status}")
 
+        # upgrade: a token file the PREVIOUS code restricted (its exact recipe) must still be accepted,
+        # untouched, so installed tokens keep working after this change lands
+        legacy_dir = work / "legacy"
+        legacy_dir.mkdir()
+        legacy = legacy_dir / "api_token"
+        legacy.write_text("L" * 43)
+        for step in (["/reset"], ["/inheritance:r"], ["/grant:r", f"*{sid}:(F)"]):
+            run("icacls", str(legacy), *step)
+        os.environ[auth.ENV_TOKEN_FILE] = str(legacy)
+        try:
+            before = auth._windows_acl_sddl(legacy)
+            auth.reset_cache_for_tests()
+            refusal = load_refusal()
+            check("upgrade: a token file restricted by the previous code is accepted", refusal == "", refusal[:200])
+            check("upgrade: and read back as the same token", auth.load_or_create_token() == "L" * 43)
+            check("upgrade: and its permissions are left untouched", auth._windows_acl_sddl(legacy) == before)
+            private(legacy, sid, "upgrade")
+        finally:
+            os.environ[auth.ENV_TOKEN_FILE] = str(path)
+            auth.reset_cache_for_tests()
+
         # 4. the frozen-build default location (per-user LOCALAPPDATA directory)
         os.environ.pop(auth.ENV_TOKEN_FILE, None)
         frozen = auth.default_token_path(frozen=True)
