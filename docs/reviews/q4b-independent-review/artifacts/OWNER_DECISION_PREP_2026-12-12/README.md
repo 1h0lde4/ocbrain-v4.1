@@ -142,4 +142,4 @@ Data: `data/dependabot_open_alerts_2026-12-12.tsv` (read-only API call, 2026-12-
 
 ## Files
 
-`analysis/check_facts.py` (read-only fact check, 17 checks), `data/dependabot_open_alerts_2026-12-12.tsv`, `recorded/CHECK_FACTS_OUTPUT.txt`, `SHA256SUMS.txt`.
+`analysis/check_facts.py` (read-only fact check, 17 checks), `data/dependabot_open_alerts_2026-12-12.tsv`, `recorded/CHECK_FACTS_OUTPUT.txt` (run at `main` `2d1b9b9`), `recorded/CHECK_FACTS_OUTPUT_AFTER_MAIN_395131a.txt` (the same 17 checks after `main` moved to `395131a`; identical verdicts), `SHA256SUMS.txt`.
