@@ -45,6 +45,7 @@ from core.events.event_stream import (
     get_event_stream,
 )
 from core.events.fencing import Fence, FencingUnsupportedError
+from core.workflow.instance_guard import SqliteClaimStore   # the claims fencing checks
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 STREAM_LOGGER = "ocbrain.events.stream"
@@ -104,8 +105,8 @@ class _ListStore(EventStore):
         self.events.append(dataclasses.replace(event, sequence=seq))
         return seq
 
-    async def query(self, *, event_type=None, source=None, since=0.0,
-                    until=0.0, limit=100,
+    async def query(self, *, event_type=None, source=None, since=None,
+                    until=None, limit=100,
                     payload_workflow_id=None) -> List[StreamEvent]:
         rows = [e for e in reversed(self.events)
                 if event_type is None or e.event_type == event_type]
@@ -127,6 +128,16 @@ class _ListStore(EventStore):
 
     async def close(self) -> None:
         return None
+
+
+class _YieldingStore(_ListStore):
+    """A store whose ``append`` suspends once before persisting, like a real backend
+    waiting on I/O.  It records exactly the event it was handed, which makes the
+    window between "append() called" and "event persisted" deterministic."""
+
+    async def append(self, event: StreamEvent) -> int:
+        await asyncio.sleep(0)
+        return await super().append(event)
 
 
 @pytest.fixture
@@ -284,6 +295,19 @@ class TestSQLiteStoreInit:
         path = tmp_path / "a" / "b" / "stream.db"
         SQLiteEventStore(db_path=str(path))
         assert path.is_file()
+
+    @async_test
+    async def test_a_bare_filename_is_created_in_the_working_directory(
+            self, tmp_path, monkeypatch):
+        """A path with no directory part has nothing to create.  It used to crash in
+        ``os.makedirs('')`` (DEBT-008 observation a)."""
+        monkeypatch.chdir(tmp_path)
+
+        bare = SQLiteEventStore("stream.db")
+        await bare.append(_ev("a", ts=1.0))
+
+        assert (tmp_path / "stream.db").is_file()
+        assert [e.event_type for e in await bare.query()] == ["a"]
 
     def test_database_is_in_wal_mode(self, store, db_path):
         with closing(sqlite3.connect(db_path)) as conn:
@@ -497,6 +521,22 @@ class TestSQLiteStoreQuery:
         assert [e.timestamp for e in got] == [30.0, 20.0]
 
     @async_test
+    async def test_a_bound_of_zero_is_a_real_bound(self, store):
+        """``until=0.0`` means "up to the epoch", not "no upper bound" (DEBT-008
+        observation e).  Leaving a bound out is how the window stays open."""
+        await store.append(_ev("before", ts=-1.0))      # an event before the epoch
+        await store.append(_ev("epoch", ts=0.0))
+        await _seed_window(store)
+
+        # newest-first: ``epoch`` was stored after ``before``
+        assert [e.event_type for e in await store.query(until=0.0)] == ["epoch", "before"]
+        assert [e.event_type for e in await store.query(until=-1.0)] == ["before"]
+        assert await store.query(until=-2.0) == []
+        assert len(await store.query(since=0.0)) == 5        # inclusive; excludes "before"
+        assert len(await store.query(since=-5.0)) == 6
+        assert len(await store.query()) == 6                  # omitted bounds: open
+
+    @async_test
     async def test_filters_combine_with_and(self, store):
         await _seed_window(store)
         got = await store.query(event_type="a.start", source="W2",
@@ -623,6 +663,17 @@ class TestSQLiteStoreCheckpoint:
 
         assert (await store.get_checkpoint("wf:1")).payload == {"step": 1}
 
+    @async_test
+    async def test_an_empty_name_never_names_a_checkpoint(self, store):
+        """Ordinary events are stored with ``checkpoint=''``; the empty name must not
+        match them (DEBT-008 observation c).  There is no checkpoint called ''."""
+        await store.append(_ev("ordinary", payload={"i": 1}))
+        await store.append(_ev("system.checkpoint", checkpoint="wf:1",
+                               payload={"step": 1}))
+        await store.append(_ev("ordinary", payload={"i": 2}))
+
+        assert await store.get_checkpoint("") is None
+
 
 # ── EventStream: append ───────────────────────────────────────────────────────
 
@@ -664,6 +715,109 @@ class TestEventStreamAppend:
     async def test_non_json_payload_values_are_stringified_on_storage(self, stream):
         await stream.append("x", payload={"where": pathlib.PurePosixPath("/a/b")})
         assert (await stream.query())[0].payload == {"where": "/a/b"}
+
+    @async_test
+    async def test_the_returned_event_is_exactly_what_replay_returns(self, stream):
+        """Law 2 / replay consistency (DEBT-008 observation b).  Storage normalises
+        the payload through JSON, so the live event must carry the normalised
+        payload too, or live and replayed state silently differ."""
+        payload = {"where": pathlib.PurePosixPath("/a/b"), "pair": (1, 2),
+                   3: "int key", "nested": {"t": (True, None)}}
+
+        live = await stream.append("x", source="S", payload=payload)
+        replayed = (await _collect(stream.replay()))[0]
+
+        assert live == replayed
+        assert live.payload == {"where": "/a/b", "pair": [1, 2], "3": "int key",
+                                "nested": {"t": [True, None]}}
+
+    @async_test
+    async def test_subscribers_are_handed_the_stored_event(self, stream):
+        seen: List[StreamEvent] = []
+        stream.subscribe("x", seen.append)
+        stream.subscribe("*", seen.append)
+
+        await stream.append("x", payload={"pair": (1, 2)})
+
+        stored = (await stream.query())[0]
+        assert seen == [stored, stored]
+
+    @async_test
+    async def test_mutating_the_callers_payload_afterwards_changes_nothing(self, stream):
+        """An event is immutable (Law 2): it must not share state with the dict the
+        caller keeps working on."""
+        seen: List[StreamEvent] = []
+        stream.subscribe("x", seen.append)
+        payload = {"items": [1, 2], "nested": {"k": "v"}}
+
+        event = await stream.append("x", payload=payload)
+        payload["items"].append(3)
+        payload["nested"]["k"] = "changed"
+        payload["added"] = True
+
+        expected = {"items": [1, 2], "nested": {"k": "v"}}
+        assert event.payload == expected
+        assert seen[0].payload == expected
+        assert (await stream.query())[0].payload == expected
+
+    @async_test
+    async def test_the_callers_own_payload_object_is_not_modified(self, stream):
+        payload = {"pair": (1, 2), "where": pathlib.PurePosixPath("/a")}
+
+        await stream.append("x", payload=payload)
+
+        assert payload == {"pair": (1, 2), "where": pathlib.PurePosixPath("/a")}
+        assert isinstance(payload["pair"], tuple)
+
+    @async_test
+    async def test_a_payload_mutated_while_the_write_is_in_flight_is_not_stored(self):
+        """``SQLiteEventStore`` serialises on an executor thread after an ``await``,
+        so a caller that keeps mutating its dict could change what is stored (or
+        break the serialisation half way).  The stream therefore pins the payload at
+        call time; ``_YieldingStore`` makes that window deterministic."""
+        store = _YieldingStore()
+        stream = EventStream(store=store)
+        payload: Dict[str, Any] = {"n": 1}
+
+        pending = asyncio.ensure_future(stream.append("x", payload=payload))
+        await asyncio.sleep(0)          # the append is now suspended inside the store
+        payload["n"] = 2
+        payload["late"] = True
+        event = await pending
+
+        assert event.payload == {"n": 1}
+        assert store.events[0].payload == {"n": 1}
+
+    @async_test
+    async def test_a_fenced_append_snapshots_the_payload_too(self, tmp_path):
+        """The protected path persists through ``append_fenced``; it must get the same
+        private, normalised payload as the plain path (live == stored, and isolated
+        from the caller)."""
+        store = SQLiteEventStore(str(tmp_path / "events.db"))
+        stream = EventStream(store)
+        claims = SqliteClaimStore.from_event_store(store)
+        granted = await claims.acquire("i", holder_id="A", operation="execute", ttl_s=30)
+        payload = {"items": [1], "pair": (1, 2)}
+
+        live = await stream.append("t.protected", source="s", payload=payload,
+                                   fence=Fence("i", "A", granted.fencing_token))
+        payload["items"].append(2)
+
+        stored = (await stream.query(event_type="t.protected"))[0]
+        assert live == stored
+        assert live.payload == {"items": [1], "pair": [1, 2]}
+
+    @async_test
+    async def test_an_unserialisable_payload_is_refused_before_anything_happens(
+            self, stream):
+        seen: List[StreamEvent] = []
+        stream.subscribe("*", seen.append)
+
+        with pytest.raises(TypeError):
+            await stream.append("x", payload={(1, 2): "tuple keys are not JSON"})
+
+        assert await stream.query() == []
+        assert seen == []
 
     @async_test
     async def test_a_failed_persist_raises_and_broadcasts_nothing(self):
@@ -877,6 +1031,37 @@ class TestEventStreamCheckpoints:
         assert (await stream.get_checkpoint("bare")).payload == {}
 
     @async_test
+    async def test_get_checkpoint_with_an_empty_name_is_none(self, stream):
+        await stream.append("ordinary")
+        await stream.create_checkpoint("wf:1")
+        await stream.append("ordinary")
+
+        assert await stream.get_checkpoint("") is None
+
+    @async_test
+    async def test_the_empty_name_rule_belongs_to_the_stream_not_to_one_backend(self):
+        """Any ``EventStore`` may keep ordinary events under ``checkpoint=''``, so the
+        stream itself must not let the empty name reach a store as a lookup."""
+        stream = EventStream(store=_ListStore())
+        await stream.append("ordinary")
+
+        assert await stream.get_checkpoint("") is None
+
+    @async_test
+    async def test_a_checkpoint_needs_a_name(self, stream):
+        """``create_checkpoint('')`` would write an event that is not a checkpoint
+        (``checkpoint=''`` marks an ordinary event) yet looks like one to the caller,
+        and could never be read back.  Refuse it; write and broadcast nothing."""
+        seen: List[StreamEvent] = []
+        stream.subscribe("*", seen.append)
+
+        with pytest.raises(ValueError):
+            await stream.create_checkpoint("")
+
+        assert await stream.query() == []
+        assert seen == []
+
+    @async_test
     async def test_get_checkpoint_returns_the_latest_and_none_for_unknown(self, stream):
         await stream.create_checkpoint("wf:1", payload={"step": 1})
         second = await stream.create_checkpoint("wf:1", payload={"step": 2})
@@ -935,6 +1120,43 @@ class TestEventStreamStatsAndLifecycle:
         assert stats["total_events"] == 4
         assert stats["subscriber_types"] == 2
         assert stats["global_subscribers"] == 3
+
+    @async_test
+    async def test_unsubscribing_an_unregistered_type_does_not_count_as_a_type(
+            self, stream):
+        """DEBT-008 observation d: a no-op unsubscribe must not leave an entry."""
+        stream.unsubscribe("never.subscribed", lambda e: None)
+
+        assert (await stream.stats())["subscriber_types"] == 0
+
+    @async_test
+    async def test_subscriber_types_counts_only_types_that_still_have_a_handler(
+            self, stream):
+        first, second, third = (lambda e: None), (lambda e: None), (lambda e: None)
+        stream.subscribe("a", first)
+        stream.subscribe("a", second)
+        stream.subscribe("b", third)
+        assert (await stream.stats())["subscriber_types"] == 2
+
+        stream.unsubscribe("a", first)          # "a" still has one handler
+        assert (await stream.stats())["subscriber_types"] == 2
+        stream.unsubscribe("a", second)         # "a" has none left
+        assert (await stream.stats())["subscriber_types"] == 1
+        stream.unsubscribe("b", third)
+        assert (await stream.stats())["subscriber_types"] == 0
+
+    @async_test
+    async def test_a_type_can_be_subscribed_again_after_it_was_emptied(self, stream):
+        seen: List[str] = []
+        gone = lambda e: seen.append("gone")      # noqa: E731
+        stream.subscribe("a", gone)
+        stream.unsubscribe("a", gone)
+
+        stream.subscribe("a", lambda e: seen.append("back"))
+        await stream.append("a")
+
+        assert seen == ["back"]
+        assert (await stream.stats())["subscriber_types"] == 1
 
     @async_test
     async def test_close_delegates_without_error(self, stream):
