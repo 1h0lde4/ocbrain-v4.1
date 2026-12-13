@@ -25,6 +25,7 @@ from typing import Any, Dict, Optional
 
 from core.governance.governance_kernel import GovernanceKernel, get_governance_kernel
 from core.events.event_stream import EventStream, get_event_stream
+from core.events.fencing import FencedOutError, Fence
 from core.runtime.cancellation import CancellationToken
 from core.runtime.execution_context import ExecutionContext
 from core.runtime.worker_registry import WorkerRegistry
@@ -90,6 +91,7 @@ class ExecutionRuntime:
         workflow_id: str = "",
         causal_chain: Optional[list] = None,
         metadata: Optional[Dict[str, Any]] = None,
+        fence: Optional[Fence] = None,
     ) -> WorkerResult:
         """Invoke a Worker for one unit of work.
 
@@ -115,6 +117,11 @@ class ExecutionRuntime:
             workflow_id: Enclosing workflow ID.
             causal_chain: Parent execution IDs for replay.
             metadata: Additional execution metadata.
+            fence: The claim a workflow holds on its instance (DEBT-028 /
+                ADR-KERNEL-10). When given, this invocation's ``execution.completed``
+                is a PROTECTED write: it is persisted only while the claim is live,
+                and a refusal (loss of authority) is reported to the holder through
+                the fence, not swallowed as an ordinary emission failure.
 
         Returns:
             WorkerResult — always for an ordinary outcome; no ``Exception``
@@ -224,18 +231,27 @@ class ExecutionRuntime:
         # this function in step 4b, so no ordinary ``execution.completed``
         # event is published for a cancelled invocation (C-a).
         try:
+            payload: Dict[str, Any] = {
+                "request_id": context.request_id,
+                "worker_type": worker_type,
+                "worker_id": worker.worker_id,
+                "success": result.success,
+                "duration_ms": result.duration_ms,
+                "error": result.error if not result.success else "",
+            }
+            if fence is not None:
+                payload["instance_id"] = fence.instance_id  # lets consumers tie it to the claim
             await self._event_stream.append(
                 event_type="execution.completed",
                 source="ExecutionRuntime",
-                payload={
-                    "request_id": context.request_id,
-                    "worker_type": worker_type,
-                    "worker_id": worker.worker_id,
-                    "success": result.success,
-                    "duration_ms": result.duration_ms,
-                    "error": result.error if not result.success else "",
-                },
+                payload=payload,
+                **({} if fence is None else {"fence": fence}),
             )
+        except FencedOutError as e:
+            # Loss of authority, not an emission hiccup: fence.reject() has already marked the
+            # holder's claim lost (token cancelled), so the workflow stops at its next boundary.
+            logger.error("ExecutionRuntime: execution.completed for worker '%s' NOT published: "
+                         "exclusivity was lost (%s)", worker_type, e.reason)
         except Exception as e:
             logger.warning("ExecutionRuntime: event emission failed: %s", e)
 

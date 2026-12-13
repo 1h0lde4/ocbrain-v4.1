@@ -405,7 +405,12 @@ def _aggregate_passes(tmp: Path, name: str, matrix: str, r311: str, r312: str) -
 
 def test_ci_job_set_and_permissions_are_the_expected_ones() -> None:
     doc = _workflow()
-    assert set(doc["jobs"]) == {"drift-and-ownership", "tests_matrix", "tests", "token-acl-windows"}
+    # "workflow-claim-windows" (DEBT-028 / ADR-KERNEL-10, PROPOSED) is an INDEPENDENT job: it
+    # runs the instance-guard tests, including a real two-process kill test, on Windows. It is
+    # deliberately not a dependency of the "tests" receipt job and not a required check.
+    assert set(doc["jobs"]) == {
+        "drift-and-ownership", "tests_matrix", "tests", "token-acl-windows", "workflow-claim-windows",
+    }
     assert doc["permissions"] == {"contents": "read"}
 
 
