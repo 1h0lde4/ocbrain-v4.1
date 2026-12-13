@@ -174,6 +174,36 @@ All scripts and outputs are in the appendices, verbatim. Order: `build_image.sh`
 
 Working time is about 35 minutes (roughly 8 + 23 + 4) against the four-hour ceiling, counting only blocks 1 to 3. If the owner meant wall-clock time, the ceiling had passed before block 2 began; that reading was not chosen (the owner confirmed the working-time reading on 2026-12-03). As drafted, nothing was created outside the scratchpad (no branch, commit, push, pull request or repository file); the commit that adds this file was made afterwards, on 2026-12-03, under the owner's authorization quoted at the top. The only host-level changes were temporary: the Docker daemon and its chains (gone after the VM reboot), and `net.ipv4.conf.all.rp_filter`, set to 1 and 2 for two runs and restored to 0 (observed: "rp_filter all now=0").
 
+## 11. Review addendum (2026-12-13)
+
+Added after owner review began. It checks this study against specification §13 and the B05 batch acceptance and records corrections. **No experiment was re-run and none was added; nothing above this section was changed.** Where this section and an earlier one disagree, this section is the later reading and says why.
+
+### 11.1 Acceptance check
+
+| Acceptance item (spec B05 row) | Finding of the review |
+|---|---|
+| Each of the four criteria has an answer marked VERIFIED, UNVERIFIED or OPEN, with evidence | Met: P1 to P3, L1 to L4, I1, I2, C1 to C3 each carry a mark and findings. See 11.2 for two marks whose wording the specification's vocabulary does not fit |
+| Every experiment states its environment | Met (§3, Appendix A) |
+| IPv6 claims UNVERIFIED without an IPv6 host | Met: I2 is UNVERIFIED |
+| The sidecar's own egress is evaluated as a possible second F6 | Met (C3, B05-F8); see C-3 for the comparison table |
+| No design is selected; one document, no code | Met. The three-dot diff against `sandbox-network-isolation/b01-base` is exactly `docs/architecture/sandbox-b05-h2-comparative-study.md` before this addendum, and a merge-tree of the branch with the current base is clean (no rebase or base merge was done) |
+
+Checks made against the raw output: the per-cycle timing ratios in L4 recompute from the Appendix C figures (2.42 up, 2.04 down, 2.21 total); the raw-frame results (`e4`, `e5b`, `e5c`) and the lifecycle counts (`e7`) agree with §4; the specification blob the study names (`f62ea931cb4e`) is the blob now on the base. **Verdict: the study meets the formal acceptance and stays DRAFT; it does not support any selection of H2.**
+
+### 11.2 Corrections
+
+| ID | Where | Correction | Effect on marks |
+|---|---|---|---|
+| C-1 | header (status vocabulary), P3, L3 | The header defines OPEN as "needs a ruling or more work"; the specification's OPEN is "needs a ruling" and its UNVERIFIED is "could not be tested". P3 (completeness of `NET_RAW` drop and `rp_filter` as controls) and L3 (D10/D11 through `DockerBackend`) are not waiting for a ruling: §7 says they need a bypass study and backend code respectively. By the specification's own terms they are UNVERIFIED. The owner may keep the study's wider reading; the specification should not be read as having approved it | P3 and L3: OPEN is better read as UNVERIFIED. No mark becomes stronger |
+| C-2 | B05-F11 | F11 says the B3 study's F8 counted 29 "with one pre-existing network". B3's F8 says 29 `--internal` networks were created and that two pre-existing networks, the default bridge and `ocbrain-sandbox-net`, were not counted. Whether that explains 30 versus 29 is not established, and "consistent" is only as strong as that | Wording only |
+| C-3 | §5 table | The table lists the second F6 on the sidecar's egress only in the H2 column. The T-FW column ("Sidecar complexity: None") omits that today's host-side proxy has the same property: `core/sandbox/backends/_net_proxy.py` (lines 145 and 157) dials `socket.create_connection((host, port))` from the host for any allowlisted name, with no check of the resolved address (CODE-READ), and `tests/core/sandbox/test_allowed_hosts.py::test_allowed_host_is_reachable_through_the_proxy` allowlists `127.0.0.1` and reaches a loopback-only upstream through the proxy (OBSERVED: passed on a cgroup v1 host in the B04 evidence run of 2026-12-13, recorded in section 23.6 of the reconciliation document on pull request #140, not yet merged). §2 C3 already says loopback-only services are reachable from the host-side proxy; the table should carry it. A row "Proxy egress to host-local addresses": T-FW, reachable from the host namespace including loopback when an allowlisted name resolves there (the allowlist author's responsibility; no address filter); H2, reachable through the sidecar's egress network gateway (B05-F8) but not host loopback. Neither is closed without an address filter in the proxy, a product change that §7 already lists as not done. So C3 does not by itself separate the two options | §5 comparison only; C3 stays VERIFIED (present) |
+| C-4 | header | "no pull request" is stale once the PR exists | Header only |
+| C-5 | B05-F11, §5 "Capacity" row | F11 measured two shapes: `inhibit_ipv4` networks and ordinary networks, both under default pools (30 each), and 60 of 60 with explicit subnets. The shape the rest of the study evaluates is an isolated, internal, address-less network; its ceiling was not measured, so "same ceiling as T-FW" is REASONED for that shape, not OBSERVED | Capacity for the evaluated shape: UNVERIFIED |
+
+### 11.3 What this addendum does not change
+
+The DG-1 inputs stand as §6 states them. In the review's reading, three facts matter most for the decision packet: the address-less bridge alone does not close F6 for an attacker holding `NET_RAW` on this host (P2, B05-F9); the second control for that is not shown to be sufficient or portable (P3, now UNVERIFIED); and the sidecar's egress and the host-side proxy share the host-local-address property (C-3). IPv6 remains UNVERIFIED; D10/D11 through the backend remain untested; nothing here was run on the hosted CI runner. An H2 or hybrid choice would need an owner-approved supplement specification before any implementation batch (NET_RAW, sidecar egress, ICC, lifecycle D10/D11, IPv6, capacity, security equivalence).
+
 ## Appendix A. Index of experiments, scripts and outputs
 
 | Id | What | Script | Output |
