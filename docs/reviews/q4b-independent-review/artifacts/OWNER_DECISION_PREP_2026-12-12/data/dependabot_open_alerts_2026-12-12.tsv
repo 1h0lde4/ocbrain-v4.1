@@ -1,0 +1,8 @@
+alert	severity	ecosystem	package	manifest	scope	vulnerable_range	first_patched_version	ghsa	summary
+1	high	pip	chromadb	requirements.txt	runtime	>= 0.4.17, <= 1.5.9		GHSA-2wm9-hf6c-p5cr	ChromaDB allows any authenticated users to arbitrarily read, write, up
+2	high	pip	chromadb	requirements.txt	runtime	>= 0.5.0, <= 1.5.9		GHSA-xph7-9rjv-w5fr	ChromaDB's SimpleRBACAuthorizationProvider doesn't check which tenant,
+3	critical	pip	chromadb	requirements.txt	runtime	>= 0.4.17, <= 1.5.9		GHSA-36p7-vc44-83pf	ChromaDB has a code injection vulnerability
+4	critical	pip	sentence-transformers	pyproject.toml	runtime	< 5.6.0	5.6.0	GHSA-jhr6-gm9c-rqjv	sentence-transformers local model loading bypasses trust_remote_code a
+5	high	pip	chromadb	pyproject.toml	runtime	>= 0.4.17, <= 1.5.9		GHSA-2wm9-hf6c-p5cr	ChromaDB allows any authenticated users to arbitrarily read, write, up
+6	high	pip	chromadb	pyproject.toml	runtime	>= 0.5.0, <= 1.5.9		GHSA-xph7-9rjv-w5fr	ChromaDB's SimpleRBACAuthorizationProvider doesn't check which tenant,
+7	critical	pip	chromadb	pyproject.toml	runtime	>= 0.4.17, <= 1.5.9		GHSA-36p7-vc44-83pf	ChromaDB has a code injection vulnerability
