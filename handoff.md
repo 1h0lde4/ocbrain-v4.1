@@ -1,25 +1,37 @@
-# Update — December 11, 2026 (v12). Read this before the v8 text below.
+# Update — December 13, 2026 (v13). Read this before the v8 text below.
 
 Where this update and v8 disagree, this update is newer. Re-verify against the remote before acting.
 
 ## State read from the remote
-- **#133 is MERGED** (merge commit `66582d1`, reviewed head `6f0a374`) on the owner's instruction: "Do a deeper review, if nothing is wrong merge". `main` = `66582d1`.
-- Still open, not merged: #112 `937e52a`, #115 `1beb235`, #118 `d87f463`, #123 `c16fdc5` (and #130, unrelated).
-- Handoff section 17 item 5 (Windows second-account test) is DONE and merged. DEBT-025 stays OPEN.
+- `main` = `566b770`, all 9 checks green. Merged on the owner's explicit instructions ("Do a deeper review, if nothing is wrong merge"; then "for the remaining PRs, reconcile, deep review then merge and check"): #133 (`66582d1`), #115 (`c16b315`), #123 (`ac7f3f8`), #118 (`8c5f726`), #112 (`1d18218`), and the docs reconciliation #139 (`566b770`). No PR of this batch is open. The owner also merged #137 and #138 (EventStream tests and quirks) meanwhile.
+- **Not touched, by design:** the other open PRs (#107 "not for merge", #131 HOLD, #130 installer, #91, #33 chromadb bump, ...). They are separate workstreams; "the remaining PRs" was read as #112, #115, #118, #123.
+- Section 17 of v8 items 2 and 5 are DONE. DEBT-025 stays OPEN.
 
-## What the pre-merge review did (so it is not repeated)
-Re-read the whole production diff; pyflakes and a secret scan of the diff (3 unused imports found, all already on `main`); fact-checked every published number against GitHub's recorded runs (all matched); added and ran an **upgrade check** (a token file restricted by the previous code's exact recipe is accepted, read back as the same token, ACL untouched); re-merged `main` + #112 + #118 + #133 fresh on a throwaway CI-only PR (#136, closed, branch deleted): no conflicts, all checks green. Branch protection requires only `tests` and `drift-and-ownership`; the Windows probe is not required.
+## What each deep review did (so it is not repeated)
+- **#115** (updater test): mutation 1 (old assertion on the full string) fails the forced-`8080` case; mutation 2 (leak the proxy detail in the product) fails both cases.
+- **#123** (sandbox test): found and fixed a wrong comment (the marker is 50-60 million seconds, about 580 days, not 58); with the old fixed `sleep 50` both survivor tests fail on an unrelated process; the 8 local failures in that file are identical on `main` (user namespaces and seccomp unavailable here).
+- **#118** (CSP): diffed the moved scripts against the original inline code (every difference is an intended escaping, coercion or delegation change); packaging checked (`install/build.py` bundles the whole `interface/web`, `/static/` is public); four mutations (policy, inline handler, unescaped interpolation, inline script block) are caught by the right tests; **real headless Chromium 158, 28 checks**, including two negative controls (main's inline page is blocked and dead under the strict policy). The harness lives outside the repo (`/home/claude/e2e`, gone with the sandbox; it needs `@sparticuz/chromium` and `puppeteer-core` from npm).
+- **#112** (audit records): checked each of the owner's Nov 2 requirements against the code; four mutations (remove the disable gate, remove a record before it is stored, propagate a storage error, put the token in a record) are all caught; the end-to-end shutdown tests fail rather than skip in CI. **Real application run on merged `main`, repeated after #138:** an opt-out waits for its durable record (one `api.auth_disabled` record, no secrets); with an unwritable store 8 requests were all 401, one rate-limited log line, no latency; a 50-denial flood became one aggregate (`total` 50, by reason) with no token, header, path or address.
+- Branch protection requires up-to-date branches, so every PR was merged with the current `main` and its CI re-run before the pinned merge; a pinned-SHA assertion caught `main` moving once.
 
-## What is behaviourally new on `main` (Windows)
-New token files are created private from the first instant; a confidential ACL is never rewritten; a token file other principals can reach is refused (startup fails, requests 503) and left untouched; supported recovery is `ocbrain token --rotate` (a manual ACL fix also ends the refusal without invalidating a copy). Details: `docs/reports/debt-025-windows-token-second-account-dec2026.md`.
+## Decisions the owner has NOT recorded (merge does not decide them)
+1. **Finding 112-01:** a restart into `required` after an opt-out writes no `api.auth_enabled` record (documented, pinned by a test). Alternatives (read the last persisted mode at startup) are not implemented.
+2. **D2:** `get_settings()` as the effective-mode interface was recommended by the reviewers; the merge keeps it, but no explicit acceptance is recorded.
+3. **#118:** a human click-through of the web UI is still outstanding (only headless Chromium on Linux was run: no other browser, Windows, macOS or frozen build).
+4. **POSIX:** a loose token-file mode is still tightened and the token kept, unlike Windows. A separate PR making it fail closed and require rotation was recommended; NOT started, waiting for the owner's go (changes PR #94 behaviour).
+5. ADR-KERNEL-09 owner decisions O1-O5 (control-plane authorization) are untouched.
 
-## Open work (all waiting on the owner unless noted)
-1. **Reconcile row A12** (and the wording around it, line 24 and E12's recipe remark) in `docs/reports/api-exposure-and-auth-boundary-oct2026.md`: it still describes the retired `/reset` recipe. Do this after #112 and #118 land (they edit adjacent lines).
-2. **KNOWN_ISSUES.md / CURRENT_STATE.md:** add the DEBT-025 note for the Windows finding and its fix (deliberately not done in #133).
-3. **POSIX** still tightens a loose mode and keeps the token, unlike Windows. A separate PR making it fail closed and require rotation was recommended by the second external review; NOT started, waiting for the owner's go (changes PR #94 behaviour; edits `interface/auth.py`, which #112 touches).
-4. **DEBT-025 obligations #133 does not close:** untrusted file ownership (a planted token with an ACL naming only the user and OWNER RIGHTS is accepted by the parser; code-confirmed, not run on Windows); attacker-controlled directories (probe gives the second account read access only); an ACL-only change a running server does not notice (cache signature is mtime, size, inode).
-5. Owner's existing items: review/merge #112, #115, #118, #123; items 3, 7 and 9 of the v8 section 17.
-6. Tell users who ran with a token in a shared directory to run `ocbrain token --rotate` (release note).
+## Open DEBT-025 obligations (recorded in KNOWN_ISSUES.md and the Windows report)
+Control-plane authorization; Windows file ownership and attacker-controlled directories (a planted token with an ACL naming only the user and OWNER RIGHTS is accepted by the parser; code-confirmed, not run); an ACL-only change a running server does not notice (cache signature is mtime, size, inode).
+
+## Other open items
+- Release note: users who had the token in a directory other accounts could read should run `ocbrain token --rotate`.
+- v8 section 17 items 3, 7 and 9 still wait for the owner. Before item 7, check open PR #91 (config isolation, DEBT-012), which may overlap.
+
+## Working notes
+- Never use `pkill -f` / `pgrep -f` with a pattern that also appears in your own command line: it kills or matches your own shell (happened twice). Use `ps -eo pid,args | awk '/[p]attern/'` and kill by PID.
+- When asserting repository state before a pinned merge, read it from the API at that moment, not from a value remembered earlier.
+- Test runs rewrite `data/context.sqlite` and `config/*.toml`; run `git checkout -- data config` before `git stash`, `commit` or `merge`.
 
 ## Unchanged
 Items 3, 7 and 9 still wait for the owner. Also to check before starting item 7: open PR #91 (registry roots and config isolation, DEBT-012) may overlap its config-writing-tests follow-up; not examined.
