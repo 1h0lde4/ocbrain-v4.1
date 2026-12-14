@@ -367,14 +367,51 @@ class TestTokenProvisioning:
             auth.load_or_create_token()
         assert path.read_text() == "tiny\n"
 
-    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
-    def test_world_readable_file_is_tightened(self, tmp_path):
+    @staticmethod
+    def _token_file(tmp_path, mode):
         path = tmp_path / "data" / "api_token"
-        path.parent.mkdir()
+        path.parent.mkdir(exist_ok=True)
         path.write_text(TOKEN + "\n")
-        os.chmod(path, 0o644)
+        os.chmod(path, mode)
+        return path
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    @pytest.mark.parametrize("mode", [0o644, 0o640, 0o604, 0o660, 0o666, 0o620, 0o601])
+    def test_a_token_file_group_or_other_can_reach_is_refused_and_left_untouched(self, tmp_path, mode):
+        path = self._token_file(tmp_path, mode)
+        with pytest.raises(auth.AuthConfigError, match="other users") as exc:
+            auth.load_or_create_token()
+        assert "ocbrain token --rotate" in str(exc.value)
+        # chmod-ing it would erase the only record that it was exposed: the next start would accept it
+        assert stat.S_IMODE(path.stat().st_mode) == mode
+        auth.reset_cache_for_tests()                                  # a restart
+        with pytest.raises(auth.AuthConfigError, match="other users"):
+            auth.load_or_create_token()
+        assert stat.S_IMODE(path.stat().st_mode) == mode
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    @pytest.mark.parametrize("mode", [0o600, 0o400])
+    def test_an_owner_only_token_file_is_accepted_and_not_touched(self, tmp_path, mode):
+        path = self._token_file(tmp_path, mode)
+        before = path.stat()
         assert auth.load_or_create_token() == TOKEN
-        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert stat.S_IMODE(path.stat().st_mode) == mode and path.stat().st_mtime_ns == before.st_mtime_ns
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_rotation_ends_the_refusal_and_revokes_the_old_token(self, tmp_path, monkeypatch, events):
+        async def inner(scope, receive, send):
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+        guarded = auth.ApiAuthMiddleware(inner)
+        monkeypatch.delenv(auth.ENV_MODE, raising=False)
+        path = self._token_file(tmp_path, 0o644)
+        assert call(guarded, "GET", "/health", bearer(TOKEN))[0] == 503   # even the exposed token itself
+        new, _ = auth.rotate_token()
+        auth.reset_cache_for_tests()
+        assert new != TOKEN and stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert call(guarded, "GET", "/health", bearer(TOKEN))[0] == 401
+        assert call(guarded, "GET", "/health", bearer(new))[0] == 200
+        auth.reset_cache_for_tests()
 
     def test_client_lookup_never_creates_the_file(self, tmp_path, monkeypatch):
         assert auth.read_token() is None

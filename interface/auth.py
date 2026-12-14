@@ -363,7 +363,14 @@ def _require_private_windows(path: Path) -> None:
 
 
 def _enforce_private_mode(path: Path) -> None:
-    """The token file must be private: POSIX 0600, Windows owner-only ACL."""
+    """The token file must be private: no group or other permission bit on POSIX, and on Windows no
+    principal besides the owner (and SYSTEM, Administrators, OWNER RIGHTS).
+
+    A file that others can reach is refused and left exactly as found, on both platforms: it may
+    already have been copied, and changing its permissions would erase the only record of that, so
+    the next start would accept the same token.  ``ocbrain token --rotate`` is the supported recovery;
+    tightening the permissions by hand also ends the refusal but does not invalidate a copy.
+    """
     if _IS_WINDOWS:
         _require_private_windows(path)  # refuses a token others can reach; never repairs it
         return
@@ -371,19 +378,18 @@ def _enforce_private_mode(path: Path) -> None:
     if not mode & 0o077:
         return
     if path.is_symlink():
-        # Never chmod through a symlink: that would change a file this module does not own.
         raise AuthConfigError(
-            f"API token file {path} is a symlink to a file accessible to other users (mode {oct(mode)}); "
-            "tighten the target's permissions."
+            f"API token file {path} is a symlink to a file other users can reach (mode {oct(mode)}). "
+            "Treat that token as exposed: it is refused until the target is replaced. This module never "
+            "changes a file it does not own, and `ocbrain token --rotate` cannot follow a symlink, so "
+            "replace the token where the file really lives."
         )
-    try:
-        os.chmod(path, 0o600)
-    except OSError as exc:
-        raise AuthConfigError(
-            f"API token file {path} is accessible to other users (mode {oct(mode)}) "
-            f"and could not be tightened: {type(exc).__name__}"
-        ) from exc
-    log.warning("API token file %s was mode %s; tightened to 0600.", path, oct(mode))
+    raise AuthConfigError(
+        f"API token file {path} can be reached by other users (mode {oct(mode)}). "
+        "Treat that token as exposed. It is refused while the file stays like this: replace it with "
+        "`ocbrain token --rotate` (tightening the permissions by hand does not undo a copy that "
+        "may already exist)."
+    )
 
 
 def _file_signature(path: Path) -> Optional[tuple]:
