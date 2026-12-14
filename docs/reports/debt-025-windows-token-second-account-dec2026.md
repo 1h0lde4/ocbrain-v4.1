@@ -79,14 +79,17 @@ allow entry is refused; rotation replaces an exposed token; the real middleware 
 token and accepts the new one.
 
 **Not established, so DEBT-025 stays open:** untrusted file ownership; attacker-controlled parent
-directories (file replacement, reparse points); detection of an ACL-only change by a running server.
+directories (file replacement, reparse points).
 
 ## Residual limits and open questions
 
-- **A running server does not notice an ACL-only change.** It reloads the token only when the file's
-  modification time, size or inode changes (`_file_signature`). Changing only the ACL changes none
-  of them, so a running server keeps accepting its cached token after the file becomes reachable.
-  A restart, or any change to the file, re-checks it.
+- **A running server re-checks that the token file is still private.** The cache signature
+  (`_file_signature`: modification time, size, inode) does not change when only permissions do, so a
+  cached file token is re-checked: on POSIX on every request (one `stat`), on Windows at most every 30
+  seconds (`RECHECK_WINDOWS_S`; an ACL read costs two subprocesses). A refusal is remembered until the
+  next check, the file is left untouched, and a rotation ends it. **Limit:** on Windows an exposure is
+  noticed within 30 seconds, not instantly; tightening the permissions by hand lifts the refusal at the
+  next check without invalidating a copy that may already exist.
 - **Ownership is not checked, and access masks are not inspected.** An account that can create files
   in the token directory before OCBrain does could create a token file it knows, with an ACL naming
   only OCBrain's user and `OWNER RIGHTS` (it is the owner, so that entry means itself). The check
@@ -113,6 +116,5 @@ exactly as found: the launcher stops at start, a bare ASGI server answers 503, a
 **Effect on existing installs:** a token file that is not owner-only is refused after upgrading. That
 includes one a user created by hand with `0644`, and a container or orchestrator secret mounted with a
 group or other bit (mount it `0400`). The previous code tightened writable ones silently and failed on
-read-only mounts. Limits are the Windows ones: a running server does not notice a mode change on its
-own (the cache signature is modification time, size and inode), and tightening the mode by hand ends the
-refusal without invalidating a copy that may already exist.
+read-only mounts. A running server notices a mode change on its next request. Tightening the mode by
+hand ends the refusal without invalidating a copy that may already exist.

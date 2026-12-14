@@ -524,6 +524,32 @@ def main() -> int:
         check("rotation: the old token is rejected (401)", old_status == 401, f"status {old_status}")
         check("rotation: the new token is accepted (200)", new_status == 200, f"status {new_status}")
 
+        # a RUNNING server: the cache signature (mtime, size, inode) does not change when only the ACL does,
+        # so a cached token must be re-checked, and a refusal must hold until the token is rotated
+        auth.reset_cache_for_tests()
+        running = auth.get_settings().token.decode()            # cached from here on
+        interval = auth.RECHECK_WINDOWS_S
+        auth.RECHECK_WINDOWS_S = 0.0                             # do not wait 30 s on the runner
+        try:
+            run("icacls", str(path), "/grant", "*S-1-5-32-545:(R)")   # loosened while the server runs, no restart
+            exposed_live = auth._windows_acl_sddl(path)
+            refusal = ""
+            try:
+                auth.get_settings()
+            except auth.AuthConfigError as exc:
+                refusal = str(exc)
+            check("running server: a token file that becomes reachable is refused without a restart", "rotate" in refusal, refusal[:160])
+            check("running server: its permissions are left as they were", auth._windows_acl_sddl(path) == exposed_live)
+            status = api_status(running)
+            check("running server: the API refuses even the exposed token (503)", status == 503, f"status {status}")
+            rotated, _ = auth.rotate_token()
+            old_status, new_status = api_status(running), api_status(rotated)
+            check("running server: after rotation the old token is 401 and the new one 200, without a restart",
+                  (old_status, new_status) == (401, 200), f"old {old_status}, new {new_status}")
+        finally:
+            auth.RECHECK_WINDOWS_S = interval
+            auth.reset_cache_for_tests()
+
         # upgrade: a token file the PREVIOUS code restricted (its exact recipe) must still be accepted,
         # untouched, so installed tokens keep working after this change lands
         legacy_dir = work / "legacy"
