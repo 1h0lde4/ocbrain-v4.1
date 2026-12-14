@@ -19,6 +19,7 @@ Design:
 import asyncio
 import contextvars
 import logging
+import math
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -35,7 +36,8 @@ from core.runtime.execution_graph import execution_registry
 from core.runtime.progress import ProgressMonitor
 from core.runtime.watchdog import GraphExecutionWatchdog
 from core.runtime.working_memory import WorkingMemory
-from core.workers.base import WorkerResult
+from core.governance.governance_kernel import BudgetGovernor, GovernanceVerdict
+from core.workers.base import GOVERNANCE_VERDICT_KEY, GOVERNOR_KEY, WorkerResult
 from core.cognitive.planner import Constraint, ConstraintKind
 from core.workflow.definition import (
     NodeStatus,
@@ -181,6 +183,73 @@ def _worker_result_from_dict(data: Optional[Dict[str, Any]]) -> Optional[WorkerR
         duration_ms=data.get("duration_ms", 0.0),
         metadata=data.get("metadata") or {},
     )
+
+
+def _is_budget_rejection(result: WorkerResult) -> bool:
+    """True only when BudgetGovernor itself refused this attempt before it ran (DEBT-007).
+
+    Decided from the structured verdict and governor name the worker records in
+    ``WorkerResult.metadata``; never from the wording of ``result.error``, so a
+    worker whose own failure message merely resembles a rejection is still an
+    ordinary failure. A refusal by any other governor is not matched either.
+    """
+    meta = result.metadata
+    return (
+        isinstance(meta, dict)
+        and meta.get(GOVERNANCE_VERDICT_KEY) == GovernanceVerdict.REJECT.value
+        and meta.get(GOVERNOR_KEY) == BudgetGovernor.name
+    )
+
+
+def _whole_non_negative(value: Any) -> int:
+    """``value`` as a whole, non-negative number of steps; 0 if it is not a usable count.
+
+    Per type on purpose: ``math.isfinite()`` raises ``OverflowError`` for an int
+    beyond float range, which would crash the workflow instead of ignoring or
+    rejecting the value. ints (any size) and finite floats are kept when
+    positive (floats truncated); bool, NaN, infinities, negatives, strings,
+    None and every other type give 0.
+    """
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return value if value > 0 else 0
+    if isinstance(value, float) and math.isfinite(value) and value > 0:
+        return int(value)
+    return 0
+
+
+def _governance_budget(
+    node_states: Dict[str, "WorkflowNodeState"], caller_budget: Any,
+) -> Dict[str, Any]:
+    """The ``budget`` dict handed to governance for one node attempt (DEBT-007).
+
+    ``BudgetGovernor`` is stateless by design (BUG-03 FIX): it can only judge
+    the counts it is given, so something must measure them. ``steps`` here is
+    the number of node attempts this execution has started so far: the sum of
+    ``attempts`` across ``node_states``, retries included and the attempt about
+    to run included. An attempt that is cancelled or fenced before it reaches
+    the worker still counts, which errs on the fail-closed side. It is measured
+    by the runtime, not attested by the caller.
+
+    ``attempts`` is checkpointed only at node boundaries, so ``resume()``
+    carries the attempts of nodes that were COMPLETED or FAILED at the last
+    checkpoint; retries of a node that was still in flight at a crash are not
+    carried. Each ``attempts`` value is clamped to a whole, non-negative number
+    so a corrupt checkpoint cannot lower the count.
+
+    A caller-supplied ``metadata["budget"]["steps"]`` is honoured only as a
+    non-negative base already consumed outside this execution (it is added to
+    the measured count, never substituted for it), so no caller value can lower
+    the count. Anything that is not a usable count is ignored. Other keys
+    (``tokens``, ``cost``) pass through unchanged: no measured source exists
+    for them yet (providers return a bare ``str``).
+    """
+    budget: Dict[str, Any] = dict(caller_budget) if isinstance(caller_budget, dict) else {}
+    budget["steps"] = _whole_non_negative(budget.get("steps")) + sum(
+        _whole_non_negative(state.attempts) for state in node_states.values()
+    )
+    return budget
 
 
 # DEBT-020 (Kernel freeze blocker, fixed 2026-09-06): which measures this
@@ -1198,6 +1267,9 @@ class WorkflowRuntime:
                     "attempt": attempt + 1,
                     "attempt_id": state.attempt_id,
                     **metadata,
+                    # After **metadata on purpose: the measured count must not
+                    # be replaceable by a caller-supplied "budget" (DEBT-007).
+                    "budget": _governance_budget(node_states, metadata.get("budget")),
                 },
                 governance_state={"recursion_depth": 0},
                 cancellation_token=cancel_token,
@@ -1216,6 +1288,12 @@ class WorkflowRuntime:
 
             if result.success:
                 return result
+
+            if _is_budget_rejection(result):
+                # Deterministic and monotonic: the measured count never goes down,
+                # so a retry could only be rejected again. This is a governance
+                # decision, not a transient failure, whatever the retry policy says.
+                break
 
             # Check if retryable
             if attempt < policy.max_retries:
