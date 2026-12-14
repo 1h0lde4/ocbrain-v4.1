@@ -1,8 +1,14 @@
-# Update — December 13, 2026 (v13). Read this before the v8 text below.
+# Update — December 14, 2026 (v14, on top of v13). Read this before the v8 text below.
 
 Where this update and v8 disagree, this update is newer. Re-verify against the remote before acting.
 
-## State read from the remote
+## December 14 delta (read before v13)
+- **#143 MERGED** (`18db156`): the Oct report now records the owner's Firefox-on-Ubuntu click-through. The owner also merged #142 (DEBT-007) meanwhile.
+- **#144 OPEN, DRAFT, all 10 checks green on `e6dfb78`, NOT merged: POSIX refuse-not-chmod** (`feat/posix-token-refuse-loose-mode-dec2026`). A token file with any group or other permission bit is refused and left untouched (`setup()` raises; a bare ASGI server answers 503) until `ocbrain token --rotate`; before, it was chmod-ed to 0600 and the same token kept. Owner-only files (0600, 0400) are accepted untouched. It changes behaviour accepted in PR #94, so it needs the owner's decision. Effect on existing installs: a hand-made 0644 token file, or a container secret mounted with a group/other bit, is refused after upgrading (mount it 0400).
+- Evidence for #144: real-file unit tests (7 loose modes refused and unchanged also after a restart; 0600/0400 accepted untouched; refuse, rotate, then old 401 and new 200 through the middleware); sabotage checks (an only-'other'-bits mask is caught by 3 tests; refuse-but-tighten by 7); real application run (0644 file: 503 on every request and the file stays 0644; the real `ocbrain token --rotate` gives a new 0600 file; after a restart old 401, new 200); the real `setup()` raises and leaves the file untouched, a 0600 control passes. NOT run: `main.py` end to end (needs chromadb). Docs in the PR: the Windows report gets a POSIX section; the DEBT-025 register row and a sync paragraph are updated.
+- Open decision for the owner: merge #144 or not. If merged, the POSIX item below is closed.
+
+## State read from the remote (v13, still valid except where the delta above says otherwise)
 - `main` = `566b770`, all 9 checks green. Merged on the owner's explicit instructions ("Do a deeper review, if nothing is wrong merge"; then "for the remaining PRs, reconcile, deep review then merge and check"): #133 (`66582d1`), #115 (`c16b315`), #123 (`ac7f3f8`), #118 (`8c5f726`), #112 (`1d18218`), and the docs reconciliation #139 (`566b770`). No PR of this batch is open. The owner also merged #137 and #138 (EventStream tests and quirks) meanwhile.
 - **Not touched, by design:** the other open PRs (#107 "not for merge", #131 HOLD, #130 installer, #91, #33 chromadb bump, ...). They are separate workstreams; "the remaining PRs" was read as #112, #115, #118, #123.
 - Section 17 of v8 items 2 and 5 are DONE. DEBT-025 stays OPEN.
@@ -18,7 +24,7 @@ Where this update and v8 disagree, this update is newer. Re-verify against the r
 1. **Finding 112-01:** a restart into `required` after an opt-out writes no `api.auth_enabled` record (documented, pinned by a test). Alternatives (read the last persisted mode at startup) are not implemented.
 2. **D2:** `get_settings()` as the effective-mode interface was recommended by the reviewers; the merge keeps it, but no explicit acceptance is recorded.
 3. **#118 human click-through: DONE by the owner on December 14, 2026**, on `main` `566b770` (no CSP message in the browser console; the status line, navigation buttons, module cards, a Settings toggle, sending a chat message and the separate settings page all worked). Browser and OS: **Firefox on Ubuntu** (a different engine from the headless Chromium 158 run, so CSP was enforced by two engines). Still unchecked: Windows, macOS, Safari, a frozen build. The Oct report still says a human click-through was not done; update that line with the next docs change.
-4. **POSIX:** a loose token-file mode is still tightened and the token kept, unlike Windows. A separate PR making it fail closed and require rotation was recommended; NOT started, waiting for the owner's go (changes PR #94 behaviour).
+4. **POSIX:** see the December 14 delta: PR #144 (draft) implements fail-closed-and-rotate; waiting for the owner's decision.
 5. ADR-KERNEL-09 owner decisions O1-O5 (control-plane authorization) are untouched.
 
 ## Open DEBT-025 obligations (recorded in KNOWN_ISSUES.md and the Windows report)
@@ -29,6 +35,8 @@ Control-plane authorization; Windows file ownership and attacker-controlled dire
 - v8 section 17 items 3, 7 and 9 still wait for the owner. Before item 7, check open PR #91 (config isolation, DEBT-012), which may overlap.
 
 ## Working notes
+- Commit a production change BEFORE running sabotage/mutation checks: restoring a file with `git checkout -- <file>` also wipes uncommitted real work (it happened once, and an invalid mutation result followed). Make each mutation assert that it applied.
+- Check the real function name before running a probe (`setup()`, not `start()`): a probe that fails on an AttributeError proves nothing.
 - Never use `pkill -f` / `pgrep -f` with a pattern that also appears in your own command line: it kills or matches your own shell (happened twice). Use `ps -eo pid,args | awk '/[p]attern/'` and kill by PID.
 - When asserting repository state before a pinned merge, read it from the API at that moment, not from a value remembered earlier.
 - Test runs rewrite `data/context.sqlite` and `config/*.toml`; run `git checkout -- data config` before `git stash`, `commit` or `merge`.
