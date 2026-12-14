@@ -124,7 +124,9 @@ Token required (30): `GET /status`, `/health`, `/modules`, `/config`, `/debug`, 
    data: before, a 401 or 500 body `{"detail": ...}` was rendered as a module called "detail" and as an all-off settings
    page. Checked in a real headless Chromium on Linux (a harness outside the repo, not part of CI) against mocked API
    responses, with hostile values for each of these paths, and against the real running application (every GET real;
-   mutating calls intercepted). Not checked: another browser, Windows, macOS, a frozen build, or a human click-through.
+   mutating calls intercepted). On December 14, 2026 the owner also clicked through the merged pages in **Firefox on Ubuntu**:
+   no Content Security Policy message in the console, and the status line, navigation, module cards, a Settings toggle,
+   sending a chat message and the separate settings page all worked. Not checked: Windows, macOS, Safari or a frozen build.
 3. **No lockout.** Denial logging is bounded; a flood is still answered, at about 400 requests per second measured.
 4. **The `Host` allowlist does not apply under the explicit opt-out.**
 5. **Whether a browser keeps the `#token=` URL in its history** is no longer relevant to the tray (it sends none),
