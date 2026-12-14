@@ -17,7 +17,7 @@ Where this update and v8 disagree, this update is newer. Re-verify against the r
 ## Decisions the owner has NOT recorded (merge does not decide them)
 1. **Finding 112-01:** a restart into `required` after an opt-out writes no `api.auth_enabled` record (documented, pinned by a test). Alternatives (read the last persisted mode at startup) are not implemented.
 2. **D2:** `get_settings()` as the effective-mode interface was recommended by the reviewers; the merge keeps it, but no explicit acceptance is recorded.
-3. **#118:** a human click-through of the web UI is still outstanding (only headless Chromium on Linux was run: no other browser, Windows, macOS or frozen build).
+3. **#118 human click-through: DONE by the owner on December 14, 2026**, on `main` `566b770` (no CSP message in the browser console; the status line, navigation buttons, module cards, a Settings toggle, sending a chat message and the separate settings page all worked). The owner did not state the browser or OS, so coverage beyond headless Chromium on Linux is unrecorded; the Oct report still says a human click-through was not done, update that line with the next docs change.
 4. **POSIX:** a loose token-file mode is still tightened and the token kept, unlike Windows. A separate PR making it fail closed and require rotation was recommended; NOT started, waiting for the owner's go (changes PR #94 behaviour).
 5. ADR-KERNEL-09 owner decisions O1-O5 (control-plane authorization) are untouched.
 
