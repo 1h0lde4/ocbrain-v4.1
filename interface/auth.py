@@ -505,6 +505,13 @@ def rotate_token() -> tuple[str, Path]:
 # ── Settings cache and opt-out transitions ───────────────────────────────────
 
 _cached: Optional[AuthSettings] = None
+# How often a RUNNING server re-checks that the token file is still private.  The cache signature
+# (modification time, size, inode) does not change when only permissions do, so without this a
+# server keeps accepting a token whose file was made readable after it started.  POSIX checks the
+# mode on every request (one stat); a Windows ACL read costs two subprocesses, so it is done at most
+# this often.  A refusal is remembered until the next check, so it is not lifted between checks.
+RECHECK_WINDOWS_S = 30.0
+_recheck: dict = {"at": None, "refusal": None}
 _last_mode: Optional[str] = None
 
 
@@ -531,8 +538,29 @@ def _note_mode(mode: str) -> None:
         _enqueue(EVENT_ENABLED, _transition_payload(mode, previous), kind="transition")
 
 
+def _recheck_private(path: Path) -> None:
+    """Refuse the cached token if its file has become reachable by other users since it was read."""
+    now = _clock()
+    last = _recheck["at"]
+    if last is None or now - last >= (RECHECK_WINDOWS_S if _IS_WINDOWS else 0.0):
+        _recheck["at"] = now
+        try:
+            _enforce_private_mode(path)
+            _recheck["refusal"] = None
+        except AuthConfigError as exc:
+            _recheck["refusal"] = str(exc)
+        except OSError as exc:  # e.g. the file vanished between the signature check and this one
+            _recheck["refusal"] = f"could not verify the permissions of the API token file {path}: {exc}"
+    if _recheck["refusal"] is not None:
+        raise AuthConfigError(_recheck["refusal"])
+
+
 def get_settings(configured_mode: Optional[Any] = None) -> AuthSettings:
-    """Resolve (and cache) the settings.  Raises AuthConfigError when unusable."""
+    """Resolve (and cache) the settings.  Raises AuthConfigError when unusable.
+
+    A cached file token is also re-checked for privacy (see ``_recheck_private``): a permission-only
+    change does not alter the file signature, so it would otherwise go unnoticed until a restart.
+    """
     global _cached
     mode = resolve_mode(configured_mode)
     _note_mode(mode)
@@ -546,9 +574,12 @@ def get_settings(configured_mode: Optional[Any] = None) -> AuthSettings:
         return cached
     if cached is not None and cached.mode == mode:
         if cached.source != "file" or _file_signature(token_path()) == cached.signature:
+            if cached.source == "file":
+                _recheck_private(token_path())
             return cached
         # the token file changed (rotation, deletion, tampering): re-resolve
     token, source, signature = _resolve_token()
+    _recheck.update(at=_clock(), refusal=None)  # _resolve_token just verified the file
     _cached = AuthSettings(mode=mode, token=token.encode("utf-8"), source=source, signature=signature)
     return _cached
 
@@ -557,6 +588,7 @@ def reset_cache_for_tests() -> None:
     global _cached, _last_mode
     _cached = None
     _last_mode = None
+    _recheck.update(at=None, refusal=None)
     _throttle.update(start=0.0, count=0, suppressed=0, warned=False, total=0, reasons={}, start_wall=0.0, window_id=0)
     _pending.clear()
     _audit_state.update(next_attempt=0.0, flushing=False, dropped_aggregates=0, dropped_denials=0, last_error_log=-1e9,

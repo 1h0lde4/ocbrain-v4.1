@@ -413,6 +413,43 @@ class TestTokenProvisioning:
         assert call(guarded, "GET", "/health", bearer(new))[0] == 200
         auth.reset_cache_for_tests()
 
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_a_running_server_notices_a_token_file_that_becomes_reachable(self, tmp_path):
+        path = self._token_file(tmp_path, 0o600)
+        assert auth.get_settings().token == TOKEN.encode()             # cached from here on
+        os.chmod(path, 0o644)                                          # the mode changes; mtime, size, inode do not
+        with pytest.raises(auth.AuthConfigError, match="other users"):
+            auth.get_settings()                                        # no restart
+        assert stat.S_IMODE(path.stat().st_mode) == 0o644              # left as found
+        with pytest.raises(auth.AuthConfigError, match="other users"):
+            auth.get_settings()                                        # and it stays refused
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_a_running_servers_refusal_ends_with_a_rotation_and_revokes_the_old_token(self, tmp_path, monkeypatch, events):
+        async def inner(scope, receive, send):
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+        guarded = auth.ApiAuthMiddleware(inner)
+        monkeypatch.delenv(auth.ENV_MODE, raising=False)
+        path = self._token_file(tmp_path, 0o600)
+        assert call(guarded, "GET", "/health", bearer(TOKEN))[0] == 200
+        os.chmod(path, 0o640)
+        assert call(guarded, "GET", "/health", bearer(TOKEN))[0] == 503   # even the exposed token itself
+        new, _ = auth.rotate_token()
+        assert call(guarded, "GET", "/health", bearer(TOKEN))[0] == 401
+        assert call(guarded, "GET", "/health", bearer(new))[0] == 200
+        auth.reset_cache_for_tests()
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_an_unchanged_private_file_is_still_read_once_not_per_request(self, tmp_path, monkeypatch):
+        self._token_file(tmp_path, 0o600)
+        reads = []
+        real = auth._resolve_token
+        monkeypatch.setattr(auth, "_resolve_token", lambda: reads.append(1) or real())
+        for _ in range(25):
+            assert auth.get_settings().token == TOKEN.encode()
+        assert len(reads) == 1
+
     def test_client_lookup_never_creates_the_file(self, tmp_path, monkeypatch):
         assert auth.read_token() is None
         assert not (tmp_path / "data" / "api_token").exists()
@@ -1081,6 +1118,32 @@ class TestWindowsAclLogic:
         state["sddl"] = "nothing useful here"
         with pytest.raises(auth.AuthConfigError, match="DACL"):
             auth.load_or_create_token()
+
+    def test_a_running_server_rechecks_the_acl_on_an_interval_not_on_every_request(self, win, monkeypatch):
+        # an ACL read costs two subprocesses, so it is not done per request; a change is noticed within the interval
+        calls, state = win
+        now = [1000.0]
+        monkeypatch.setattr(auth, "_clock", lambda: now[0])
+        token = auth.get_settings().token.decode()
+        reads = state["acl_reads"]
+        state["exposed"] = (token, "D:PAI(A;;FA;;;{sid})(A;;FR;;;BU)")   # the ACL is loosened while the server runs
+        for _ in range(10):
+            now[0] += 1.0
+            assert auth.get_settings().token.decode() == token           # inside the interval: not noticed yet
+        assert state["acl_reads"] == reads
+        now[0] += auth.RECHECK_WINDOWS_S
+        with pytest.raises(auth.AuthConfigError, match="other principals"):
+            auth.get_settings()
+        reads = state["acl_reads"]
+        for _ in range(10):                                              # refused on every request, one ACL read per interval
+            now[0] += 1.0
+            with pytest.raises(auth.AuthConfigError, match="other principals"):
+                auth.get_settings()
+        assert state["acl_reads"] == reads
+        state["exposed"] = None                                          # tightened by hand: accepted again at the next check
+        now[0] += auth.RECHECK_WINDOWS_S
+        assert auth.get_settings().token.decode() == token
+        assert not [c for c in calls if c[0] == "icacls"]                # never repaired
 
     def test_an_entry_the_parser_cannot_read_fails_closed(self, win):
         # a conditional entry nests parentheses; everything after it used to be dropped silently
