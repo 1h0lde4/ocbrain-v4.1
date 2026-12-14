@@ -108,6 +108,16 @@ class WorkerContext:
 
 # ── Worker Result ─────────────────────────────────────────────────────────────
 
+# Machine-readable keys WorkerResult.metadata carries when governance refused an
+# attempt before _run() ever started (DEBT-007). Consumers that must treat a
+# governance refusal differently from an ordinary failure (the workflow retry
+# loop) decide on these two fields, never on the wording of ``error``.
+# GOVERNANCE_VERDICT_KEY holds GovernanceVerdict.value ("reject"); GOVERNOR_KEY
+# holds the name of the Governor that produced the verdict.
+GOVERNANCE_VERDICT_KEY = "governance_verdict"
+GOVERNOR_KEY = "governor"
+
+
 @dataclass
 class WorkerResult:
     """Structured result from a worker execution.
@@ -255,6 +265,10 @@ class AbstractCognitiveWorker(ABC):
                 success=False,
                 error=f"Governance rejected: {gov_result.reason}",
                 duration_ms=(time.time() - start_time) * 1000,
+                metadata={
+                    GOVERNANCE_VERDICT_KEY: gov_result.verdict.value,
+                    GOVERNOR_KEY: gov_result.governor,
+                },
             )
 
         if gov_result.verdict == GovernanceVerdict.ESCALATE:
