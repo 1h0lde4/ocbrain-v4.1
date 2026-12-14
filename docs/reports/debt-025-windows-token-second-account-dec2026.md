@@ -54,7 +54,7 @@ On `1551f8a` a loosened token was also repaired, accepted, and the API answered 
   through the real middleware on the runner).
 - An entry the SDDL parser cannot read now fails closed. A conditional entry used to hide every
   entry after it.
-- POSIX is unchanged.
+- POSIX is covered by a separate change: see "POSIX" below.
 
 ## Supersedes
 
@@ -95,9 +95,24 @@ directories (file replacement, reparse points); detection of an ACL-only change 
   accepted a planted file whose ACL gave the user full control (reasoned from the code, not run).
 - **Directory rights are not covered.** The probe gives the second account read access only, not the
   rights to add or delete files, so a replaced file or a reparse point is untested.
-- **POSIX still tightens a loose mode and keeps the token**, which differs from the Windows policy.
-  Owner decision; not changed here.
+- Nothing further on POSIX: it follows the same policy (see "POSIX" below).
 - Not tested: rotation while another process holds the old file open; domain accounts; non-NTFS
   volumes; a non-English Windows; the frozen-build default location with a second account.
   Administrators can always take ownership.
 - The race checks sample timing over many rounds; they are not a proof over all schedules.
+
+## POSIX (follow-up change)
+
+The same exposure existed on POSIX in another form: a token file with a group or other permission bit
+was `chmod`-ed to `0600` and the same token kept, which erases the only record that it was readable.
+Now a token file with **any** group or other bit (`0644`, `0640`, `0604`, ...) is refused and left
+exactly as found: the launcher stops at start, a bare ASGI server answers 503, and the message says so.
+`ocbrain token --rotate` is the supported recovery and revokes the old token; owner-only files
+(`0600`, `0400`) are accepted and not touched. Creation was already `0600` from the first instant.
+
+**Effect on existing installs:** a token file that is not owner-only is refused after upgrading. That
+includes one a user created by hand with `0644`, and a container or orchestrator secret mounted with a
+group or other bit (mount it `0400`). The previous code tightened writable ones silently and failed on
+read-only mounts. Limits are the Windows ones: a running server does not notice a mode change on its
+own (the cache signature is modification time, size and inode), and tightening the mode by hand ends the
+refusal without invalidating a copy that may already exist.
