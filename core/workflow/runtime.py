@@ -36,7 +36,8 @@ from core.runtime.execution_graph import execution_registry
 from core.runtime.progress import ProgressMonitor
 from core.runtime.watchdog import GraphExecutionWatchdog
 from core.runtime.working_memory import WorkingMemory
-from core.workers.base import WorkerResult
+from core.governance.governance_kernel import BudgetGovernor, GovernanceVerdict
+from core.workers.base import GOVERNANCE_VERDICT_KEY, GOVERNOR_KEY, WorkerResult
 from core.cognitive.planner import Constraint, ConstraintKind
 from core.workflow.definition import (
     NodeStatus,
@@ -181,6 +182,22 @@ def _worker_result_from_dict(data: Optional[Dict[str, Any]]) -> Optional[WorkerR
         events_emitted=data.get("events_emitted", 0),
         duration_ms=data.get("duration_ms", 0.0),
         metadata=data.get("metadata") or {},
+    )
+
+
+def _is_budget_rejection(result: WorkerResult) -> bool:
+    """True only when BudgetGovernor itself refused this attempt before it ran (DEBT-007).
+
+    Decided from the structured verdict and governor name the worker records in
+    ``WorkerResult.metadata``; never from the wording of ``result.error``, so a
+    worker whose own failure message merely resembles a rejection is still an
+    ordinary failure. A refusal by any other governor is not matched either.
+    """
+    meta = result.metadata
+    return (
+        isinstance(meta, dict)
+        and meta.get(GOVERNANCE_VERDICT_KEY) == GovernanceVerdict.REJECT.value
+        and meta.get(GOVERNOR_KEY) == BudgetGovernor.name
     )
 
 
@@ -1271,6 +1288,12 @@ class WorkflowRuntime:
 
             if result.success:
                 return result
+
+            if _is_budget_rejection(result):
+                # Deterministic and monotonic: the measured count never goes down,
+                # so a retry could only be rejected again. This is a governance
+                # decision, not a transient failure, whatever the retry policy says.
+                break
 
             # Check if retryable
             if attempt < policy.max_retries:

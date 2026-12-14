@@ -48,7 +48,11 @@ from core.runtime.execution_budget import ExecutionBudget
 from core.workers.base import AbstractCognitiveWorker, WorkerContext, WorkerResult
 from core.governance.governance_kernel import (
     BudgetGovernor,
+    GovernanceAction,
     GovernanceKernel,
+    GovernanceResult,
+    GovernanceVerdict,
+    Governor,
     get_governance_kernel,
 )
 from core.events.event_stream import EventStream, SQLiteEventStore, get_event_stream
@@ -815,8 +819,11 @@ class BudgetProbeNodeWorker(AbstractCognitiveWorker):
     async def _run(self, context: WorkerContext) -> WorkerResult:
         node_id = (context.metadata or {}).get("node_id")
         type(self).seen.append((node_id, dict((context.metadata or {}).get("budget") or {})))
-        if ((context.metadata or {}).get("node_config") or {}).get("fail"):
-            return WorkerResult(success=False, error="probe failure")
+        config = (context.metadata or {}).get("node_config") or {}
+        if config.get("fail"):
+            return WorkerResult(
+                success=False, error=config.get("error", "probe failure"),
+                metadata=dict(config.get("result_metadata") or {}))
         return WorkerResult(success=True, output="probe ok")
 
     @classmethod
@@ -838,6 +845,56 @@ def _retrying_probe_definition(workflow_id: str, max_retries: int, *, fail: bool
         )],
         entry_node="a",
     )
+
+
+def _kernel_with_budget(max_steps: int) -> GovernanceKernel:
+    """A private kernel whose BudgetGovernor has the given step limit."""
+    kernel = GovernanceKernel()
+    kernel._governors = [g for g in kernel._governors if not isinstance(g, BudgetGovernor)]
+    kernel.register_governor(BudgetGovernor(max_steps=max_steps))
+    return kernel
+
+
+def _runtime_for(kernel: GovernanceKernel) -> WorkflowRuntime:
+    registry = WorkerRegistry()
+    registry.register(BudgetProbeNodeWorker)
+    stream = get_event_stream()
+    return WorkflowRuntime(
+        execution_runtime=ExecutionRuntime(
+            worker_registry=registry, governance=kernel, event_stream=stream),
+        event_stream=stream,
+    )
+
+
+def _record_worker_evaluations(kernel: GovernanceKernel) -> list:
+    """step_count of every worker_execute evaluation the kernel is asked for."""
+    evaluated: list = []
+    real_evaluate = kernel.evaluate_action
+
+    def spy(action):
+        if action.action_type == "worker_execute":
+            evaluated.append(action.metadata["step_count"])
+        return real_evaluate(action)
+
+    kernel.evaluate_action = spy
+    return evaluated
+
+
+class _RejectFirstTwoGovernor(Governor):
+    """A non-budget governor that rejects the first two worker_execute actions."""
+    name = "RejectFirstTwoGovernor"
+
+    def __init__(self) -> None:
+        self.seen = 0
+
+    def evaluate(self, action: GovernanceAction) -> GovernanceResult:
+        if action.action_type != "worker_execute":
+            return super().evaluate(action)
+        self.seen += 1
+        if self.seen <= 2:
+            return GovernanceResult(
+                verdict=GovernanceVerdict.REJECT, reason="not yet", governor=self.name)
+        return GovernanceResult(verdict=GovernanceVerdict.APPROVE, governor=self.name)
 
 
 class TestWorkflowRuntimeBudgetAccumulation:
@@ -878,43 +935,156 @@ class TestWorkflowRuntimeBudgetAccumulation:
         assert BudgetProbeNodeWorker.steps() == [1, 2, 1, 2]
 
     @pytest.mark.asyncio
-    async def test_the_governor_rejects_once_measured_steps_exceed_its_limit(self):
-        """End to end through the real worker -> kernel -> BudgetGovernor path:
-        the REJECT branch DEBT-007 recorded as unreachable is now reached."""
+    async def test_a_budget_rejection_is_terminal_for_the_node(self):
+        """End to end through the real worker -> kernel -> BudgetGovernor path.
+        The measured count only grows, so once the governor rejects an attempt
+        a retry can only be rejected again: the retry loop must stop at once,
+        make no further governance evaluation, and run nothing downstream."""
         BudgetProbeNodeWorker.reset()
-        kernel = GovernanceKernel()
-        kernel._governors = [g for g in kernel._governors if not isinstance(g, BudgetGovernor)]
-        kernel.register_governor(BudgetGovernor(max_steps=2))
-        registry = WorkerRegistry()
-        registry.register(BudgetProbeNodeWorker)
-        stream = get_event_stream()
-        runtime = WorkflowRuntime(
-            execution_runtime=ExecutionRuntime(
-                worker_registry=registry, governance=kernel, event_stream=stream),
-            event_stream=stream,
+        kernel = _kernel_with_budget(2)
+        evaluated = _record_worker_evaluations(kernel)
+        d = WorkflowDefinition(
+            workflow_id="w-steps-reject",
+            nodes=[WorkflowNode(
+                       node_id="a", worker_type="BudgetProbeNodeWorker", config={"fail": True},
+                       retry_policy=RetryPolicy(max_retries=4, backoff_seconds=0.0)),
+                   WorkflowNode(node_id="b", worker_type="BudgetProbeNodeWorker")],
+            edges=[WorkflowEdge(from_node="a", to_node="b")],
+            entry_node="a",
         )
 
-        evaluated: list = []
-        real_evaluate = kernel.evaluate_action
-
-        def spy(action):
-            if "step_count" in (action.metadata or {}):
-                evaluated.append(action.metadata["step_count"])
-            return real_evaluate(action)
-
-        kernel.evaluate_action = spy
-
-        result = await runtime.execute(_retrying_probe_definition("w-steps-reject", 4), query="q")
+        result = await _runtime_for(kernel).execute(d, query="q")
 
         assert result.success is False
-        # The governor was handed the measured count on every attempt...
-        assert evaluated == [1, 2, 3, 4, 5]
-        # ...attempts 1 and 2 were within budget and ran; 3-5 never reached _run().
-        assert BudgetProbeNodeWorker.steps() == [1, 2]
-        assert "Step budget exhausted (" in result.node_results["a"].error
-        # Observed, deliberately not endorsed: the retry loop keeps retrying a
-        # rejection that can only repeat (the count never goes down). It is
-        # bounded by max_retries; see KNOWN_ISSUES.md DEBT-007.
+        # Attempts 1 and 2 were within budget and ran; attempt 3 was rejected and was the last.
+        assert evaluated == [1, 2, 3]
+        assert [(n, b.get("steps")) for n, b in BudgetProbeNodeWorker.seen] == [("a", 1), ("a", 2)]
+        assert "Step budget exhausted (3/2)" in result.node_results["a"].error
+        assert "b" not in result.node_results
+
+    @pytest.mark.asyncio
+    async def test_the_rejected_attempt_carries_a_machine_readable_marker(self):
+        BudgetProbeNodeWorker.reset()
+        result = await _runtime_for(_kernel_with_budget(0)).execute(
+            _retrying_probe_definition("w-steps-marker", 0, fail=False), query="q")
+        meta = result.node_results["a"].metadata
+        # ExecutionRuntime.invoke() adds worker_type/request_id, so assert the two keys, not equality.
+        assert meta["governance_verdict"] == "reject"
+        assert meta["governor"] == "BudgetGovernor"
+
+    @pytest.mark.asyncio
+    async def test_a_failure_that_only_reads_like_a_budget_rejection_is_still_retried(self):
+        """The retry loop must not classify by message text: a worker's own
+        failure that merely repeats the words is an ordinary failure."""
+        BudgetProbeNodeWorker.reset()
+        runtime = _make_workflow_runtime(BudgetProbeNodeWorker)
+        d = WorkflowDefinition(
+            workflow_id="w-steps-lookalike",
+            nodes=[WorkflowNode(
+                node_id="a", worker_type="BudgetProbeNodeWorker",
+                config={"fail": True, "error": "Governance rejected: Step budget exhausted (3/2)"},
+                retry_policy=RetryPolicy(max_retries=3, backoff_seconds=0.0))],
+            entry_node="a",
+        )
+        result = await runtime.execute(d, query="q")
+        assert result.success is False
+        assert BudgetProbeNodeWorker.steps() == [1, 2, 3, 4]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("result_metadata", [
+        {"governor": "BudgetGovernor"},                                   # no verdict
+        {"governance_verdict": "escalate", "governor": "BudgetGovernor"},  # not a rejection
+        {"governance_verdict": "reject", "governor": "RecursionGovernor"},  # another governor
+        {"governance_verdict": "reject"},                                  # no governor
+    ])
+    async def test_only_the_exact_budget_rejection_marker_is_terminal(self, result_metadata):
+        BudgetProbeNodeWorker.reset()
+        runtime = _make_workflow_runtime(BudgetProbeNodeWorker)
+        d = WorkflowDefinition(
+            workflow_id="w-steps-marker-shape",
+            nodes=[WorkflowNode(
+                node_id="a", worker_type="BudgetProbeNodeWorker",
+                config={"fail": True, "result_metadata": result_metadata},
+                retry_policy=RetryPolicy(max_retries=2, backoff_seconds=0.0))],
+            entry_node="a",
+        )
+        await runtime.execute(d, query="q")
+        assert BudgetProbeNodeWorker.steps() == [1, 2, 3]
+
+    @pytest.mark.asyncio
+    async def test_no_backoff_is_slept_after_the_rejected_attempt(self, monkeypatch):
+        BudgetProbeNodeWorker.reset()
+        real_sleep = asyncio.sleep
+        slept: list = []
+
+        async def recording_sleep(delay, *args, **kwargs):
+            if delay in (7.5, 15.0, 30.0):  # this test's backoff schedule; anything else is untouched
+                slept.append(delay)
+                return await real_sleep(0)
+            return await real_sleep(delay, *args, **kwargs)
+
+        monkeypatch.setattr(asyncio, "sleep", recording_sleep)
+        d = WorkflowDefinition(
+            workflow_id="w-steps-no-backoff",
+            nodes=[WorkflowNode(
+                node_id="a", worker_type="BudgetProbeNodeWorker", config={"fail": True},
+                retry_policy=RetryPolicy(max_retries=4, backoff_seconds=7.5))],
+            entry_node="a",
+        )
+        await _runtime_for(_kernel_with_budget(2)).execute(d, query="q")
+        # Attempts 1 and 2 ran and failed (backoff after each); attempt 3 was rejected: none after it.
+        assert slept == [7.5, 15.0]
+
+    @pytest.mark.asyncio
+    async def test_a_rejection_by_another_governor_is_still_retried(self):
+        """Only a positively identified BudgetGovernor rejection is terminal."""
+        BudgetProbeNodeWorker.reset()
+        kernel = _kernel_with_budget(100)
+        kernel.register_governor(_RejectFirstTwoGovernor())
+        evaluated = _record_worker_evaluations(kernel)
+
+        result = await _runtime_for(kernel).execute(
+            _retrying_probe_definition("w-steps-other-governor", 3, fail=False), query="q")
+
+        assert result.success is True
+        assert evaluated == [1, 2, 3]
+        assert BudgetProbeNodeWorker.steps() == [3]
+
+    @pytest.mark.asyncio
+    async def test_compile_time_plan_size_and_runtime_attempts_are_counted_separately(self):
+        """Two measurement stages share one limit. plan_compile admits a plan by
+        the number of steps it contains; the runtime counts node attempts that
+        actually start. The planned steps must not be counted a second time."""
+        BudgetProbeNodeWorker.reset()
+        kernel = _kernel_with_budget(3)
+
+        def admit(planned_steps: int) -> GovernanceVerdict:
+            return kernel.evaluate_action(GovernanceAction(
+                action_type="plan_compile", worker_id="t", description="t",
+                metadata={"step_count": planned_steps})).verdict
+
+        # Stage 1, admission by plan size: three planned steps fit, four do not.
+        assert admit(3) == GovernanceVerdict.APPROVE
+        assert admit(4) == GovernanceVerdict.REJECT
+
+        # Stage 2, runtime: those three steps run as attempts 1, 2, 3 (not 4, 5, 6).
+        runtime = _runtime_for(kernel)
+        chain = WorkflowDefinition(
+            workflow_id="w-two-stages",
+            nodes=[WorkflowNode(node_id=n, worker_type="BudgetProbeNodeWorker") for n in ("a", "b", "c")],
+            edges=[WorkflowEdge(from_node="a", to_node="b"), WorkflowEdge(from_node="b", to_node="c")],
+            entry_node="a",
+        )
+        assert (await runtime.execute(chain, query="q")).success is True
+        assert BudgetProbeNodeWorker.steps() == [1, 2, 3]
+
+        # A one-step plan is admitted at compile time, yet its fourth attempt is not allowed.
+        BudgetProbeNodeWorker.reset()
+        assert admit(1) == GovernanceVerdict.APPROVE
+        retried = await runtime.execute(_retrying_probe_definition("w-two-stages-retry", 5), query="q")
+        assert retried.success is False
+        assert BudgetProbeNodeWorker.steps() == [1, 2, 3]
+        assert "Step budget exhausted (4/3)" in retried.node_results["a"].error
 
     @pytest.mark.asyncio
     async def test_resume_continues_the_count_from_the_checkpoint(self):
