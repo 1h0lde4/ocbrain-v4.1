@@ -88,11 +88,11 @@ Opening a PR to `main` is what runs CI on Python 3.11 and 3.12, which is the evi
 
 ## 6. The stale statement about cancellation stages
 
-**Facts (re-derived against `origin/main` `4fb2de7`).** `KNOWN_ISSUES.md` says "**Cancellation is still not solved:** issue #105 remains OPEN and stages C-a to C-d are not started" (the Dec 4 status update). PR #128, merged as `5642362` after that update, implements C-a. `KNOWN_ISSUES.md` does not mention #128.
+**Facts (re-derived against `origin/main` `4fb2de7`).** `KNOWN_ISSUES.md` says "**Cancellation is still not solved:** issue #105 remains OPEN and stages C-a to C-d are not started" (the Dec 4 status update). PR #128, merged as `5642362` after that update, implements C-a. `KNOWN_ISSUES.md` does not mention #128. (Later, `docs/architecture/decisions/ADR_KERNEL_10_WORKFLOW_INSTANCE_CLAIM.md` on `main` began to mention it: section 4.11 records the integration of #128 with the DEBT-028 claim as "implemented, verified locally" against `5642362`. The register is still the stale document.)
 
 **Draft comment for issue #105 (for whoever owns it; not posted):**
 
-> Observation from the Q4-b independent review (documentation only, no code change requested). On `main` `4fb2de7`, `KNOWN_ISSUES.md` still says stages C-a to C-d of the cancellation work are not started, but PR #128 (merge `5642362`) implements C-a: `ExecutionRuntime.invoke()` clears WorkingMemory in a `finally` before the awaited completion event, and a `CancelledError` escaping `execute()` publishes no completion event and propagates. Per its commit message, `Worker.execute()` still turns cancellation into a failed result (stage C-c), so nothing triggers yet. Suggest the register be updated by the #105 owner. The review does not touch #105 and writes no cancellation tests.
+> Observation from the Q4-b independent review (documentation only, no code change requested). On `main` `4fb2de7`, `KNOWN_ISSUES.md` still says stages C-a to C-d of the cancellation work are not started, but PR #128 (merge `5642362`) implements C-a: `ExecutionRuntime.invoke()` clears WorkingMemory in a `finally` before the awaited completion event, and a `CancelledError` escaping `execute()` publishes no completion event and propagates. Per its commit message, `Worker.execute()` still turns cancellation into a failed result (stage C-c), so nothing triggers yet. ADR_KERNEL_10 section 4.11 already records how #128 integrates with the instance claim, so the register is the only stale place. Suggest it be updated by the #105 owner. The review does not touch #105 and writes no cancellation tests.
 
 **Suggested replacement sentence** for the register: "Cancellation is still not solved: issue #105 remains OPEN; stage C-a (PR #128, merge `5642362`) is on `main` and inert until C-c; the status of C-b to C-d should be confirmed by the #105 owner." (The review cannot confirm C-b to C-d from the repository alone.)
 
@@ -140,6 +140,17 @@ Data: `data/dependabot_open_alerts_2026-12-12.tsv` (read-only API call, 2026-12-
 
 **Not verified:** that the embedded client is unaffected in practice (no test or exploit attempt was made); the CVSS of GHSA-36p7 is reported as 0.0 by the API.
 
+## Re-checks after `main` moved (2026-12-13)
+
+`main` moved while this was prepared (`4fb2de7`, `2d1b9b9`, `395131a`, then `566b770`). Two re-checks are recorded as new files; earlier records are not edited.
+
+| Record | Result | How to read it |
+|---|---|---|
+| `recorded/R02_LOCATOR_AFTER_MAIN_566b770.txt` | the unchanged `analyze_r02.py`, base `2491ae4` to head `566b770`: 8 of 8 located rows UNCHANGED (`interface/api.py` has 6 changed hunks and `core/orchestrator.py` 5, none overlapping the located lines) | the preliminary conclusion of the R01/R02 package (the located code behind the five HTTP-layer findings is unchanged) extends to `566b770`. Still preliminary and still no disposition. |
+| `recorded/R02_R06_CHECKS_AFTER_MAIN_566b770_INFORMATIONAL.txt` | the earlier R02-R06 script gives 20 of 23; C05, C06 and C22 now fail | expected signals, not errors. C05 and C06: code changed on `main` since `9e50e37` (DEBT-025 auth, DEBT-028 workflow claims, DEBT-008 EventStream and others). C22: `ADR_KERNEL_10` now mentions #128. The R02-R06 results stay valid for `5642362` and were not re-executed. |
+
+**Open point for the owner:** the AZ2 observations (package 2026-12-09) are for `5642362`. Code has changed on `main` since (auth, claims, EventStream), so refreshing AZ2 on current `main` before the independent review would be a new execution needing its own authorization. The R02 locator result above is evidence that the located code did not move, not a substitute for re-running behaviour.
+
 ## Files
 
-`analysis/check_facts.py` (read-only fact check, 17 checks), `data/dependabot_open_alerts_2026-12-12.tsv`, `recorded/CHECK_FACTS_OUTPUT.txt` (run at `main` `2d1b9b9`), `recorded/CHECK_FACTS_OUTPUT_AFTER_MAIN_395131a.txt` (the same 17 checks after `main` moved to `395131a`; identical verdicts), `SHA256SUMS.txt`.
+`analysis/check_facts.py` (read-only fact check, 17 checks), `data/dependabot_open_alerts_2026-12-12.tsv`, `recorded/CHECK_FACTS_OUTPUT.txt` (run at `main` `2d1b9b9`), `recorded/CHECK_FACTS_OUTPUT_AFTER_MAIN_395131a.txt` (the same 17 checks after `main` moved to `395131a`; identical verdicts), `recorded/R02_LOCATOR_AFTER_MAIN_566b770.txt`, `recorded/R02_R06_CHECKS_AFTER_MAIN_566b770_INFORMATIONAL.txt`, `SHA256SUMS.txt`.
