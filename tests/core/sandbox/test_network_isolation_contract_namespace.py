@@ -157,8 +157,11 @@ needs_namespace_host = pytest.mark.skipif(not _HOST_READY, reason=_SKIP_REASON)
 
 class AllocationCollisionViolation(ContractViolation):
     """B04-F1: two live sandboxes owned by different processes were given the same
-    gateway /30. It is not DEBT-039 or DEBT-040 (no sandbox is shown to reach another);
-    it is the addressing precondition both rely on."""
+    gateway /30. The case asserts only the collision. It does not test whether the
+    first-created sandbox can reach the second one's proxy (the direction the duplicate
+    route does not break); a hand-built replica of the addressing suggests it can (§23.9
+    of the reconciliation document), so this is a candidate DEBT-039-class reach, not only
+    an availability failure. It is the addressing precondition both DEBT-039 and DEBT-040 rely on."""
 
 
 def _red_mark(violation: type[ContractViolation], token: str, finding: str, tc: str) -> pytest.MarkDecorator:
