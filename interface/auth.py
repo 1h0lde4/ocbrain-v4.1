@@ -505,13 +505,23 @@ def rotate_token() -> tuple[str, Path]:
 # ── Settings cache and opt-out transitions ───────────────────────────────────
 
 _cached: Optional[AuthSettings] = None
-# How often a RUNNING server re-checks that the token file is still private.  The cache signature
-# (modification time, size, inode) does not change when only permissions do, so without this a
-# server keeps accepting a token whose file was made readable after it started.  POSIX checks the
-# mode on every request (one stat); a Windows ACL read costs two subprocesses, so it is done at most
-# this often.  A refusal is remembered until the next check, so it is not lifted between checks.
+# A RUNNING server re-checks that the token file is still private.  The cache signature (modification
+# time, size, inode) does not change when only permissions do, so without this a server keeps
+# accepting a token whose file was made readable after it started.
+#
+# POSIX: one stat, on every request.  Windows: an ACL read costs two subprocesses, so it is request
+# driven, not a timer: the first request after RECHECK_WINDOWS_S has passed since the last COMPLETED
+# inspection triggers a new one, so no request is served on a verification older than that.  It runs
+# in a worker thread (never on the event loop); concurrent requests share that one inspection and
+# wait for it at most RECHECK_WAIT_S, then are refused.
+#
+# State: ``checked_at`` is when the last inspection COMPLETED, ``refusal`` is why the file is not
+# trusted (None = verified), ``inflight`` is the running inspection.  A refusal is set BEFORE an
+# inspection starts and replaced only by its result, so anything that stops it leaves the file
+# refused; a refusal ends only with a successful inspection or a rotation.
 RECHECK_WINDOWS_S = 30.0
-_recheck: dict = {"at": None, "refusal": None}
+RECHECK_WAIT_S = 2.0
+_recheck: dict = {"checked_at": None, "refusal": None, "inflight": None}
 _last_mode: Optional[str] = None
 
 
@@ -538,21 +548,74 @@ def _note_mode(mode: str) -> None:
         _enqueue(EVENT_ENABLED, _transition_payload(mode, previous), kind="transition")
 
 
+_UNFINISHED = "verification of the API token file privacy did not complete"
+
+
+def _recheck_due() -> bool:
+    last = _recheck["checked_at"]
+    return last is None or _clock() - last >= (RECHECK_WINDOWS_S if _IS_WINDOWS else 0.0)
+
+
+def _inspect_private(path: Path) -> Optional[str]:
+    """Blocking.  None when the token file is private, otherwise why it is not trusted.
+
+    Any ordinary failure (a timeout, undecodable output, an unexpected exception) is a refusal:
+    failing to establish privacy must never leave the cached token usable.  KeyboardInterrupt,
+    SystemExit and cancellation are not Exceptions and still propagate.
+    """
+    try:
+        _enforce_private_mode(path)
+        return None
+    except AuthConfigError as exc:
+        return str(exc)
+    except Exception as exc:
+        return f"could not verify the privacy of the API token file {path}: {type(exc).__name__}: {exc}"
+
+
+def _record_inspection(refusal: Optional[str]) -> None:
+    _recheck["refusal"] = refusal
+    _recheck["checked_at"] = _clock()  # completion time: the next interval starts now
+
+
 def _recheck_private(path: Path) -> None:
-    """Refuse the cached token if its file has become reachable by other users since it was read."""
-    now = _clock()
-    last = _recheck["at"]
-    if last is None or now - last >= (RECHECK_WINDOWS_S if _IS_WINDOWS else 0.0):
-        _recheck["at"] = now
-        try:
-            _enforce_private_mode(path)
-            _recheck["refusal"] = None
-        except AuthConfigError as exc:
-            _recheck["refusal"] = str(exc)
-        except OSError as exc:  # e.g. the file vanished between the signature check and this one
-            _recheck["refusal"] = f"could not verify the permissions of the API token file {path}: {exc}"
+    """Refuse the cached token if its file is not (or is no longer) verified private.  Never blocks on
+    a running Windows inspection: the middleware awaits it first (``verify_token_file_privacy``).
+    """
+    if _recheck_due():
+        if _recheck["inflight"] is not None:
+            raise AuthConfigError("the API token file's privacy is being re-verified; refusing until that completes")
+        _recheck["refusal"] = _UNFINISHED  # set first: anything that stops the inspection leaves it refused
+        _record_inspection(_inspect_private(path))
     if _recheck["refusal"] is not None:
         raise AuthConfigError(_recheck["refusal"])
+
+
+async def _inspect_in_worker(path: Path) -> None:
+    try:
+        refusal = await asyncio.get_running_loop().run_in_executor(None, _inspect_private, path)
+        _record_inspection(refusal)
+    finally:
+        _recheck["inflight"] = None  # a cancelled or failed flight leaves ``refusal`` set
+
+
+async def verify_token_file_privacy() -> None:
+    """Windows: re-verify the cached token file's ACL when due WITHOUT blocking the event loop.
+
+    One inspection is shared by every request that finds one due or running; none of them may rely
+    on the previous verification while it runs.  Raises AuthConfigError when the wait exceeds
+    RECHECK_WAIT_S (the inspection carries on and the next request sees its result).
+    """
+    cached = _cached
+    if not _IS_WINDOWS or cached is None or cached.source != "file" or not _recheck_due():
+        return
+    flight = _recheck["inflight"]
+    if flight is None:
+        _recheck["refusal"] = _UNFINISHED
+        flight = _recheck["inflight"] = asyncio.ensure_future(_inspect_in_worker(token_path()))
+    try:
+        await asyncio.wait_for(asyncio.shield(flight), timeout=RECHECK_WAIT_S)
+    except asyncio.TimeoutError:
+        raise AuthConfigError("re-verifying the API token file's privacy is taking too long; refusing the request") from None
 
 
 def get_settings(configured_mode: Optional[Any] = None) -> AuthSettings:
@@ -579,7 +642,7 @@ def get_settings(configured_mode: Optional[Any] = None) -> AuthSettings:
             return cached
         # the token file changed (rotation, deletion, tampering): re-resolve
     token, source, signature = _resolve_token()
-    _recheck.update(at=_clock(), refusal=None)  # _resolve_token just verified the file
+    _recheck.update(checked_at=_clock(), refusal=None)  # _resolve_token just verified the file
     _cached = AuthSettings(mode=mode, token=token.encode("utf-8"), source=source, signature=signature)
     return _cached
 
@@ -588,7 +651,7 @@ def reset_cache_for_tests() -> None:
     global _cached, _last_mode
     _cached = None
     _last_mode = None
-    _recheck.update(at=None, refusal=None)
+    _recheck.update(checked_at=None, refusal=None, inflight=None)
     _throttle.update(start=0.0, count=0, suppressed=0, warned=False, total=0, reasons={}, start_wall=0.0, window_id=0)
     _pending.clear()
     _audit_state.update(next_attempt=0.0, flushing=False, dropped_aggregates=0, dropped_denials=0, last_error_log=-1e9,
@@ -990,6 +1053,7 @@ class ApiAuthMiddleware:
             return
 
         try:
+            await verify_token_file_privacy()        # Windows: off the event loop, shared, bounded
             settings = self._settings_provider()
             if _disable_audit_pending():
                 await flush_audit()                  # bounded by AUDIT_TIMEOUT_S and the retry backoff

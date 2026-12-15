@@ -948,6 +948,8 @@ class TestWindowsAclLogic:
 
         def fake(args):
             calls.append(list(args))
+            if args[0] == "whoami" and state.get("whoami_error"):
+                raise state["whoami_error"]
             if args[0] == "whoami":
                 out = state["whoami"] if state["whoami"] is not None else f'"HOST\\\\user","{state["sid"]}"'
                 return subprocess.CompletedProcess(args, 0, out + "\n", "")
@@ -957,6 +959,10 @@ class TestWindowsAclLogic:
         monkeypatch.setattr(auth, "_run_tool", fake)
         def fake_sddl(path):
             state["acl_reads"] += 1
+            if state.get("on_inspect"):
+                state["on_inspect"]()                      # lets a test block, or advance the clock, mid-inspection
+            if state.get("inspect_error"):
+                raise state["inspect_error"]
             # "initial": the ACL a file carries until icacls has changed it
             if state["initial"] is not None and not any(c[0] == "icacls" for c in calls):
                 return state["initial"].format(sid=state["sid"])
@@ -1144,6 +1150,30 @@ class TestWindowsAclLogic:
         now[0] += auth.RECHECK_WINDOWS_S
         assert auth.get_settings().token.decode() == token
         assert not [c for c in calls if c[0] == "icacls"]                # never repaired
+
+    # ---- a failed inspection must never leave the cached token usable (review of #145)
+    @pytest.mark.parametrize("hook,error", [
+        ("whoami_error", subprocess.TimeoutExpired("whoami", 20)),
+        ("inspect_error", subprocess.TimeoutExpired("icacls", 20)),
+        ("inspect_error", RuntimeError("unexpected")),
+        ("inspect_error", UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad icacls output")),
+    ], ids=["whoami-timeout", "icacls-timeout", "unexpected-exception", "undecodable-output"])
+    def test_a_failed_recheck_never_leaves_the_cached_token_usable(self, win, monkeypatch, hook, error):
+        calls, state = win
+        now = [1000.0]
+        monkeypatch.setattr(auth, "_clock", lambda: now[0])
+        token = auth.get_settings().token.decode()
+        state[hook] = error
+        now[0] += auth.RECHECK_WINDOWS_S + 1.0                      # the interval expires: the next request inspects
+        with pytest.raises(auth.AuthConfigError, match="could not verify"):
+            auth.get_settings()                                      # fails closed, not an escaping exception
+        for _ in range(10):                                          # and stays refused for the whole interval
+            now[0] += 1.0
+            with pytest.raises(auth.AuthConfigError, match="could not verify"):
+                auth.get_settings()
+        state[hook] = None                                           # recovery needs a SUCCESSFUL verification
+        now[0] += auth.RECHECK_WINDOWS_S + 1.0
+        assert auth.get_settings().token.decode() == token
 
     def test_an_entry_the_parser_cannot_read_fails_closed(self, win):
         # a conditional entry nests parentheses; everything after it used to be dropped silently
