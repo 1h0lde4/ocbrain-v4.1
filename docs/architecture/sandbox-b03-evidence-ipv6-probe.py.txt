@@ -1,0 +1,153 @@
+"""Guest-side experiment: what the merged IPv6 guard reads versus what the kernel does.
+Runs only inside a throwaway emulated guest with no network device."""
+from __future__ import annotations
+
+import os
+import socket
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, "/exp")
+from _sandbox_network import evaluate_ipv6, proc_ipv6_sources  # noqa: E402  (merged module, unmodified)
+
+
+def sh(*args: str) -> str:
+    done = subprocess.run(args, capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        return f"rc={done.returncode} {done.stderr.strip()}"
+    return done.stdout.strip()
+
+
+def val(scope: str, ns: str | None = None) -> str:
+    path = f"/proc/sys/net/ipv6/conf/{scope}/disable_ipv6"
+    if ns is None:
+        try:
+            with open(path, encoding="ascii") as handle:
+                return handle.read().strip()
+        except OSError as exc:
+            return type(exc).__name__
+    return sh("ip", "netns", "exec", ns, "/bin/busybox", "cat", path)
+
+
+def put(scope: str, value: str, ns: str | None = None) -> None:
+    path = f"/proc/sys/net/ipv6/conf/{scope}/disable_ipv6"
+    if ns is None:
+        with open(path, "w", encoding="ascii") as handle:
+            handle.write(value)
+    else:
+        print("   ", sh("ip", "netns", "exec", ns, "/bin/busybox", "sh", "-c", f"echo {value} > {path}"), end="")
+    time.sleep(0.3)
+
+
+def v6(dev: str, ns: str | None = None) -> str:
+    prefix = [] if ns is None else ["ip", "netns", "exec", ns]
+    out = sh(*prefix, "ip", "-6", "-o", "addr", "show", "dev", dev)
+    addrs = [line.split()[3] for line in out.splitlines() if "inet6" in line]
+    return ",".join(addrs) if addrs else "(no IPv6 address)"
+
+
+def state(label: str, scopes: tuple[str, ...], ns: str | None = None) -> None:
+    values = " ".join(f"{s}={val(s, ns)}" for s in scopes)
+    decision = evaluate_ipv6(proc_ipv6_sources())
+    where = "init netns" if ns is None else f"netns {ns}"
+    print(f"  [{label}] {where}: {values}")
+    if ns is None:
+        print(f"      guard says {decision.state.value.upper()}: {decision.reason}")
+
+
+def connect_from_peer(address: str, port: int) -> str:
+    code = (
+        "import socket;s=socket.socket(socket.AF_INET6,socket.SOCK_STREAM);s.settimeout(3);"
+        f"s.connect(('{address}',{port}));print('CONNECTED', s.recv(64).decode())"
+    )
+    return sh("ip", "netns", "exec", "peer", sys.executable, "-c", code)
+
+
+print("kernel", os.uname().release, "| cmdline has ipv6.disable:", "ipv6.disable" in open("/proc/cmdline").read())
+print("devconf_inherit_init_net =", open("/proc/sys/net/core/devconf_inherit_init_net").read().strip())
+sh("ip", "link", "set", "lo", "up")
+sh("ip", "netns", "add", "peer")
+sh("ip", "link", "add", "vh", "type", "veth", "peer", "name", "vp")
+sh("ip", "link", "set", "vp", "netns", "peer")
+sh("ip", "link", "set", "vh", "up")
+sh("ip", "netns", "exec", "peer", "ip", "link", "set", "vp", "up")
+sh("ip", "netns", "exec", "peer", "ip", "link", "set", "lo", "up")
+time.sleep(2)
+
+print("\nE0 fresh boot, IPv6 enabled")
+state("E0", ("all", "default", "lo", "vh"))
+print("      vh addresses:", v6("vh"))
+
+print("\nE1 write default=1 only, then all=1 (the two values the guard reads)")
+put("default", "1")
+put("all", "1")
+state("E1", ("all", "default", "lo", "vh"))
+print("      vh addresses:", v6("vh"))
+
+print("\nE2 re-enable ONE interface: write conf/vh/disable_ipv6=0 (all and default stay 1)")
+put("vh", "0")
+time.sleep(2)
+state("E2", ("all", "default", "lo", "vh"))
+print("      vh addresses:", v6("vh"))
+print("      add fd00:1::1/64 on vh:", sh("ip", "-6", "addr", "add", "fd00:1::1/64", "dev", "vh", "nodad") or "ok")
+print("      add fd00:1::2/64 on vp:", sh("ip", "netns", "exec", "peer", "ip", "-6", "addr", "add", "fd00:1::2/64", "dev", "vp", "nodad") or "ok")
+time.sleep(1)
+server = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+server.bind(("::", 18080))
+server.listen(4)
+server.settimeout(5)
+child = subprocess.Popen(
+    ["ip", "netns", "exec", "peer", sys.executable, "-c",
+     "import socket;s=socket.socket(socket.AF_INET6,socket.SOCK_STREAM);s.settimeout(3);"
+     "s.connect(('fd00:1::1',18080));print('CONNECTED', s.recv(64).decode())"],
+    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+)
+try:
+    conn, peer_address = server.accept()
+    conn.sendall(f"server saw {peer_address[0]}".encode())
+    conn.close()
+except OSError as exc:
+    print("      accept failed:", exc)
+out, err = child.communicate(timeout=10)
+print("      peer -> [::]-bound listener:", out.strip() or err.strip().splitlines()[-1])
+print("      guard at that moment:", evaluate_ipv6(proc_ipv6_sources()).state.value.upper())
+
+print("\nE3 write all=1 again while all is already 1 (does it re-disable vh?)")
+put("all", "1")
+state("E3", ("all", "default", "vh"))
+print("      vh addresses:", v6("vh"))
+
+print("\nE4 interface created after default=1")
+sh("ip", "link", "add", "new0", "type", "veth", "peer", "name", "new1")
+sh("ip", "link", "set", "new0", "up")
+sh("ip", "link", "set", "new1", "up")
+time.sleep(1)
+state("E4", ("all", "default", "new0"))
+print("      new0 addresses:", v6("new0"))
+
+print("\nE5 network namespace created while init netns reads all=1 default=1")
+sh("ip", "netns", "add", "fresh")
+sh("ip", "netns", "exec", "fresh", "ip", "link", "set", "lo", "up")
+sh("ip", "link", "add", "fh", "type", "veth", "peer", "name", "fp")
+sh("ip", "link", "set", "fp", "netns", "fresh")
+sh("ip", "link", "set", "fh", "up")
+sh("ip", "netns", "exec", "fresh", "ip", "link", "set", "fp", "up")
+time.sleep(2)
+state("E5", ("all", "default", "lo", "fp"), ns="fresh")
+print("      fresh lo addresses:", v6("lo", "fresh"))
+print("      fresh fp addresses:", v6("fp", "fresh"))
+state("E5-init", ("all", "default", "fh"))
+
+print("\nE6 all=0 then default=0, then default=1 only (all left 0)")
+put("all", "0")
+state("E6a", ("all", "default", "vh", "new0"))
+put("default", "1")
+state("E6b", ("all", "default", "vh", "new0"))
+
+print("\nE7 all=1 written while default is 0: what happens to default?")
+put("all", "0")
+put("default", "0")
+put("all", "1")
+state("E7", ("all", "default", "vh", "new0"))
+print("\nDONE")
