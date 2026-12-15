@@ -85,11 +85,18 @@ directories (file replacement, reparse points).
 
 - **A running server re-checks that the token file is still private.** The cache signature
   (`_file_signature`: modification time, size, inode) does not change when only permissions do, so a
-  cached file token is re-checked: on POSIX on every request (one `stat`), on Windows at most every 30
-  seconds (`RECHECK_WINDOWS_S`; an ACL read costs two subprocesses). A refusal is remembered until the
-  next check, the file is left untouched, and a rotation ends it. **Limit:** on Windows an exposure is
-  noticed within 30 seconds, not instantly; tightening the permissions by hand lifts the refusal at the
-  next check without invalidating a copy that may already exist.
+  cached file token is re-checked. POSIX: one `stat` on every request. Windows: **request-driven, not a
+  timer**. The first request after the previous *completed* inspection is 30 seconds old
+  (`RECHECK_WINDOWS_S`) triggers a new one; an idle server inspects nothing until a request arrives. The
+  guarantee is that **no request is served on a verification older than 30 seconds**, and an exposure
+  that begins just after a check can therefore go unnoticed for up to that long. The inspection runs in
+  a worker thread, never on the event loop. Concurrent requests share one inspection and wait at most 2
+  seconds (`RECHECK_WAIT_S`), then are refused; none can rely on the previous verification while it runs.
+  **Any failure to inspect (a timeout, undecodable output, an unexpected exception) is a refusal**, set
+  before the inspection starts and replaced only by its result; `KeyboardInterrupt`, `SystemExit` and
+  cancellation still propagate. A refusal is remembered, the file is left untouched, and it ends with a
+  successful inspection or a rotation. The first load and a rotation still inspect inline (once, not per
+  request).
 - **Ownership is not checked, and access masks are not inspected.** An account that can create files
   in the token directory before OCBrain does could create a token file it knows, with an ACL naming
   only OCBrain's user and `OWNER RIGHTS` (it is the owner, so that entry means itself). The check
@@ -118,3 +125,22 @@ includes one a user created by hand with `0644`, and a container or orchestrator
 group or other bit (mount it `0400`). The previous code tightened writable ones silently and failed on
 read-only mounts. A running server notices a mode change on its next request. Tightening the mode by
 hand ends the refusal without invalidating a copy that may already exist.
+
+## Decision for the owner: what an exposed token means
+
+The implementation follows **Policy A, current-state privacy**: a token is accepted whenever its file
+is currently private. So if the file is tightened by hand, or the server is restarted after that, the
+**same token is accepted again**, even though it may have been copied while it was exposed. Only a
+rotation invalidates it. **Policy B, exposure means compromise,** would refuse that token until it is
+rotated, including across restarts; it needs durable exposure state (or equivalent revocation) that does
+not exist. Neither was chosen silently: this is the owner's decision, to be taken together with the POSIX
+change, and the documentation keeps warning that a manual permission fix does not invalidate a copy.
+
+## Evidence boundaries
+
+Established: the unit and failure-injection tests; the real running-server run on POSIX; the Windows
+probe on a real runner (real ACL operations, the real `ApiAuthMiddleware`, event-loop responsiveness with
+a negative control, an injected timeout). **Not established:** a complete `main.py` run (it needs
+`chromadb`, which was not installed where this was tested). The probe drives the middleware with a minimal
+ASGI application, not the full OCBrain composition. The 1 ms per-request figure is POSIX over loopback and
+says nothing about Windows; the Windows numbers are the ones the probe prints.

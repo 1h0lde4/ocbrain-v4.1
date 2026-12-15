@@ -550,6 +550,62 @@ def main() -> int:
             auth.RECHECK_WINDOWS_S = interval
             auth.reset_cache_for_tests()
 
+        # the real Windows inspection must not stall the event loop, and a failed inspection must refuse
+        auth.reset_cache_for_tests()
+        live_token = auth.get_settings().token.decode()          # cached from here on
+        interval = auth.RECHECK_WINDOWS_S
+        auth.RECHECK_WINDOWS_S = 0.0                             # every request is due
+        real_run = auth._run_tool
+        try:
+            async def beat_during(work):
+                gaps, flag = [], {"stop": False}
+
+                async def beat():
+                    last = time.perf_counter()
+                    while not flag["stop"]:
+                        await asyncio.sleep(0.005)
+                        now = time.perf_counter()
+                        gaps.append(now - last)
+                        last = now
+
+                task = asyncio.ensure_future(beat())
+                await asyncio.sleep(0.05)
+                gaps.clear()
+                started = time.perf_counter()
+                await work()
+                took = time.perf_counter() - started
+                flag["stop"] = True
+                await task
+                return took, (max(gaps) if gaps else 0.0)
+
+            async def off_loop():
+                await auth.verify_token_file_privacy()
+
+            async def on_loop():                                  # what a synchronous check in the middleware would do
+                auth._enforce_private_mode(path)
+
+            took, gap = asyncio.run(beat_during(off_loop))
+            check("event loop: the real ACL inspection does not stall it", took > 0.03 and gap < took * 0.5,
+                  f"loop gap {gap * 1000:.0f} ms during a {took * 1000:.0f} ms inspection")
+            took, gap = asyncio.run(beat_during(on_loop))
+            check("event loop: control, the same inspection run ON the loop does stall it", took > 0.03 and gap > took * 0.7,
+                  f"loop gap {gap * 1000:.0f} ms during a {took * 1000:.0f} ms inspection")
+
+            def hung(args):
+                raise subprocess.TimeoutExpired(args, 20)
+
+            auth._run_tool = hung                                  # an inspection that times out, through the real middleware
+            first, second = api_status(live_token), api_status(live_token)
+            check("failed inspection (timeout injected): refused, and still refused on the next request",
+                  (first, second) == (503, 503), f"statuses {first}, {second}")
+            auth._run_tool = real_run
+            recovered = api_status(live_token)
+            check("failed inspection: a successful inspection restores service", recovered == 200, f"status {recovered}")
+        finally:
+            auth._run_tool = real_run
+            auth.RECHECK_WINDOWS_S = interval
+            auth.reset_cache_for_tests()
+
         # upgrade: a token file the PREVIOUS code restricted (its exact recipe) must still be accepted,
         # untouched, so installed tokens keep working after this change lands
         legacy_dir = work / "legacy"
@@ -620,7 +676,7 @@ def entry() -> int:
     for item in FAILURES:
         annotate("error", "Windows token ACL check", item)
     # GitHub shows only the first 4096 characters of the long annotation above
-    races = [ln for ln in LOG if ln.startswith(("PASS", "FAIL")) and "[opened " in ln]
+    races = [ln for ln in LOG if ln.startswith(("PASS", "FAIL")) and ("[opened " in ln or "[loop gap" in ln)]
     if races:
         annotate("notice", "Windows token ACL race results", "\n".join(ln[:230] for ln in races))
     return code
