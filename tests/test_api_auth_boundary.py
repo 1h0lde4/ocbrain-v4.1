@@ -102,6 +102,24 @@ def call(target, method: str, path: str, headers=(), **scope_kw) -> tuple[int, b
     return start["status"], body, hdrs
 
 
+async def _status_of(app, token):
+    """Status the middleware gives one request, awaitable so that requests can run concurrently."""
+    sent = []
+
+    async def receive():
+        return {"type": "http.request", "body": b""}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET", "path": "/health",
+             "raw_path": b"/health", "query_string": b"", "root_path": "", "scheme": "http",
+             "server": ("127.0.0.1", 7437), "client": ("127.0.0.1", 50000),
+             "headers": [(b"host", b"localhost:7437"), (b"authorization", b"Bearer " + token.encode())]}
+    await app(scope, receive, send)
+    return sent[0]["status"]
+
+
 def bearer(token: str) -> list[tuple[str, str]]:
     return [("Authorization", f"Bearer {token}")]
 
@@ -439,6 +457,18 @@ class TestTokenProvisioning:
         assert call(guarded, "GET", "/health", bearer(TOKEN))[0] == 401
         assert call(guarded, "GET", "/health", bearer(new))[0] == 200
         auth.reset_cache_for_tests()
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_an_unexpected_exception_in_the_posix_check_refuses_and_then_recovers(self, tmp_path, monkeypatch):
+        self._token_file(tmp_path, 0o600)
+        assert auth.get_settings().token == TOKEN.encode()
+        real = auth._enforce_private_mode
+        monkeypatch.setattr(auth, "_enforce_private_mode", lambda path: (_ for _ in ()).throw(RuntimeError("boom")))
+        for _ in range(3):
+            with pytest.raises(auth.AuthConfigError, match="could not verify"):
+                auth.get_settings()
+        monkeypatch.setattr(auth, "_enforce_private_mode", real)
+        assert auth.get_settings().token == TOKEN.encode()
 
     @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
     def test_an_unchanged_private_file_is_still_read_once_not_per_request(self, tmp_path, monkeypatch):
@@ -1174,6 +1204,128 @@ class TestWindowsAclLogic:
         state[hook] = None                                           # recovery needs a SUCCESSFUL verification
         now[0] += auth.RECHECK_WINDOWS_S + 1.0
         assert auth.get_settings().token.decode() == token
+
+    @pytest.fixture
+    def guarded_windows(self, win, monkeypatch, events):
+        async def inner(scope, receive, send):
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+        calls, state = win
+        monkeypatch.delenv(auth.ENV_MODE, raising=False)
+        now = [1000.0]
+        monkeypatch.setattr(auth, "_clock", lambda: now[0])
+        guarded = auth.ApiAuthMiddleware(inner)
+        token = auth.get_settings().token.decode()                       # cached from here on
+        yield guarded, token, state, now
+        auth.reset_cache_for_tests()
+
+    @pytest.mark.parametrize("hook,error", [
+        ("whoami_error", subprocess.TimeoutExpired("whoami", 20)),
+        ("inspect_error", subprocess.TimeoutExpired("icacls", 20)),
+        ("inspect_error", RuntimeError("unexpected")),
+    ], ids=["whoami-timeout", "icacls-timeout", "unexpected-exception"])
+    def test_a_failed_inspection_is_a_503_through_the_middleware_and_stays_refused(self, guarded_windows, hook, error):
+        guarded, token, state, now = guarded_windows
+        assert asyncio.run(_status_of(guarded, token)) == 200
+        state[hook] = error
+        now[0] += auth.RECHECK_WINDOWS_S + 1.0
+        assert asyncio.run(_status_of(guarded, token)) == 503              # the first failed inspection
+        for _ in range(5):
+            now[0] += 1.0
+            assert asyncio.run(_status_of(guarded, token)) == 503          # refused for the whole interval
+        state[hook] = None
+        now[0] += auth.RECHECK_WINDOWS_S + 1.0
+        assert asyncio.run(_status_of(guarded, token)) == 200              # only a successful verification restores it
+
+    def test_the_inspection_runs_off_the_event_loop_and_concurrent_requests_share_it(self, guarded_windows):
+        guarded, token, state, now = guarded_windows
+        entered, release = threading.Event(), threading.Event()
+        def hold():
+            entered.set()
+            assert release.wait(5)
+        reads = state["acl_reads"]
+        now[0] += auth.RECHECK_WINDOWS_S + 1.0
+        state["on_inspect"] = hold
+
+        async def scenario():
+            first = asyncio.ensure_future(_status_of(guarded, token))
+            second = asyncio.ensure_future(_status_of(guarded, token))
+            for _ in range(300):
+                if entered.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert entered.is_set(), "the inspection never started"
+            ticks = 0
+            for _ in range(20):                      # the event loop must keep running while the inspection is blocked
+                await asyncio.sleep(0.005)
+                ticks += 1
+            neither_finished = not first.done() and not second.done()       # no request bypassed the inspection
+            release.set()
+            return ticks, neither_finished, await first, await second
+
+        ticks, neither_finished, a, b = asyncio.run(scenario())
+        assert ticks == 20 and neither_finished and (a, b) == (200, 200)
+        assert state["acl_reads"] == reads + 1       # one inspection shared by both
+
+    def test_requests_that_wait_too_long_for_an_inspection_are_refused_not_let_through(self, guarded_windows, monkeypatch):
+        guarded, token, state, now = guarded_windows
+        monkeypatch.setattr(auth, "RECHECK_WAIT_S", 0.05)
+        entered, release = threading.Event(), threading.Event()
+        def hold():
+            entered.set()
+            assert release.wait(5)
+        reads = state["acl_reads"]
+        now[0] += auth.RECHECK_WINDOWS_S + 1.0
+        state["on_inspect"] = hold
+
+        async def scenario():
+            first = await _status_of(guarded, token)                         # waits 0.05 s, then refused
+            second = await _status_of(guarded, token)                        # same inspection still running
+            release.set()
+            for _ in range(300):
+                if auth._recheck["inflight"] is None:
+                    break
+                await asyncio.sleep(0.01)
+            return first, second, await _status_of(guarded, token)
+
+        first, second, third = asyncio.run(scenario())
+        assert (first, second, third) == (503, 503, 200)
+        assert state["acl_reads"] == reads + 1
+
+    def test_concurrent_requests_all_get_the_refusal_of_a_shared_inspection(self, guarded_windows):
+        guarded, token, state, now = guarded_windows
+        now[0] += auth.RECHECK_WINDOWS_S + 1.0
+        state["exposed"] = (token, "D:PAI(A;;FA;;;{sid})(A;;FR;;;BU)")
+        async def scenario():
+            return await asyncio.gather(*[_status_of(guarded, token) for _ in range(5)])
+        assert asyncio.run(scenario()) == [503] * 5
+
+    def test_a_slow_successful_inspection_starts_the_next_interval_when_it_completes(self, win, monkeypatch):
+        calls, state = win
+        now = [1000.0]
+        monkeypatch.setattr(auth, "_clock", lambda: now[0])
+        token = auth.get_settings().token.decode()
+        now[0] += auth.RECHECK_WINDOWS_S + 1.0
+        state["on_inspect"] = lambda: now.__setitem__(0, now[0] + 40.0)     # the inspection itself takes 40 s
+        assert auth.get_settings().token.decode() == token
+        state["on_inspect"] = None
+        reads = state["acl_reads"]
+        now[0] += 1.0
+        assert auth.get_settings().token.decode() == token                   # not due again: measured from completion
+        assert state["acl_reads"] == reads
+
+    def test_an_interrupt_is_not_swallowed_and_leaves_the_file_unverified(self, win, monkeypatch):
+        calls, state = win
+        now = [1000.0]
+        monkeypatch.setattr(auth, "_clock", lambda: now[0])
+        token = auth.get_settings().token.decode()
+        now[0] += auth.RECHECK_WINDOWS_S + 1.0
+        state["inspect_error"] = KeyboardInterrupt()
+        with pytest.raises(KeyboardInterrupt):
+            auth.get_settings()
+        assert auth._recheck["refusal"] is not None                          # refused until a verification completes
+        state["inspect_error"] = None
+        assert auth.get_settings().token.decode() == token                   # and it re-inspects, it does not stay stuck
 
     def test_an_entry_the_parser_cannot_read_fails_closed(self, win):
         # a conditional entry nests parentheses; everything after it used to be dropped silently
