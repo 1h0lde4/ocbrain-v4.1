@@ -1,6 +1,6 @@
 # Owner decision packet: sandbox network isolation
 
-**For the owner to decide. This document decides nothing, changes no code and edits no specification.** Written 2026-12-14. Evidence: [B03 evidence and Q34 register](sandbox-b03-evidence-and-q34-register.md); B04 in reconciliation §23 and §23.9 (they exist on PR #140's branch until it merges); B05 study and its §11 review addendum (PR #141). It does not modify the earlier decision pack (rev 2), which is not in the repository.
+**For the owner to decide. This document decides nothing, changes no code and edits no specification.** Written 2026-12-14. Evidence: [B03 evidence and Q34 register](sandbox-b03-evidence-and-q34-register.md); B04 in reconciliation §23 and §23.9 (PR #140, merged into the base on 2026-12-16); B05 study and its §11 review addendum (PR #141). It does not modify the earlier decision pack (rev 2), which is not in the repository.
 
 ## 1. Decisions needed
 
@@ -10,9 +10,9 @@
 | D2 | **DG-2:** `NamespaceBackend`: remediate, or withdraw the capability | Remediate, per your 2026-12-11 ruling. Nothing calls this class today, but withdrawing the capability alone does not close the path (§3) |
 | D3 | **Q34-3:** accept that §9's IPv6 rule is a precheck and not proof, and that a §9 amendment follows; the layers in register §4 are proposals to settle in B10's design, not yet tested against Docker | Accept the direction, not yet the layers |
 | D4 | **Q34-1, Q34-2, Q34-4:** accept the proposed resolutions | Accept |
-| D5 | PR #140's red check: add 8 `env-skip` entries to the CI manifest and update its pin tests (two files outside spec §15), or accept the red. Accepting the red is not a one-PR choice: the manifest rule treats any unlisted skip as red, so every later run on the base stays red at that step, which can hide a real failure | Authorize the enrolment |
+| D5 | PR #140's red check | **Done.** You authorized the enrolment on 2026-12-16: 8 `env-skip` entries and their pin tests were added, hosted CI went green, and PR #140 was merged into the base (`abb73f2`) |
 | D6 | Does the session host used for B04 count as OD-15's "disposable Linux VM"? | Your call; facts in reconciliation §23.4 |
-| D7 | Merge PR #141, PR #140 and this packet's PR | Each needs your explicit word |
+| D7 | Merge PR #141 and this packet's PR (PR #140 is merged) | Each needs your explicit word |
 | D8 | Start B10 (needs a disposable host with root, a Docker Engine at the version CI pins (29.8.0 or later) and iptables, and permission to install firewall rules on it) | After D1 and D3 |
 
 ## 2. D1 / DG-1: mechanism
@@ -79,7 +79,7 @@ Before INV-7 can be claimed, register §5's obligations (cancellation, release-a
 | Item | State |
 |---|---|
 | PR #86 (B03) | Merged into `b01-base`. Guards are inert: **INV-7 and INV-8 are not enforced**. Ownership check NOT VERIFIED |
-| PR #140 (B04) | Open. `tests` red only at the manifest step (D5) |
+| PR #140 (B04) | **Merged** into the base on 2026-12-16 (merge `abb73f2`, head `8c446f5`) after the manifest enrolment; hosted checks green. B04-F1 and B04-F2 have no debt rows yet |
 | PR #141 (B05) | Open. All checks green after the base was merged into its branch |
 | DEBT-039, DEBT-040 | Open. C2 not earned. No capability claim is restored |
 | B10 to B14, B21, B22, B30 | Not started |
