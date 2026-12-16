@@ -1,0 +1,92 @@
+"""Guest-side experiment 2: a T-FW-shaped bridge on an IPv6-enabled kernel, with and without
+one ip6tables DROP on the sandbox-bridge name prefix. Runs only inside a throwaway guest."""
+from __future__ import annotations
+
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+
+def sh(*args: str) -> str:
+    done = subprocess.run(args, capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        return f"rc={done.returncode} {done.stderr.strip()}"
+    return done.stdout.strip()
+
+
+def serve(family: int, host: str, port: int) -> None:
+    server = socket.socket(family, socket.SOCK_STREAM)
+    if family == socket.AF_INET6:
+        server.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+    server.bind((host, port))
+    server.listen(16)
+
+    def loop() -> None:
+        while True:
+            conn, _ = server.accept()
+            conn.sendall(b"host-service")
+            conn.close()
+
+    threading.Thread(target=loop, daemon=True).start()
+
+
+def probe(address: str, port: int) -> str:
+    code = (
+        "import socket\n"
+        f"info=socket.getaddrinfo('{address}',{port},type=socket.SOCK_STREAM)[0]\n"
+        "s=socket.socket(info[0],info[1]); s.settimeout(3)\n"
+        "try:\n s.connect(info[4]); print('REACHED', s.recv(32).decode())\n"
+        "except OSError as e:\n print('NOT REACHED', type(e).__name__)\n"
+    )
+    return sh("ip", "netns", "exec", "sbx", sys.executable, "-c", code)
+
+
+def link_local(dev: str) -> str:
+    for line in sh("ip", "-6", "-o", "addr", "show", "dev", dev, "scope", "link").splitlines():
+        if "inet6 fe80" in line:
+            return line.split()[3].split("/")[0]
+    return ""
+
+
+BRIDGE = "ocbsbxdeadbeef"
+
+
+def bridge_ll_present() -> bool:
+    return bool(link_local(BRIDGE))
+print("depmod:", sh("/bin/busybox", "depmod") or "ok")
+for module in ("bridge", "veth", "nf_tables", "nft_compat", "xt_tcpudp"):
+    print("modprobe", module, sh("/bin/busybox", "modprobe", module) or "ok")
+sh("ip", "link", "set", "lo", "up")
+sh("ip", "netns", "add", "sbx")
+sh("ip", "link", "add", BRIDGE, "type", "bridge")
+sh("ip", "addr", "add", "172.30.0.1/24", "dev", BRIDGE)
+sh("ip", "link", "set", BRIDGE, "up")
+sh("ip", "link", "add", "vh", "type", "veth", "peer", "name", "eth0")
+sh("ip", "link", "set", "eth0", "netns", "sbx")
+sh("ip", "link", "set", "vh", "master", BRIDGE)
+sh("ip", "link", "set", "vh", "up")
+sh("ip", "netns", "exec", "sbx", "ip", "link", "set", "lo", "up")
+sh("ip", "netns", "exec", "sbx", "ip", "addr", "add", "172.30.0.2/24", "dev", "eth0")
+sh("ip", "netns", "exec", "sbx", "ip", "link", "set", "eth0", "up")
+time.sleep(4)
+if not bridge_ll_present():
+    raise SystemExit("setup failed: no link-local address on the bridge")
+serve(socket.AF_INET, "0.0.0.0", 18081)
+serve(socket.AF_INET6, "::", 18082)
+bridge_ll = link_local(BRIDGE)
+print("bridge link-local:", bridge_ll or "(none)")
+
+
+def round_(label: str) -> None:
+    print(f"[{label}]")
+    print("   IPv4 to 172.30.0.1:18081 ->", probe("172.30.0.1", 18081))
+    print("   IPv6 to bridge link-local:18082 ->", probe(f"{bridge_ll}%eth0", 18082))
+
+
+round_("no rules")
+print("add ip6tables -I INPUT -i ocbsbx+ -j DROP:", sh("ip6tables", "-w", "-I", "INPUT", "-i", "ocbsbx+", "-j", "DROP") or "ok")
+round_("ip6tables prefix DROP only")
+print(sh("ip6tables", "-S", "INPUT"))
+print("DONE")
