@@ -37,6 +37,11 @@ DOCKER = "tests.core.sandbox.test_docker_backend"
 A9 = "test_a9_af_vsock_socketcall_bypass_is_mitigated_by_the_container_deny_rule"
 RUNTIME = "test_runtime_roundtrip"
 REASON_NS = "requires unshare + a writable cgroup v1 memory controller"
+B04_CLASS = "tests.core.sandbox.test_network_isolation_contract_namespace"
+REASON_B04 = (
+    "requires root, unshare, iproute2 (ip netns add), writable cgroup v1 memory and pids controllers, "
+    "and a python3 under /usr"
+)
 XF_CLASS = "tests.core.cognitive.test_creative_content_anchor"
 XF_NAME = "test_d_already_known_from_context_is_not_implemented"
 
@@ -919,14 +924,25 @@ def test_real_manifest_loads_and_is_internally_valid() -> None:
 
 
 def test_real_manifest_has_exactly_the_approved_skip_inventory() -> None:
-    """Appendix A, H-D2: the 18 environmental skips, exact identity and exact reason."""
+    """Appendix A, H-D2: the 18 environmental skips, exact identity and exact reason; plus the eight
+    NamespaceBackend contract cases of PR #140 (B04), enrolled on the owner's instruction of 2026-12-16."""
     manifest, _ = cm.load_manifest(REAL_MANIFEST)
     assert manifest is not None
     skips = [e for e in manifest.entries if e.expected == "SKIP"]
-    assert len(skips) == 18
+    assert len(skips) == 26
     hosts = [e for e in skips if e.classname == "tests.core.sandbox.test_allowed_hosts"]
     ns = [e for e in skips if e.classname == "tests.core.sandbox.test_namespace_backend"]
-    assert (len(hosts), len(ns)) == (4, 14)
+    b04 = [e for e in skips if e.classname == B04_CLASS]
+    assert (len(hosts), len(ns), len(b04)) == (4, 14, 8)
+    assert {e.skip_reason for e in b04} == {REASON_B04}
+    assert {e.name.split("[")[0] for e in b04} == {
+        "test_tc17_tc01_wildcard_tcp_listener_is_unreachable_through_the_gateway",
+        "test_tc17_tc02_wildcard_udp_listener_receives_no_datagram_from_the_sandbox",
+        "test_tc17_tc03_sandbox_cannot_reach_a_siblings_proxy",
+        "test_tc17_f24_probe_wildcard_listener_reached_through_the_gateway",
+        "test_tc17_sandboxes_of_different_processes_get_disjoint_gateways",
+    }
+    assert sum(e.name.startswith("test_tc17_tc03_") for e in b04) == 4
     assert {e.skip_reason for e in hosts} == {"requires unshare + iproute2 + a writable cgroup v1 memory controller"}
     assert {e.skip_reason for e in ns} == {REASON_NS}
     assert all(e.criticality == "environmental" and e.required for e in skips)
@@ -1000,19 +1016,19 @@ def test_real_manifest_enrols_the_observed_docker_runtime_identities() -> None:
     assert {e.classname for e in runtime} == {DOCKER}
     assert all(e.expected == "PASS" and e.required and e.condition is None for e in runtime)
     assert all(A9 != e.name for e in runtime), "A9 is a security_contract entry, never a plain runtime one"
-    # the whole manifest: A9 + 76 runtime passes, 18 approved skips, 9 xfails
-    assert len(manifest.entries) == 104
+    # the whole manifest: A9 + 76 runtime passes, 18 approved skips + 8 B04 skips, 9 xfails
+    assert len(manifest.entries) == 112
     assert sum(e.expected == "PASS" for e in manifest.entries) == 77
     # every enrolled identity names where it was observed
     assert all("run 45584825671" in e.provenance for e in manifest.entries if e.id.startswith(("docker-runtime:", "b01-xfail:")))
 
 
 def test_real_manifest_replay_is_green_and_every_entry_is_checked(h: Harness) -> None:
-    """The manifest's own expectations, replayed, are green; the checker judged all 104 entries."""
+    """The manifest's own expectations, replayed, are green; the checker judged all 112 entries."""
     doc = _real_doc()
     ev = h.run(_replay(doc), doc)
     assert ev.green, red_reasons(ev)
-    assert len(ev.entries) == 104 and all(e.ok for e in ev.entries)
+    assert len(ev.entries) == 112 and all(e.ok for e in ev.entries)
 
 
 def test_a_skip_of_any_enrolled_pass_identity_is_red(h: Harness) -> None:
