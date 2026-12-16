@@ -5,7 +5,7 @@ This file lives under `handoff-evidence/` on purpose: the repository root `hando
 ## 1. Handoff Metadata
 
 - Handoff version: 1 (this workstream)
-- Created at: 2026-12-15 (the session ran 2026-12-12 to 2026-12-15, with several long pauses)
+- Created at: 2026-12-15; updated 2026-12-16 after the owner's instruction recorded in section 3 (the session ran 2026-12-12 to 2026-12-16, with several long pauses)
 - Workstream: `sandbox-network-isolation`, deferred work after PR #86 (batches B04, B05 and the decision packet; Stage F not started)
 - Task identifiers: DG-1, DG-2, Q34-1 to Q34-4, B04-F1, B04-F2, DEBT-021, DEBT-023, DEBT-039, DEBT-040, DEBT-041
 - Source session purpose: carry out the owner's task document (section 2), up to the point where owner decisions are required
@@ -618,6 +618,7 @@ Primary operating principle: resolve the identified blocker, close its proof obl
 | 2026-12-12 | "Continue with the task described in the conversation above." (after a tool interruption) | Re-run the interrupted repository attach; assume nothing from it |
 | 2026-12-12 to 2026-12-15 | "Continue" / "continue" (7 messages) | Keep going. **Not** a merge authorization and not a choice of DG-1 or DG-2 |
 | 2026-12-12 | `/model claude-sonnet-5-5` | Session ran on Sonnet 5.5; the Opus review the task asked for was only attempted (section 1) |
+| 2026-12-16 | "You can add them for now, if everything checks out, you can merge" (answer to my question about enrolling PR #140's 8 skips in the CI manifest) | Done: enrolled and, with green hosted CI, **PR #140 merged** into `b01-base`. **Interpretation, recorded as such:** I took "merge" to mean PR #140 only, since the question was about it. PR #141 and PR #147 are **not** merged and still need an explicit word |
 | Standing, project memory | Use the owner's GitHub token per command, never store it, do not ask each time (owner, 2026-10-11) | The token was not needed: push and REST PR creation worked through the session's repository attachment |
 | Standing, project memory | Never answer in French, even if the prompt is in French | Applies |
 | Standing, session rules | Stop only programs this session started; end an approval request with the question in its own paragraph; `gh pr create` (GraphQL) is blocked, use `gh api repos/1h0lde4/ocbrain-v4.1/pulls` | Applied |
@@ -643,9 +644,9 @@ Each item is closed only with evidence (task §11 to §14). Stage F is not start
 | ID | Requirement | Source | Status | Evidence | Notes |
 |---|---|---|---|---|---|
 | R1 | Finish B05 H2 review | task §2, mission 1 | IMPLEMENTED, owner review pending | PR #141 (head `fb6f960`), checks green, `mergeable_state` clean | Addendum §11 (C-1 to C-5) |
-| R2 | Complete B04 NamespaceBackend audit | mission 2 | IMPLEMENTED, owner review pending | PR #140 (head `529b103`); test file: 10 passed, 4 xfailed on the disposable host; hosted CI red only at the manifest step | D5 pending |
+| R2 | Complete B04 NamespaceBackend audit | mission 2 | VERIFIED and MERGED (owner's instruction 2026-12-16) | PR #140 merged into `b01-base` as `abb73f2` (head `8c446f5`); test file 10 passed, 4 xfailed on the disposable host; hosted CI green incl. manifest step GREEN | D5 done. The findings stay open (B04-F1, B04-F2, DEBT-040) |
 | R3 | Resolve PR #86 questions (CI run, 112 vs 224, mutation rounds) | mission 3, task §4 | VERIFIED | Register §1, §2 | Ownership check for #86 stays NOT VERIFIED |
-| R4 | Prepare DG-1, DG-2 decision packet | mission 4, task §9 | IMPLEMENTED, owner review pending | PR #147 | Both gates already had recorded rulings; framed as confirm or reopen |
+| R4 | Prepare DG-1, DG-2 decision packet | mission 4, task §9 | IMPLEMENTED, owner review pending | PR #147 (head `ecb45bf`, base merged in) | Both gates already had recorded rulings; framed as confirm or reopen |
 | R5 | Q34-1..4 each with behavior, defect or interpretation, consequence, resolution, change, needed-before | task §8, §9 | IMPLEMENTED (as proposals) | Register §4, §5; packet §4 | Proposals untested against Docker |
 | R6 | Execute selected DockerBackend architecture | mission 5 | BLOCKED on owner (D1, D3, D8) | none | Stage F, not authorized |
 | R7 | Wire and prove capacity / IPv6 enforcement | mission 6 | DEFERRED (B10 to B13) | none | Guard module is inert: nothing imports it |
@@ -680,19 +681,19 @@ Docker's own IPv6 settings on an IPv4-only bridge; `ip6tables` behavior on a hos
 ## 7. Git / Repository Checkpoint
 
 - Primary repository: `1h0lde4/ocbrain-v4.1` (public)
-- Base branch of the stack: `sandbox-network-isolation/b01-base` at `ee4294babd0f43e9410192be8ab79fd1d1d91a88` (unchanged); `main` at `18db156` when last checked (sandbox files unchanged since `c94a4f5`)
+- Base branch of the stack: `sandbox-network-isolation/b01-base`, now `abb73f2e99644e9c9987fbf1e20334896a2eb193` after PR #140 (it was `ee4294b`; PR #141's branch is based on the old tip); `main` at `18db156` when last checked (sandbox files unchanged since `c94a4f5`)
 - Work branches and tips (all pushed, no force pushes):
 
 | Branch | Tip | PR (into `b01-base`) |
 |---|---|---|
-| `sandbox-network-isolation/b04-namespace-f6-audit` | `529b10312772ad4310988af2101dde39671811a9` | #140 open |
+| `sandbox-network-isolation/b04-namespace-f6-audit` | `8c446f5465bdbfb1e59ddd0f9bb81433a103428c` | #140 **merged** (merge `abb73f2e99644e9c9987fbf1e20334896a2eb193`) |
 | `integration/sandbox-network-isolation/b05-h2-comparative-study` | `fb6f960de1693d9f4aeeaf18892bf418681735fb` | #141 open |
-| `sandbox-network-isolation/dg-decision-packet` | `05144b1a93daaf17dbb1e594dd35063cc9502472` | #147 open |
+| `sandbox-network-isolation/dg-decision-packet` | `ecb45bf` (merge of the new base `abb73f2`, then a state update) | #147 open |
 | `handoff/sandbox-network-isolation-deferred-20261215` | the tip of this branch; parent `05144b1` | none |
 
 - Transfer commit: the three tips above (implementation state). Handoff commit: the tip of this branch (a file cannot contain its own hash)
 - Working tree: clean for the transferred workstream at the time of writing
-- Remote push status: all four branches pushed; verification in section 13
+- Remote push status: all branches pushed; verification in section 13
 - Submodules: none relevant
 
 ## 8. Active Files / Modified Files / Artifacts
@@ -714,7 +715,7 @@ Documents and one test file only. No production code, no CI configuration, no sp
 | DE1 | DG-1 mechanism: T-FW (DG-1(a)) | ACCEPTED by the owner 2026-12-05; recorded in the rev15 integration report §12.14 on `handoff/pr86-stack-integration-20261208`; **not** written into the specification | Owner | rev15 §12.14; project memory | Owner reopens (packet §2 gives the case) |
 | DE2 | DG-2 policy: no time-limited advertised-but-unproven exception; if F6 reproduces prefer remediation, else withdraw and reconcile DEBT-023 | ACCEPTED policy, owner 2026-12-11 (project memory); F6 reproduced | Owner | packet §3 | Owner reopens |
 | DE3 | Treat B04-F1 as a candidate cross-sandbox reach, not only availability | Decided in this session after review | Evidence (section 13, replica) | reconciliation §23.9 | A backend-level test shows no reach |
-| DE4 | Do not enrol the 8 new skips in the CI manifest | Left to the owner (two files outside spec §15) | Spec §15 | PR #140 comment | Owner authorizes |
+| DE4 | Enrol the 8 new B04 skips in the CI manifest (manifest 0.3.0, pin tests 26 skips and 112 entries) | **DONE**, authorized by the owner 2026-12-16 (two files outside spec §15) | Owner | commit `8c446f5`; hosted run: manifest GREEN, 2786 passed, 26 skipped, 9 xfailed | If a hosted runner passes the OD-15 gate, 4 of the 8 xfail and the manifest goes red by design (provenance says so) |
 | DE5 | Do not modify the earlier decision pack (rev 2, not in the repository) | Kept | Task | | |
 | DE6 | Handoff stored under `handoff-evidence/` | Chosen to avoid overwriting root `handoff.md` v3 | This session | | Owner prefers another place |
 
@@ -748,7 +749,10 @@ Documents and one test file only. No production code, no CI configuration, no sp
 | Guard tests at base export | pytest of the B03 guard tests | 224 passed |
 | Mutation spot-check | 8 hand mutations | 8 of 8 caught |
 | B04 file after review edit | `python3.12 -m pytest tests/core/sandbox/test_network_isolation_contract_namespace.py -q`, root, disposable VM | 10 passed, 4 xfailed; no leftover netns or veths |
-| B04 hosted CI | run for `529b103`, `tests` job | red only at "Fail unless the A9 and JUnit manifest checks passed": 8 unlisted outcomes; pytest 2786 passed, 26 skipped, 9 xfailed; same as before the edit |
+| B04 hosted CI before enrolment | run for `529b103`, `tests` job | red only at the manifest step: 8 unlisted outcomes; pytest 2786 passed, 26 skipped, 9 xfailed |
+| B04 hosted CI after enrolment | run for `8c446f5`, job 153025389991 | `junit manifest check: GREEN`; pytest 2786 passed, 26 skipped, 9 xfailed; typecheck-b03 and drift-and-ownership success (ownership step not verified, O1); PR `mergeable_state` clean; no reviews |
+| Local manifest tests | `tests/test_ci_junit_manifest.py` and `tests/test_ci_workflow_config.py`, Python 3.12 | 228 passed, 2 failed; the same 2 fail on the unchanged tree because the local interpreter has pytest 9.1.1, not the pinned 9.2.0 (environmental; hosted CI passed) |
+| Merge of PR #140 | `gh api -X PUT .../pulls/140/merge` with the head sha, merge method `merge` | merged; `b01-base` is `abb73f2`; head `8c446f5` is its ancestor; `main` unchanged at `18db156` |
 | PR #141 hosted CI | head `fb6f960` | tests, typecheck-b03, drift-and-ownership success; Graphify neutral |
 | PR #147 hosted CI | head `05144b1` | tests, drift-and-ownership, typecheck-b03 success; Graphify neutral. A docs-only change, so this says nothing about sandbox behavior |
 | Drift check | `python3 scripts/check_drift.py` | exit 0 on the packet branch |
@@ -771,7 +775,7 @@ Linux disposable session VM, root; Python 3.12 at `/usr/bin/python3.12` with a s
 5. B04-F2: affects `main`; no caller today; needs a fix before one exists.
 6. `main`'s `KNOWN_ISSUES.md` records DEBT-023 resolved and mentions the CVE mitigation although neither commit is on `main`; needs its own PR from `main`. B04-F1 and B04-F2 have no debt rows.
 7. Jail, capability and seccomp completeness of `NamespaceBackend`: NOT TESTED. The owner was told in chat that a dedicated review is advisable.
-8. Hosted CI for PR #140 stays red until D5.
+8. (closed) Hosted CI for PR #140 was red until D5; enrolled and merged 2026-12-16.
 9. Proxy reach beyond the allowlist's intent (`_net_proxy.py` lines 145, 157): needs a ruling whichever mechanism is chosen.
 
 ## 16. Relevant Information / References
@@ -781,7 +785,8 @@ Spec: `docs/architecture/sandbox-network-isolation-master-specification.md` (§4
 ## 17. Next Steps
 
 1. Wait for the owner's answers to D1 to D8. Do not infer them from "continue".
-2. If D5 is authorized: add the 8 entries to the manifest and update its pin tests on PR #140's branch; re-run the manifest check.
+2. (done 2026-12-16) D5: enrolment and merge of PR #140.
+2a. PR #141 (B05) and PR #147 (packet) are open; merge only on an explicit word. PR #141's branch predates the new base tip; merging the base into it is allowed (no rebase).
 3. If D1 and D3 are confirmed and a disposable host with root, Docker 29.8.0 or later and iptables, and permission for firewall rules are provided: start B10 (provisioning script with the `ip6tables` decision), then B11, B12, B13; in B11 replace the inertness test with wiring tests (register §5).
 4. If D2 is confirmed as remediate: B30 with unique addressing first, the environment fix, IPv6 in scope, and a two-process test with both sandboxes alive; if withdraw: change `create()` as well as the capability.
 5. Separate PRs from `main`: `KNOWN_ISSUES.md` corrections and rows for B04-F1, B04-F2; the B04-F2 environment fix.
@@ -789,7 +794,7 @@ Spec: `docs/architecture/sandbox-network-isolation-master-specification.md` (§4
 
 ## 18. Resume Instructions
 
-1. `git fetch`; confirm the four branches and tips in section 7, and that `main` has not moved in `core/sandbox` or in the specification.
+1. `git fetch`; confirm the branches and tips in section 7 (`b01-base` should be at or after `abb73f2`), and that `main` has not moved in `core/sandbox` or in the specification.
 2. Check the state of PRs #140, #141, #147 and read any comments before acting.
 3. Read the packet and the register; do not redo the investigation in section 11 unless a revisit trigger fired.
 4. Ask the owner only for the open decisions in section 15 that block the next step.
@@ -797,4 +802,4 @@ Spec: `docs/architecture/sandbox-network-isolation-master-specification.md` (§4
 
 ## 19. Transfer Status
 
-TRANSFER READY for the documents and tests of this stage, once the push of this branch is verified (section 13, last rows). Stage F is not started by design.
+TRANSFER READY for the documents and tests of this stage, once the push of this branch is verified (checked after the push, see the session report). Stage F is not started by design.
