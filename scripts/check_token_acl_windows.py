@@ -578,18 +578,25 @@ def main() -> int:
                 await task
                 return took, (max(gaps) if gaps else 0.0)
 
+            repeats = 20                                          # one inspection is short; repeat it so a stall is unmistakable
+            started = time.perf_counter()
+            auth._enforce_private_mode(path)
+            single = time.perf_counter() - started
+
             async def off_loop():
-                await auth.verify_token_file_privacy()
+                for _ in range(repeats):
+                    await auth.verify_token_file_privacy()
 
             async def on_loop():                                  # what a synchronous check in the middleware would do
-                auth._enforce_private_mode(path)
+                for _ in range(repeats):
+                    auth._enforce_private_mode(path)
 
             took, gap = asyncio.run(beat_during(off_loop))
-            check("event loop: the real ACL inspection does not stall it", took > 0.03 and gap < took * 0.5,
-                  f"loop gap {gap * 1000:.0f} ms during a {took * 1000:.0f} ms inspection")
+            check("event loop: the real ACL inspection does not stall it", took > 0.1 and gap < took * 0.25,
+                  f"loop gap {gap * 1000:.0f} ms during {repeats} inspections taking {took * 1000:.0f} ms; one inspection {single * 1000:.0f} ms")
             took, gap = asyncio.run(beat_during(on_loop))
-            check("event loop: control, the same inspection run ON the loop does stall it", took > 0.03 and gap > took * 0.7,
-                  f"loop gap {gap * 1000:.0f} ms during a {took * 1000:.0f} ms inspection")
+            check("event loop: control, the same inspections run ON the loop do stall it", took > 0.1 and gap > took * 0.7,
+                  f"loop gap {gap * 1000:.0f} ms during {repeats} inspections taking {took * 1000:.0f} ms")
 
             def hung(args):
                 raise subprocess.TimeoutExpired(args, 20)
