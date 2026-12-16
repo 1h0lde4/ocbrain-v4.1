@@ -113,6 +113,8 @@ directories (file replacement, reparse points).
 
 ## POSIX (follow-up change)
 
+*Accepted by the owner on December 14, 2026, together with the running-server re-check.*
+
 The same exposure existed on POSIX in another form: a token file with a group or other permission bit
 was `chmod`-ed to `0600` and the same token kept, which erases the only record that it was readable.
 Now a token file with **any** group or other bit (`0644`, `0640`, `0604`, ...) is refused and left
@@ -126,15 +128,16 @@ group or other bit (mount it `0400`). The previous code tightened writable ones 
 read-only mounts. A running server notices a mode change on its next request. Tightening the mode by
 hand ends the refusal without invalidating a copy that may already exist.
 
-## Decision for the owner: what an exposed token means
+## Decision (owner, December 14, 2026): Policy A now, Policy B in the future
 
 The implementation follows **Policy A, current-state privacy**: a token is accepted whenever its file
 is currently private. So if the file is tightened by hand, or the server is restarted after that, the
 **same token is accepted again**, even though it may have been copied while it was exposed. Only a
 rotation invalidates it. **Policy B, exposure means compromise,** would refuse that token until it is
 rotated, including across restarts; it needs durable exposure state (or equivalent revocation) that does
-not exist. Neither was chosen silently: this is the owner's decision, to be taken together with the POSIX
-change, and the documentation keeps warning that a manual permission fix does not invalidate a copy.
+not exist. **The owner chose Policy A for now and Policy B as the future direction** (December 14, 2026). Until B
+exists, the documentation keeps warning that a manual permission fix, or a restart after one, does not invalidate
+a copy that may already exist, and rotation is the only revocation.
 
 ## Evidence boundaries
 
