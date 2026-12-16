@@ -143,4 +143,8 @@ probe on a real runner (real ACL operations, the real `ApiAuthMiddleware`, event
 a negative control, an injected timeout). **Not established:** a complete `main.py` run (it needs
 `chromadb`, which was not installed where this was tested). The probe drives the middleware with a minimal
 ASGI application, not the full OCBrain composition. The 1 ms per-request figure is POSIX over loopback and
-says nothing about Windows; the Windows numbers are the ones the probe prints.
+says nothing about Windows. **Measured on the GitHub Windows runner (one run each):** one real inspection (`whoami`
+and `icacls`) takes 13 to 24 ms. With the inspection in a worker thread the longest event-loop gap while 20 of them
+ran (271 ms in total) was 14 ms; the same 20 run on the loop (the control) blocked it for 264 ms, the whole
+duration. So a synchronous check would have cost tens of milliseconds every 30 seconds in the normal case; the
+serious case is a hung `icacls` (two 20-second timeouts), which is why it is off the loop and bounded.
