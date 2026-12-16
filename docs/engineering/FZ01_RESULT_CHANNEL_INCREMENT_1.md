@@ -1,7 +1,7 @@
 # FZ-01 — structured result channel, increment 1
 
 **Status:** IMPLEMENTED (increment 1). **Not independently verified; FZ-01 is not closed.**
-Evidence is the test results in section 7, run by the implementing session only; no CI run on the integrated commit exists yet.
+Evidence is the test results in section 7: the implementing session's own runs plus the conclusions of the CI run on PR #146 (its logs were not read).
 
 ## 1. Governing decisions
 
@@ -115,7 +115,13 @@ torch/CUDA chain and no embedding model; one CPU. Behaviour that depends on the 
   1 skipped, 1 xfailed. The 8 failures are the same sandbox-namespace tests that fail on untouched `main` in this environment
   (they need namespaces this sandbox cannot create); there are no new failures. The ninth baseline failure
   (`test_token_file_is_git_ignored`) passes here only because the work tree is a git checkout.
-* **Not verified:** CI on Python 3.11 and 3.12 on the integrated commit (needs the branch pushed and a pull request); real
+* **Scratch integration onto current `main`** (`18db156`, 2026-12-15, in a throw-away worktree, author-reported): this branch
+  merged onto `main` gave 8 failed, 3496 passed, 1 skipped, 1 xfailed, against 9 failed, 3465 passed, 2 skipped, 1 xfailed on
+  untouched `main`; the same 8 environmental failures and no new failure.
+* **CI (PR #146, run 49504053850, 2026-12-15, PR head `88666a3`):** `tests (3.11)`, `tests (3.12)` (each with its gate step),
+  `token-acl-windows`, `workflow-claim-windows`, `drift-and-ownership` and the aggregate `tests` job all concluded `success`.
+  The implementing session could not read the logs from its sandbox, so no test counts are quoted.
+* **Not verified:** CI test counts (the logs were not read); real
   provider or model behaviour; streaming and the mounted `/brain/v2` route (unchanged by design); the ADR-KERNEL-07
   clarification paths (no test); a DEBT-028 claim failure through this branch.
 
