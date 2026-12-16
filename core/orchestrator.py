@@ -6,10 +6,13 @@ import asyncio
 import hashlib
 import logging
 import time
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Union
 
 from . import parser, merger
 from .error_ref import log_and_ref, log_text_and_ref
+from .orchestrator_result import (
+    OrchestratorResult, OUTCOME_INTERNAL_ERROR, OUTCOME_WORKFLOW_FAILED,
+)
 from .context import ContextMemory
 from .model_router import ModelRouter, RouteResult
 from .classifier_v3 import classify
@@ -184,9 +187,52 @@ class Orchestrator:
             logger.warning("[Orchestrator] Event emission failed for %s: %s",
                             event_type, e)
 
-    @async_trace_function(name="orchestrator_v3")
+    @staticmethod
+    def _as_result(raw: Union[str, OrchestratorResult]) -> OrchestratorResult:
+        """Normalise what _handle_impl() returned. A plain ``str`` comes from a path that FZ-01 has not
+        classified yet and is, exactly as before, an ordinary success; a classified path already
+        returns an OrchestratorResult. This is the single place where that default is applied."""
+        if isinstance(raw, OrchestratorResult):
+            return raw
+        return OrchestratorResult(text=raw)
+
+    @staticmethod
+    def _record_shadow_interaction(**kwargs: Any) -> None:
+        """Best-effort shadow learning (a post-execution hook).
+
+        By the time this runs the answer exists and, on the K4.2 branch, the interaction has
+        already been persisted. A failure here must not turn a completed request into an
+        ``internal_error`` result or an apology reply, so it is logged and dropped: the same
+        policy as the non-blocking context save and memory write that precede it.
+        """
+        try:
+            shadow_learner.record_interaction(**kwargs)
+        except Exception as e:
+            logger.warning(
+                "[Orchestrator] Shadow learning failed (non-blocking; error_type=%s)",
+                type(e).__name__,
+            )
+
     async def handle(self, query: str, max_iterations: int = 5, *,
                      execution_id: str = "") -> str:
+        """Public compatibility entry point (FZ-D1 option (a)): returns only the text of
+        handle_result(). Its return type is unchanged; use handle_result() to learn whether the
+        query succeeded."""
+        result = await self.handle_result(
+            query, max_iterations, execution_id=execution_id)
+        return result.text
+
+    async def handle_result(self, query: str, max_iterations: int = 5, *,
+                            execution_id: str = "") -> OrchestratorResult:
+        """Structured internal result (FZ-01, FZ-D1 option (a)), consumed by interface/api.py /query.
+        See core/orchestrator_result.py and docs/engineering/FZ01_RESULT_CHANNEL_INCREMENT_1.md for
+        what is classified in increment 1 and what is deliberately not."""
+        return self._as_result(await self._handle_impl(
+            query, max_iterations, execution_id=execution_id))
+
+    @async_trace_function(name="orchestrator_v3")
+    async def _handle_impl(self, query: str, max_iterations: int = 5, *,
+                           execution_id: str = "") -> Union[str, OrchestratorResult]:
         """
         Main entry point for query processing.
         Uses semantic classification and parallel module dispatching.
@@ -569,14 +615,11 @@ class Orchestrator:
                     # value to the person who asked -- but the system
                     # must not silently claim it satisfied a constraint it
                     # didn't. Genuine node errors (success=False with no
-                    # constraint_violations) are deliberately left exactly
-                    # as before: still not checked on this branch. That is
-                    # a real, separate gap (this K4.2 branch has no
-                    # equivalent of the legacy branch's `if not
-                    # wf_result.success` handling below at all), but it is
-                    # not what DEBT-020 is about and pulling it in here
-                    # would be exactly the kind of unrelated-scope
-                    # expansion this fix was explicitly asked not to do.
+                    # constraint_violations) are not part of this check:
+                    # they are handled by the FZ-01 check further below
+                    # (after the post-execution hooks), which mirrors the
+                    # legacy branch's `if not wf_result.success` handling.
+                    # (Until FZ-01 this branch had no such handling.)
                     if wf_result.constraint_violations:
                         answer = (
                             answer.rstrip() + "\n\n"
@@ -614,6 +657,43 @@ class Orchestrator:
                                     "execution_plan": execution_plan,
                                 }},
                             )
+
+                    # FZ-01 (increment 1, FZ-D1 option (a)): a genuine
+                    # workflow failure (success=False with no DEBT-020
+                    # constraint_violations) is a failure, not an ordinary
+                    # completion. Mirrors the legacy branch's handling: the
+                    # raw error text is logged under an opaque ref and only
+                    # the ref reaches the caller (CWE-209; core/error_ref.py);
+                    # the event keeps the raw text on the internal channel.
+                    # Returning here, before the persistence below, keeps a
+                    # failed interaction (an empty or partial answer) out of
+                    # the interaction memory record, the short-term context
+                    # and the shadow learner. The post-execution hooks above
+                    # are deliberately unchanged, so the evaluation and
+                    # reflection records they write (evidence of the failure)
+                    # are still persisted.
+                    # handle() keeps returning exactly what it returned
+                    # before (the workflow's output, usually ""); changing
+                    # that text for existing callers is open decision R5.
+                    if not wf_result.success and not wf_result.constraint_violations:
+                        ref = log_text_and_ref(
+                            logger, "[Orchestrator] K4.2 workflow execution",
+                            wf_result.error)
+                        await self._emit_event("orchestrator.query_failed", {
+                            "interaction_id": interaction_id,
+                            "execution_id": execution_id,
+                            "error": wf_result.error,
+                            "error_type": "WorkflowFailure",
+                            "error_ref": ref,
+                            "execution_path": "k42_cognitive_frontend",
+                        })
+                        return OrchestratorResult(
+                            text=answer,
+                            success=False,
+                            outcome=OUTCOME_WORKFLOW_FAILED,
+                            error_type="WorkflowFailure",
+                            error_ref=ref,
+                        )
 
                     capability_types = [
                         step.capability_type for step in execution_plan.steps]
@@ -666,7 +746,7 @@ class Orchestrator:
                         logger.warning("[Orchestrator] Memory write failed "
                                         "(non-blocking): %s", e)
 
-                    shadow_learner.record_interaction(
+                    self._record_shadow_interaction(
                         query=query,
                         answer=answer,
                         module_name=", ".join(capability_types),
@@ -678,7 +758,14 @@ class Orchestrator:
                         "outcome": "success",
                         "execution_path": "k42_cognitive_frontend",
                     })
-                    return answer
+                    # DEBT-020 behaviour is unchanged (output kept, with a
+                    # note); the facts are exposed, not reclassified.
+                    return OrchestratorResult(
+                        text=answer,
+                        metadata=({"constraint_violations":
+                                   list(wf_result.constraint_violations)}
+                                  if wf_result.constraint_violations else {}),
+                    )
 
                 except Exception as e:
                     # Mirrors the existing workflow-runtime branch's own
@@ -694,8 +781,13 @@ class Orchestrator:
                         "error": str(e),
                         "error_type": type(e).__name__,
                     })
-                    return ("I'm sorry, something went wrong while "
-                            "processing your request. Please try again.")
+                    return OrchestratorResult(
+                        text=("I'm sorry, something went wrong while "
+                              "processing your request. Please try again."),
+                        success=False,
+                        outcome=OUTCOME_INTERNAL_ERROR,
+                        error_type=type(e).__name__,
+                    )
 
             # ── K2.2 — LEGACY: Production Runtime Migration ─────────────────
             # Classification: COMPATIBILITY (K4.2 completion, G7)
@@ -759,9 +851,16 @@ class Orchestrator:
                             "interaction_id": interaction_id,
                             "error": wf_result.error,
                             "error_type": "WorkflowFailure",
+                            "error_ref": ref,
                         })
-                        return ("Sorry, I encountered an internal error: "
-                                f"WorkflowFailure (ref {ref})")
+                        return OrchestratorResult(
+                            text=("Sorry, I encountered an internal error: "
+                                  f"WorkflowFailure (ref {ref})"),
+                            success=False,
+                            outcome=OUTCOME_WORKFLOW_FAILED,
+                            error_type="WorkflowFailure",
+                            error_ref=ref,
+                        )
 
                     answer = wf_result.output or ""
                     planner_result = wf_result.node_results.get(
@@ -775,7 +874,7 @@ class Orchestrator:
                     # PlannerWorker -- it is an orchestrator-level maturity
                     # tracking concern, not part of the governed worker
                     # contract, so it stays here for both paths.
-                    shadow_learner.record_interaction(
+                    self._record_shadow_interaction(
                         query=query,
                         answer=answer,
                         module_name=", ".join(modules_used),
@@ -802,8 +901,13 @@ class Orchestrator:
                         "error": str(e),
                         "error_type": type(e).__name__,
                     })
-                    return (f"Sorry, I encountered an internal error: "
-                            f"{type(e).__name__}")
+                    return OrchestratorResult(
+                        text=(f"Sorry, I encountered an internal error: "
+                              f"{type(e).__name__}"),
+                        success=False,
+                        outcome=OUTCOME_INTERNAL_ERROR,
+                        error_type=type(e).__name__,
+                    )
 
             # ── Legacy Compatibility Bridge ─────────────────────────────────
             # Reached only when workflow_runtime is None. main.py's
@@ -916,7 +1020,7 @@ class Orchestrator:
                     logger.warning(f"[Orchestrator] Memory write failed (non-blocking): {e}")
 
                 # 7. Shadow Learning (Phase 3)
-                shadow_learner.record_interaction(
+                self._record_shadow_interaction(
                     query=query,
                     answer=answer,
                     module_name=", ".join(modules_used),
@@ -937,7 +1041,12 @@ class Orchestrator:
                     "error": str(e),
                     "error_type": type(e).__name__,
                 })
-                return f"Sorry, I encountered an internal error: {type(e).__name__}"
+                return OrchestratorResult(
+                    text=f"Sorry, I encountered an internal error: {type(e).__name__}",
+                    success=False,
+                    outcome=OUTCOME_INTERNAL_ERROR,
+                    error_type=type(e).__name__,
+                )
 
     @async_trace_function(name="module_execution")
     async def _run_module(self, label: Dict[str, Any], query: str, parsed: Any) -> RouteResult:

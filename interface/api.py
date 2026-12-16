@@ -203,6 +203,12 @@ MUTABLE_CONFIG_KEYS = frozenset({
 
 # ── Routes ─────────────────────────────────────────────────────
 
+# One public wording and one public error code for every failed /query. Introducing a new
+# code or text (for example "workflow_failed") is open owner decision R6 (FZ-01 note).
+_QUERY_FAILED_ANSWER = "I encountered an internal error. Check logs for details."
+_QUERY_FAILED_ERROR = "internal_error"
+
+
 @app.post("/query")
 async def query(req: QueryRequest):
     if _orchestrator is None:
@@ -229,27 +235,48 @@ async def query(req: QueryRequest):
             )
 
         execution_id = req.execution_id or str(uuid.uuid4())
-        answer = await _orchestrator.handle(req.query, execution_id=execution_id)
-        
+        result = await _orchestrator.handle_result(
+            req.query, execution_id=execution_id)
+
+        meta = {
+            "version": "3.01",
+            "orchestrator": "v3",
+            "phase": 4,
+            "execution_id": execution_id,
+        }
+        if not result.success:
+            # FZ-01 (owner decision FZ-D1 option (a)): a classified failure
+            # is reported as one: HTTP 200 + success=False, with the same
+            # already-public wording and error code as the exception path
+            # below. The finer outcome vocabulary (workflow_failed) and any
+            # change to what handle() returns are NOT published here (open
+            # decisions R5 and R6). result.text is never echoed, so a
+            # workflow's partial output cannot reach the caller as an
+            # answer. meta.error_id is the opaque reference to the
+            # server-side log entry, when the orchestrator minted one.
+            if result.error_ref:
+                meta["error_id"] = result.error_ref
+            return QueryResponse(
+                success=False,
+                answer=_QUERY_FAILED_ANSWER,
+                error=_QUERY_FAILED_ERROR,
+                meta=meta,
+            )
+
         # Standardized Response Contract
         return QueryResponse(
             success=True,
-            answer=answer,
+            answer=result.text,
             data={"query": req.query},
-            meta={
-                "version": "3.01",
-                "orchestrator": "v3",
-                "phase": 4,
-                "execution_id": execution_id,
-            }
+            meta=meta,
         )
 
     except Exception as e:
         error_id = _log_and_redact("POST /query", e)
         return QueryResponse(
             success=False,
-            answer="I encountered an internal error. Check logs for details.",
-            error="internal_error",
+            answer=_QUERY_FAILED_ANSWER,
+            error=_QUERY_FAILED_ERROR,
             meta={"error_id": error_id}
         )
 
