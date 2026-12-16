@@ -1144,3 +1144,132 @@ None of these is a ruling. **No decision named below has been made by the user.*
 | "the decision pack" | Not in the repository: an assistant-authored proposal document for the user's decisions (DG-1, DG-2, Q34). Revision 1 sha256 `98f6813babdf19400819e1f58781a8967eb2571124dd0c394161c2213b625a76`; revision 2 sha256 `6e76e97b67154f321d84be0542d57a61773595c8c5e04543fe4cc7f63c757d42` | Every recommendation in it is a **PROPOSAL**. It was delivered to the user separately. If it is to be preserved with the repository, that is the user's call |
 | AMEND-IPV6-1 | decision pack D.3 | A proposed evidence-tier amendment to specification §9 for B11 and B14. **PROPOSED, NOT ACCEPTED.** B03 does not implement it |
 | TC-15b | decision pack G.4 | A proposed false-negative test for hosts that the §9 rule calls OFF while an interface has IPv6. **PROPOSED**; not in the specification's test catalogue; against the current detector it is expected to fail by design, so it cannot be a PR #86 test |
+
+## 23. B04: the network-isolation contract run against `NamespaceBackend` (December 13 2026)
+
+Status words in this section follow the project vocabulary. **VERIFIED** means a command was run and its output is recorded in §23.6; **INFERRED** means read from code or derived, not run; **NOT TESTED** means the batch did not look.
+
+### 23.1 The subject, and what main contains
+
+Ruling OD-14 (owner, 2026-12-11) fixes the subject: the `NamespaceBackend` at the B01 base, pinned to base SHA `e2266603cf215c301af4a6b47124b44730d41f0f` and these blobs: `core/sandbox/backends/namespace_backend.py` `533e86d30b841fa7a17a10c5f5b93d6007de70c6`, `admission.py` `cf704293cc2c0df9325d9436aa2b96462e8c0658`, `_net_proxy.py` `c603deaa8ac6e79bdffb7d6799416f300ae96df6`. **VERIFIED (2026-12-12):** `sandbox-network-isolation/b01-base` (`ee4294b`, the merge of PR #86) descends from that SHA and carries those three blobs unchanged; B04 is cut from `ee4294b`. B04 does not audit main's file.
+
+The two implementations, kept apart:
+
+| | Implementation A: `main` (`566b770`) | Implementation B: B01 base (`ee4294b`) |
+|---|---|---|
+| `namespace_backend.py` blob | `b058fd7f` | `533e86d3` |
+| `contracts.py` blob | `57dbffdd` (no `NETWORK_ALLOWLIST` member) | `ee5f3fc4` |
+| `admission.py` blob | `e82c243a` (rejects any non-empty `allowed_hosts`) | `cf704293` (admits it when the backend advertises `NETWORK_NAMESPACE` and `NETWORK_ALLOWLIST`) |
+| Network behavior | deny-all `--net`; `allowed_hosts` unsupported | named netns + veth /30 in `10.200.0.0/16` + host-side `AllowlistProxy`; advertises `NETWORK_ALLOWLIST` |
+| `_net_proxy.py` | absent | present |
+| Commit `1b61b69` (DEBT-023) | **not an ancestor** (`git merge-base --is-ancestor`, exit 1) | ancestor |
+| Commit `1cc2afa` (AF_ALG/AF_VSOCK block, CVE-2026-31431) | **not an ancestor**; main's `_seccomp.py` (`090c8c50`) contains zero `AF_ALG` references | ancestor; `_seccomp.py` `fab3d883` |
+| Commit `dacc769` (DEBT-022 seccomp denylist) | ancestor | ancestor |
+
+Discrepancies between documents and code, **VERIFIED by the commands above and not corrected by B04** (B04 may not edit `KNOWN_ISSUES.md` or the specification; both go to the owner in the decision packet):
+
+1. `KNOWN_ISSUES.md` on main records DEBT-023 as resolved by `1b61b69`. That commit is not on main; on main `allowed_hosts` is still rejected at admission. The resolution exists only on the B01 base lineage.
+2. `KNOWN_ISSUES.md` on main records the CVE-2026-31431 mitigation (`1cc2afa`) as applied. It is not on main's `_seccomp.py`. (CVE: NVD `nvd.nist.gov/vuln/detail/cve-2026-31431`; Debian tracker `security-tracker.debian.org/tracker/CVE-2026-31431`.)
+3. DEBT-040 on main says the F6 mechanism was seen on a `NamespaceBackend` that "claims `NETWORK_ALLOWLIST`". That is true of Implementation B only. Specification §12 ("advertises `NETWORK_ALLOWLIST` on main") and the B04 row's "main's `namespace_backend.py`" carry the same mismatch.
+4. The F24 scratch probe (`sandbox-b3-host-firewall-supplement-study.md`, A.E8) put the study branch on `sys.path` over `sandbox-fabric` `1b829fc`, so it exercised Implementation B although its docstring says "on main".
+
+No runtime caller: `git grep -nE 'NamespaceBackend|namespace_backend' <tree> -- '*.py' ':!tests'` returns only comments and docstrings on both `origin/main` and `ee4294b`. Nothing outside the tests instantiates the class on either tree. **INFERRED** from that search; it is not a proof that no dynamic import exists.
+
+### 23.2 What B04 delivers
+
+One new file, `tests/core/sandbox/test_network_isolation_contract_namespace.py`; no production file changed (spec §15). It imports B01's probes, host-side observers, violation classes and marker-inspection helper unchanged and adds only the NamespaceBackend adapters: the sandbox view (from the backend's own handle state, cross-checked against `ip addr` and `ip netns list`, as `test_allowed_hosts.py` already introspects it), the host baseline (netns, veth links, `ocbrain-sandbox-ns-*` cgroups, firewall without counters) and a host gate with one stated skip reason.
+
+| Case | Meaning | Marker | Outcome on a passing host |
+|---|---|---|---|
+| `test_tc17_tc01_…` | TC-01 equivalent: a `0.0.0.0` TCP host listener must be unreachable through the gateway | strict xfail, `raises=Debt040Violation` | XFAIL: reached |
+| `test_tc17_tc02_…` | TC-02 equivalent, UDP | strict xfail, `raises=Debt040Violation` | XFAIL: datagrams delivered |
+| `test_tc17_f24_…` | F24 scratch probe as a committed case; also pins that the backend still advertises `NETWORK_ALLOWLIST` and that the host sees the peer address equal to the sandbox's own `/30` address | strict xfail, `raises=Debt040Violation` | XFAIL |
+| `test_tc17_tc03_…` ×4 vectors | TC-03 equivalent: handed port, scan, CONNECT, plain HTTP from sandbox B to sibling A's proxy | none | PASSED: A's proxy is not reachable |
+| `test_tc17_sandboxes_of_different_processes_get_disjoint_gateways` | addressing precondition across processes (finding B04-F1) | strict xfail, `raises=AllocationCollisionViolation` | XFAIL: same gateway |
+| 6 meta-tests | classification and marker typing, skip reason, python gate | none | PASSED, need no host |
+
+How a case proves it ran: the host setup connection reaches the `0.0.0.0` listener and not the `127.0.0.1` one; the sandbox's own proxy answers `403` to a disallowed name (a working network path); the loopback-bound listener stays unreachable through the gateway (negative control); the sandbox's report and the host listener's observation must agree (a disagreement is a `HarnessError`); and the host returns to its start-of-test baseline (a leak is a teardown error). A probe that does not run is a `HarnessError`, never absorbed by a marker (`raises` is a specific class; the violation is raised only by the contract assertion, after the controls). The marker is **unconditional**, unlike B01's: `OCBRAIN_SANDBOX_NETWORK_PROVISIONED` concerns the Docker host firewall and says nothing about `NamespaceBackend`.
+
+### 23.3 Results and findings
+
+**F6 reproduces on Implementation B (VERIFIED).** A sandbox created with `allowed_hosts` reaches a TCP service and a UDP socket bound to `0.0.0.0` on the host through its gateway (`10.200.x.1`), and the host sees the connection from the sandbox's own address (`10.200.x.2`); a `127.0.0.1`-bound listener is unreachable. This is the DEBT-040 mechanism, now on `NamespaceBackend` by contract test and not only by scratch probe. The capability `NETWORK_ALLOWLIST` is advertised and not contract-verified (INV-5).
+
+**B04-F1, new, candidate id (VERIFIED).** `_alloc_subnet` draws each sandbox's `/30` from a counter that lives in one process. Two processes that each own a `NamespaceBackend` both allocate `10.200.0.1/30`. In the recorded scratch run (preserved, §23.6) sandbox A (process 1) and sandbox B (process 2) shared gateway `10.200.0.1`, and B's own proxy was unreachable from B's netns (`OWN_CONTROL: ERR TimeoutError`); the host then has two interfaces with the same address and prefix. **B was not able to reach A's proxy** by any of the four vectors in that run. That is the direction the duplicate connected route breaks, and it was the only direction tested through `NamespaceBackend`. **The opposite direction (A, the first-created sandbox, towards B's proxy) was not tested.** A hand-built replica of the addressing, run on 2026-12-14 after an independent review raised it (§23.9), **OBSERVED** that A reaches a listener bound to the shared gateway address while B reaches none. So B04-F1 is **a candidate cross-sandbox reach (DEBT-039 class), not only an availability failure**: **INFERRED** at backend level, because the replica is plain `ip(8)` and sockets, not `NamespaceBackend`. The committed case asserts only what the backend run observed (equal gateways). The runtime has several processes (PI §3), so a second process owning a backend is a realistic configuration. No debt row exists for it; the id `B04-F1` is a candidate for the owner or a `KNOWN_ISSUES.md` PR (B04 does not register it).
+
+**Sibling-proxy reachability within one process: not reachable (VERIFIED).** Four vectors, each with its controls, all passed. The probe can detect a reachable proxy: in a scratch mutation where B's "sibling" endpoint is B's own proxy, all four vectors reported reachability (`A_TCP=CONNECTED`; CONNECT `200`; plain HTTP `200`; the scan listed the endpoint). The sibling case is evaluated, not assumed: the per-sandbox `/30`, with no default route in the netns, prevents it.
+
+**B04-F2, new, candidate id (observed instance VERIFIED; breadth INFERRED).** `NamespaceBackend.run` builds the sandbox environment from `dict(os.environ)` (`namespace_backend.py:311`). The observed effect: on this host `NO_PROXY`/`no_proxy` made `tests/core/sandbox/test_allowed_hosts.py::test_allowed_host_is_reachable_through_the_proxy` fail (`urlopen error [Errno 111] Connection refused`) because the in-sandbox client bypassed the proxy for `127.0.0.1`; with both variables unset for the pytest process the file passes (`4 passed`). It is the environment adjustment already recorded in §20.2 and §21.3. The consequence beyond that instance is read from the code and not run: every variable of the host process reaches code running in the sandbox. Whether that is intended is a design question for the owner.
+
+**Environmental failures, separated from product failures.** (i) A9 `test_a9_af_vsock_socketcall_bypass_is_mitigated_by_the_container_deny_rule` fails with `INFRASTRUCTURE_ERROR` (`could not resolve digest for 'alpine:3'`: no Docker daemon on this host); it fails by design when its prerequisites are missing and is unrelated to B04. (ii) `NO_PROXY`, above. (iii) The interpreter: the first run failed 9 tests because `sys.executable` was a virtualenv interpreter outside `/usr`, which the jail does not mount (a symlink through `/etc/alternatives` does not resolve inside the chroot either); the recorded runs use `/usr/bin/python3.12` with the dependencies on `PYTHONPATH`. The new file's gate requires a `python3` whose real path is under `/usr` and otherwise skips.
+
+**Not tested by B04.** Network isolation only. The filesystem jail, the capabilities held by the in-sandbox process, environment confidentiality beyond the instance above, resource limits under attack, and the seccomp denylist's completeness were outside the batch and are **NOT TESTED**; nothing in this section is a statement about them.
+
+### 23.4 Host gate (OD-15) and the preflight
+
+A read-only fingerprint and a functional preflight ran on the session host before any test. All eleven functional checks passed, with identical before/after snapshots: `unshare` of user/mount/pid/uts/net; memory limit, swappiness and `pids.max` written and read back; process placement in both cgroups; `pids.max=1` refused a fork (`EAGAIN`); cgroup cleanup; netns + veth create, configure and delete; `libseccomp.so.2` load. (The first preflight run reported snapshot drift from the `/run/netns` mount that `ip netns add` creates once and leaves; a second run is identical. The first run's failed `pids.max` check was a defect in the check, a shell `if` around a refused fork, fixed in the second.)
+
+**Whether this host satisfies "a disposable Linux VM" is the owner's call.** Facts: kernel `6.18.44-fc-v1607` (a Firecracker guest: `rdinit=/process_api -- --firecracker-init` on the command line, root filesystem `ext4 /dev/vda`, PID 1 `process_api`, no `/.dockerenv`), Ubuntu 24.04.5, uid 0, cgroup v1 `memory` and `pids` mounted and writable. Against that, `systemd-detect-virt` prints `docker` because `/run/systemd/container` contains `docker`; the image appears to have been built from a container image. The session environment is ephemeral. The evidence is not a hosted-CI skip and not a Codespace.
+
+### 23.5 Hosted CI consequence, and an owner decision (authorized 2026-12-16, applied)
+
+On a hosted runner (non-root) the gate fails and the 8 NamespaceBackend identities skip with the single reason `requires root, unshare, iproute2 (ip netns add), writable cgroup v1 memory and pids controllers, and a python3 under /usr`: the two TC-17 cases, the four TC-03 vectors, the F24 case and the addressing case; the 6 meta-tests pass. `scripts/ci_junit_manifest.py` treats an unlisted skipped testcase as red, and enrolment means editing `tests/ci/pytest-execution-manifest.json` and the pin tests in `tests/test_ci_junit_manifest.py` (the enrolment commit `750fce0` did both for B01). Neither file is in spec §15's list for B04. **B04 did not edit them.** The PR's hosted `tests` job is therefore expected to be red at the manifest step, for this stated reason and no other. Decision for the owner: authorize a follow-up enrolment (8 `env-skip` entries with the reason above) or accept the red. Skip identities were generated by forcing the gate off (an `ip` stub that exits 1) and reading the JUnit XML, not by a hosted run.
+
+**Update 2026-12-16.** The owner authorized the enrolment. The 8 identities and the exact reason were then read from the hosted run's own manifest report (run 49567521025, head `529b103`), and enrolled as `env-skip` entries (manifest version 0.3.0) with the pin tests updated (26 skips, 112 entries). Residual: on a host that passes the gate, four of the eight xfail strictly (TC-01, TC-02, F24 and the addressing case), and a `SKIP` entry accepts only a pass or the exact skip. That would turn the manifest step red by design, which is the intended signal when a hosted runner first runs them.
+
+### 23.6 OD-6 record
+
+| Field | Value |
+|---|---|
+| Final commit SHA | `9c5564a9030dbdb37879029c079be7b3842815f2` (the test commit; blob `2d5a2df7bc72e81e58b9dd9d430e4140b37182de`, sha256 `c816eea05360f702005b62fa80e0a7ede8b9f87877a1c8d08cfa620e2875152b`, 820 lines). The commit that records this section follows it and changes only this document |
+| Branch and base | `sandbox-network-isolation/b04-namespace-f6-audit`, from `sandbox-network-isolation/b01-base` = `ee4294babd0f43e9410192be8ab79fd1d1d91a88` |
+| Host fingerprint | Linux `6.18.44-fc-v1607` x86_64, Ubuntu 24.04.5, uid 0; Python 3.12.3 (`/usr/bin/python3.12`); pytest 9.2.0, pytest-asyncio 1.5.0, anyio 4.16.0 (the pins of `tests/ci/ci-constraints.txt`); iproute2 6.1.0 (installed in this session with `apt-get`; it was absent); util-linux 2.39.3; iptables v1.8.10 (nf_tables); Docker CLI 29.10.1 with no reachable daemon |
+| Environment adjustments the verdict depends on | `NO_PROXY` and `no_proxy` unset for pytest; the test interpreter is `/usr/bin/python3.12` with `PYTHONPATH` pointing at a virtualenv's `site-packages` (a virtualenv interpreter is not visible in the jail); `iproute2` installed; the host has no `ipv6` sysctl directory (`ipv6.disable=1`), so **B04's verdict covers IPv4 only** and IPv6 behavior of `NamespaceBackend` is NOT TESTED (§23.9) |
+| Exact command (evidence of record) | `env -u NO_PROXY -u no_proxy PYTHONPATH=<venv>/lib/python3.12/site-packages /usr/bin/python3.12 -m pytest tests/core/sandbox/test_network_isolation_contract_namespace.py -v -rxXs -p no:cacheprovider`, on the clean committed tree at `9c5564a` |
+| Result | `10 passed, 4 xfailed` in 24.10 s, 24.05 s and 24.57 s (three runs, 2026-12-13 `14:52:03Z` to `14:53:20Z`); the 4 xfails are TC-17/TC-01, TC-17/TC-02, F24 and the addressing case; the 10 passes are the 4 TC-03 vectors and the 6 meta-tests. Under `--runxfail` the three F6 cases fail with `Debt040Violation` and the addressing case with `AllocationCollisionViolation`, with the messages in the test file's format |
+| Directory result | `tests/core/sandbox` with `NO_PROXY` unset: **328 passed, 85 skipped, 4 xfailed, 1 failed** (the A9 infrastructure failure, §23.3). The same directory without the new file: 318 passed, 85 skipped, 1 failed. With `NO_PROXY` inherited (the session default) one more test fails (`test_allowed_host_is_reachable_through_the_proxy`, §23.3). The pre-existing NamespaceBackend files (`test_namespace_backend.py`, `test_allowed_hosts.py`, `test_seccomp.py`, `test_net_proxy.py`) passed on this host with `NO_PROXY` unset (one seccomp test skips: this kernel has no `AF_ALG`) |
+| Static analysis | `mypy --explicit-package-bases --follow-imports=silent` on the new file, default and `--strict`: no issues. `python3 scripts/check_drift.py` on the tip (`9c5564a` plus this document): exit 0, DRIFT-01 to DRIFT-15 all PASS |
+| Cleanup and baseline check | Host digest (firewall non-comment lines, links, netns, `ocbrain-sandbox-ns-*` cgroups) `d4523922803e` before and after the three runs and after the full directory; `host_baseline` also asserts this at the end of every host case |
+| Reproduction artifacts | The command above and the committed file. The scratch mutation and the two-process scratch experiment are not committed: the second became the addressing case; the first is described in §23.3 (output: `handed_port` `A_TCP=CONNECTED`, `scan` `SCAN_OPEN=<own endpoint>`, `connect_method` `A_CONNECT=HTTP/1.1 200 Connection Established`, `plain_http` `A_PLAIN=HTTP/1.0 200 OK`). The two-process scratch output: sandbox A `gw=10.200.0.1`; sandbox B `gw=10.200.0.1`, `OWN_CONTROL=ERR TimeoutError`, `A_TCP/A_CONNECT/A_PLAIN=ERR TimeoutError`, `SCAN_OPEN=''`; no residual netns or links |
+
+### 23.7 Interpretations to confirm
+
+1. **A new module instead of parametrizing B01's file.** B01's fixtures are Docker introspection; the new module reuses its probes and observers unchanged so B01's evidence-bearing code is untouched. Spec §16 says "the suite from B01"; a reviewer who wants one file can move the cases.
+2. **TC-03 carries no marker** because the run shows the contract holds in one process; the meta-tests enforce "no marker" there in the same way they enforce "strict and typed" elsewhere. A future reach would fail the case as `Debt039Violation`.
+3. **B04-F1 is asserted narrowly** (equal gateways) and carries a candidate finding id, because no debt row covers it and inventing one is the owner's call. §23.9 records the direction that was not tested and a replica that suggests a reach.
+4. **Branch name.** The task proposes `sandbox-network-isolation/b04-namespace-f6-audit`; the 2026-12-11 ruling's packet pattern is `integration/sandbox-network-isolation/<packet>`. The proposed name was used, which gives the PR into the base `pull_request` CI and not push CI.
+5. **TC-04 (raw frames) has no NamespaceBackend equivalent here**: the in-sandbox process is not given the raw-socket capability of the netns's owning namespace in this design (INFERRED from the namespace layout, not run), and spec §16 asks for TC-01 to TC-03 equivalents.
+
+### 23.8 What B04 did not do
+
+It changed no production file, did not choose DG-2, did not touch `KNOWN_ISSUES.md`, the specification, the frozen sandbox-fabric documents or the CI manifest, did not run Docker-dependent tests (no daemon), did not install firewall rules or change host networking beyond the per-test netns/veth/cgroup objects the backend itself creates and removes, and did not merge anything.
+
+### 23.9 Addendum (2026-12-14): review of B04-F1 and of the verdict's limits
+
+An independent review of this section and the test file raised the points below. Each was checked before it was written here.
+
+| Point | Check | Result |
+|---|---|---|
+| B04-F1's reach direction | A replica of the addressing: two netns/veth pairs given the same `10.200.0.1/30` in creation order A then B, two listeners bound to `10.200.0.1` (one standing for each sandbox's proxy), a TCP connect from each netns. The script is below; it uses plain `ip(8)` and sockets and never imports the backend | **OBSERVED.** The host's route to `10.200.0.2` leaves through A's veth. A reached both listeners; B reached neither (timeouts). A could therefore reach a listener bound to the shared gateway that belongs to B, and B's real proxy would enforce B's allowlist for A. **INFERRED** for the backend itself; no `NamespaceBackend` case tests this direction, because it needs both processes alive at once and a command channel into the first (the committed holder/prober pair cannot do it). A remediation for F6 that keys a rule on the veth would not stop it, since `10.200.0.1` is local on both veths. Unique addressing is a precondition for any B30 remediation |
+| `ipv6.disable=1` was called irrelevant | On an IPv6-enabled host a new netns resets IPv6 settings to defaults (kernel documentation; observed in the B03 register's experiment A), so the veth pair gets link-local addresses and an F6 variant over IPv6 can exist. B03's guard is not applied to `NamespaceBackend`, and an IPv4 veth rule would not cover it | The earlier wording is withdrawn. B04's verdict is IPv4 only; IPv6 is NOT TESTED and belongs in B30's scope |
+| Withdrawal of `NETWORK_ALLOWLIST` as a way to close F6 | `create()` builds the proxied netns whenever `allowed_hosts` is non-empty, whatever `_CAPS` says (`namespace_backend.py`, `create` and `_setup_allowlisted_network`), and `check_admission` has no non-test caller on `main` or the base | Removing the capability removes the claim, not the path, for any caller that bypasses admission. After a withdrawal the case that asserts the capability is advertised fails hard, while the other xfail cases keep failing as marked, so the marker text "until DG-2 is executed" needs re-examination in B30 |
+| Weaknesses in the committed cases | Read: the addressing case passes whenever the two gateways differ, with no check that the second sandbox's own proxy works; reading the holder's report has no timeout; the firewall comparison is skipped when `iptables-save` is unavailable; the host gate runs `ip netns add` once at import | **Confirmed by reading; not changed.** They do not make a case pass for the wrong reason on this host, but a pass would be weaker evidence than its name suggests. Listed for B30 |
+
+**Replica script** (scratch, not part of the suite; run as root, `ip` in `PATH`, with the `NO_PROXY` variables unset; it removes its netns and links on exit; nothing remained afterwards):
+
+```bash
+set -u; LA=; LB=
+A=ocbf1a; B=ocbf1b
+cleanup() { kill $LA $LB 2>/dev/null; ip netns del $A 2>/dev/null; ip netns del $B 2>/dev/null; ip link del ocbf1ha 2>/dev/null; ip link del ocbf1hb 2>/dev/null; }
+trap cleanup EXIT
+mk() { ip netns add $1; ip link add $2 type veth peer name $3; ip link set $3 netns $1
+  ip addr add 10.200.0.1/30 dev $2; ip link set $2 up
+  ip netns exec $1 ip addr add 10.200.0.2/30 dev $3; ip netns exec $1 ip link set $3 up; ip netns exec $1 ip link set lo up; }
+mk $A ocbf1ha ocbf1sa; mk $B ocbf1hb ocbf1sb
+ip route get 10.200.0.2
+# listeners in the host namespace, each bound to 10.200.0.1 (ports 18081 and 18082), each sends a label and closes
+# probes: from netns A and from netns B, connect to 10.200.0.1:18081 and :18082 with a 3 s timeout
+```
+
+Output: `10.200.0.2 dev ocbf1ha src 10.200.0.1`; A to port 18081: `CONNECTED`; A to port 18082: `CONNECTED`; B to either port: `NOT REACHED TimeoutError`. (The listener and probe bodies are four-line Python socket snippets; the full script is preserved in the session scratch only. Re-create it from this description if it is needed.)
+
+**What this addendum changes.** B04-F1 is reclassified from an availability finding to a candidate cross-sandbox reach pending a backend-level test. DEBT-039 and DEBT-040 are unchanged. Nothing else in section 23 changes.
