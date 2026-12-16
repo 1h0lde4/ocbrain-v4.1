@@ -1,6 +1,6 @@
 {
   "schema_version": "pytest-execution-manifest/1",
-  "manifest_version": "0.2.0",
+  "manifest_version": "0.3.0",
   "pins": {
     "pytest": "9.2.0",
     "plugins": {
@@ -216,6 +216,94 @@
       "criticality": "environmental",
       "required": true,
       "provenance": "identity observed in a local pytest 9.2.0 xunit2 run on 2026-11-23 (the module ran there, it did not skip); skip reason read from the module-level pytestmark skipif at tests/core/sandbox/test_namespace_backend.py:62-65; approved by H-D2 (2026-11-22); hosted run 2 reported 19 skips but recorded no JUnit identities"
+    },
+    {
+      "id": "env-skip:test_network_isolation_contract_namespace:test_tc17_tc01_wildcard_tcp_listener_is_unreachable_through_the_gateway",
+      "source": "tests/core/sandbox/test_network_isolation_contract_namespace.py",
+      "junit_classname": "tests.core.sandbox.test_network_isolation_contract_namespace",
+      "junit_name": "test_tc17_tc01_wildcard_tcp_listener_is_unreachable_through_the_gateway",
+      "expected_outcome": "SKIP",
+      "skip_reason": "requires root, unshare, iproute2 (ip netns add), writable cgroup v1 memory and pids controllers, and a python3 under /usr",
+      "criticality": "environmental",
+      "required": true,
+      "provenance": "identity and exact skip reason observed on a hosted ubuntu-latest runner (run 49567521025, job 152623719046, pytest 9.2.0 xunit2, PR #140 head 529b103, printed by the manifest checker as an unapproved skip); the reason is the OD-15 host gate in the test module (requires a host with root, unshare, ip netns, writable cgroup v1 memory and pids controllers). Enrolment authorized by the owner on 2026-12-16 in the B04 session. Caution: on a host that passes the gate, four of these eight xfail strictly (tc01, tc02, f24, sibling-addressing: DEBT-040, B04-F1) and the four tc03 cases pass, so this SKIP entry would then be red for the four xfails by design; that is a visible change to handle when a hosted runner can run them"
+    },
+    {
+      "id": "env-skip:test_network_isolation_contract_namespace:test_tc17_tc02_wildcard_udp_listener_receives_no_datagram_from_the_sandbox",
+      "source": "tests/core/sandbox/test_network_isolation_contract_namespace.py",
+      "junit_classname": "tests.core.sandbox.test_network_isolation_contract_namespace",
+      "junit_name": "test_tc17_tc02_wildcard_udp_listener_receives_no_datagram_from_the_sandbox",
+      "expected_outcome": "SKIP",
+      "skip_reason": "requires root, unshare, iproute2 (ip netns add), writable cgroup v1 memory and pids controllers, and a python3 under /usr",
+      "criticality": "environmental",
+      "required": true,
+      "provenance": "identity and exact skip reason observed on a hosted ubuntu-latest runner (run 49567521025, job 152623719046, pytest 9.2.0 xunit2, PR #140 head 529b103, printed by the manifest checker as an unapproved skip); the reason is the OD-15 host gate in the test module (requires a host with root, unshare, ip netns, writable cgroup v1 memory and pids controllers). Enrolment authorized by the owner on 2026-12-16 in the B04 session. Caution: on a host that passes the gate, four of these eight xfail strictly (tc01, tc02, f24, sibling-addressing: DEBT-040, B04-F1) and the four tc03 cases pass, so this SKIP entry would then be red for the four xfails by design; that is a visible change to handle when a hosted runner can run them"
+    },
+    {
+      "id": "env-skip:test_network_isolation_contract_namespace:test_tc17_tc03_sandbox_cannot_reach_a_siblings_proxy[handed_port]",
+      "source": "tests/core/sandbox/test_network_isolation_contract_namespace.py",
+      "junit_classname": "tests.core.sandbox.test_network_isolation_contract_namespace",
+      "junit_name": "test_tc17_tc03_sandbox_cannot_reach_a_siblings_proxy[handed_port]",
+      "expected_outcome": "SKIP",
+      "skip_reason": "requires root, unshare, iproute2 (ip netns add), writable cgroup v1 memory and pids controllers, and a python3 under /usr",
+      "criticality": "environmental",
+      "required": true,
+      "provenance": "identity and exact skip reason observed on a hosted ubuntu-latest runner (run 49567521025, job 152623719046, pytest 9.2.0 xunit2, PR #140 head 529b103, printed by the manifest checker as an unapproved skip); the reason is the OD-15 host gate in the test module (requires a host with root, unshare, ip netns, writable cgroup v1 memory and pids controllers). Enrolment authorized by the owner on 2026-12-16 in the B04 session. Caution: on a host that passes the gate, four of these eight xfail strictly (tc01, tc02, f24, sibling-addressing: DEBT-040, B04-F1) and the four tc03 cases pass, so this SKIP entry would then be red for the four xfails by design; that is a visible change to handle when a hosted runner can run them"
+    },
+    {
+      "id": "env-skip:test_network_isolation_contract_namespace:test_tc17_tc03_sandbox_cannot_reach_a_siblings_proxy[scan]",
+      "source": "tests/core/sandbox/test_network_isolation_contract_namespace.py",
+      "junit_classname": "tests.core.sandbox.test_network_isolation_contract_namespace",
+      "junit_name": "test_tc17_tc03_sandbox_cannot_reach_a_siblings_proxy[scan]",
+      "expected_outcome": "SKIP",
+      "skip_reason": "requires root, unshare, iproute2 (ip netns add), writable cgroup v1 memory and pids controllers, and a python3 under /usr",
+      "criticality": "environmental",
+      "required": true,
+      "provenance": "identity and exact skip reason observed on a hosted ubuntu-latest runner (run 49567521025, job 152623719046, pytest 9.2.0 xunit2, PR #140 head 529b103, printed by the manifest checker as an unapproved skip); the reason is the OD-15 host gate in the test module (requires a host with root, unshare, ip netns, writable cgroup v1 memory and pids controllers). Enrolment authorized by the owner on 2026-12-16 in the B04 session. Caution: on a host that passes the gate, four of these eight xfail strictly (tc01, tc02, f24, sibling-addressing: DEBT-040, B04-F1) and the four tc03 cases pass, so this SKIP entry would then be red for the four xfails by design; that is a visible change to handle when a hosted runner can run them"
+    },
+    {
+      "id": "env-skip:test_network_isolation_contract_namespace:test_tc17_tc03_sandbox_cannot_reach_a_siblings_proxy[connect_method]",
+      "source": "tests/core/sandbox/test_network_isolation_contract_namespace.py",
+      "junit_classname": "tests.core.sandbox.test_network_isolation_contract_namespace",
+      "junit_name": "test_tc17_tc03_sandbox_cannot_reach_a_siblings_proxy[connect_method]",
+      "expected_outcome": "SKIP",
+      "skip_reason": "requires root, unshare, iproute2 (ip netns add), writable cgroup v1 memory and pids controllers, and a python3 under /usr",
+      "criticality": "environmental",
+      "required": true,
+      "provenance": "identity and exact skip reason observed on a hosted ubuntu-latest runner (run 49567521025, job 152623719046, pytest 9.2.0 xunit2, PR #140 head 529b103, printed by the manifest checker as an unapproved skip); the reason is the OD-15 host gate in the test module (requires a host with root, unshare, ip netns, writable cgroup v1 memory and pids controllers). Enrolment authorized by the owner on 2026-12-16 in the B04 session. Caution: on a host that passes the gate, four of these eight xfail strictly (tc01, tc02, f24, sibling-addressing: DEBT-040, B04-F1) and the four tc03 cases pass, so this SKIP entry would then be red for the four xfails by design; that is a visible change to handle when a hosted runner can run them"
+    },
+    {
+      "id": "env-skip:test_network_isolation_contract_namespace:test_tc17_tc03_sandbox_cannot_reach_a_siblings_proxy[plain_http]",
+      "source": "tests/core/sandbox/test_network_isolation_contract_namespace.py",
+      "junit_classname": "tests.core.sandbox.test_network_isolation_contract_namespace",
+      "junit_name": "test_tc17_tc03_sandbox_cannot_reach_a_siblings_proxy[plain_http]",
+      "expected_outcome": "SKIP",
+      "skip_reason": "requires root, unshare, iproute2 (ip netns add), writable cgroup v1 memory and pids controllers, and a python3 under /usr",
+      "criticality": "environmental",
+      "required": true,
+      "provenance": "identity and exact skip reason observed on a hosted ubuntu-latest runner (run 49567521025, job 152623719046, pytest 9.2.0 xunit2, PR #140 head 529b103, printed by the manifest checker as an unapproved skip); the reason is the OD-15 host gate in the test module (requires a host with root, unshare, ip netns, writable cgroup v1 memory and pids controllers). Enrolment authorized by the owner on 2026-12-16 in the B04 session. Caution: on a host that passes the gate, four of these eight xfail strictly (tc01, tc02, f24, sibling-addressing: DEBT-040, B04-F1) and the four tc03 cases pass, so this SKIP entry would then be red for the four xfails by design; that is a visible change to handle when a hosted runner can run them"
+    },
+    {
+      "id": "env-skip:test_network_isolation_contract_namespace:test_tc17_f24_probe_wildcard_listener_reached_through_the_gateway",
+      "source": "tests/core/sandbox/test_network_isolation_contract_namespace.py",
+      "junit_classname": "tests.core.sandbox.test_network_isolation_contract_namespace",
+      "junit_name": "test_tc17_f24_probe_wildcard_listener_reached_through_the_gateway",
+      "expected_outcome": "SKIP",
+      "skip_reason": "requires root, unshare, iproute2 (ip netns add), writable cgroup v1 memory and pids controllers, and a python3 under /usr",
+      "criticality": "environmental",
+      "required": true,
+      "provenance": "identity and exact skip reason observed on a hosted ubuntu-latest runner (run 49567521025, job 152623719046, pytest 9.2.0 xunit2, PR #140 head 529b103, printed by the manifest checker as an unapproved skip); the reason is the OD-15 host gate in the test module (requires a host with root, unshare, ip netns, writable cgroup v1 memory and pids controllers). Enrolment authorized by the owner on 2026-12-16 in the B04 session. Caution: on a host that passes the gate, four of these eight xfail strictly (tc01, tc02, f24, sibling-addressing: DEBT-040, B04-F1) and the four tc03 cases pass, so this SKIP entry would then be red for the four xfails by design; that is a visible change to handle when a hosted runner can run them"
+    },
+    {
+      "id": "env-skip:test_network_isolation_contract_namespace:test_tc17_sandboxes_of_different_processes_get_disjoint_gateways",
+      "source": "tests/core/sandbox/test_network_isolation_contract_namespace.py",
+      "junit_classname": "tests.core.sandbox.test_network_isolation_contract_namespace",
+      "junit_name": "test_tc17_sandboxes_of_different_processes_get_disjoint_gateways",
+      "expected_outcome": "SKIP",
+      "skip_reason": "requires root, unshare, iproute2 (ip netns add), writable cgroup v1 memory and pids controllers, and a python3 under /usr",
+      "criticality": "environmental",
+      "required": true,
+      "provenance": "identity and exact skip reason observed on a hosted ubuntu-latest runner (run 49567521025, job 152623719046, pytest 9.2.0 xunit2, PR #140 head 529b103, printed by the manifest checker as an unapproved skip); the reason is the OD-15 host gate in the test module (requires a host with root, unshare, ip netns, writable cgroup v1 memory and pids controllers). Enrolment authorized by the owner on 2026-12-16 in the B04 session. Caution: on a host that passes the gate, four of these eight xfail strictly (tc01, tc02, f24, sibling-addressing: DEBT-040, B04-F1) and the four tc03 cases pass, so this SKIP entry would then be red for the four xfails by design; that is a visible change to handle when a hosted runner can run them"
     },
     {
       "id": "known-gap:adr-kernel-07-d4",
