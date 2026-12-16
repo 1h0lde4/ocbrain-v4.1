@@ -618,7 +618,8 @@ Primary operating principle: resolve the identified blocker, close its proof obl
 | 2026-12-12 | "Continue with the task described in the conversation above." (after a tool interruption) | Re-run the interrupted repository attach; assume nothing from it |
 | 2026-12-12 to 2026-12-15 | "Continue" / "continue" (7 messages) | Keep going. **Not** a merge authorization and not a choice of DG-1 or DG-2 |
 | 2026-12-12 | `/model claude-sonnet-5-5` | Session ran on Sonnet 5.5; the Opus review the task asked for was only attempted (section 1) |
-| 2026-12-16 | "You can add them for now, if everything checks out, you can merge" (answer to my question about enrolling PR #140's 8 skips in the CI manifest) | Done: enrolled and, with green hosted CI, **PR #140 merged** into `b01-base`. **Interpretation, recorded as such:** I took "merge" to mean PR #140 only, since the question was about it. PR #141 and PR #147 are **not** merged and still need an explicit word |
+| 2026-12-16 | "You can add them for now, if everything checks out, you can merge" (answer to my question about enrolling PR #140's 8 skips in the CI manifest) | Done: enrolled and, with green hosted CI, **PR #140 merged** into `b01-base`. **Interpretation, recorded as such:** I took "merge" to mean PR #140 only, since the question was about it. I then asked about #141 and #147 |
+| 2026-12-16 | "Continue merging" (answer to my question whether to merge PR #141 and PR #147) | Done: both merged into `b01-base` after a re-check (green, `mergeable_state` clean, head SHAs pinned, diffs docs-only) |
 | Standing, project memory | Use the owner's GitHub token per command, never store it, do not ask each time (owner, 2026-10-11) | The token was not needed: push and REST PR creation worked through the session's repository attachment |
 | Standing, project memory | Never answer in French, even if the prompt is in French | Applies |
 | Standing, session rules | Stop only programs this session started; end an approval request with the question in its own paragraph; `gh pr create` (GraphQL) is blocked, use `gh api repos/1h0lde4/ocbrain-v4.1/pulls` | Applied |
@@ -643,10 +644,10 @@ Each item is closed only with evidence (task §11 to §14). Stage F is not start
 
 | ID | Requirement | Source | Status | Evidence | Notes |
 |---|---|---|---|---|---|
-| R1 | Finish B05 H2 review | task §2, mission 1 | IMPLEMENTED, owner review pending | PR #141 (head `fb6f960`), checks green, `mergeable_state` clean | Addendum §11 (C-1 to C-5) |
+| R1 | Finish B05 H2 review | task §2, mission 1 | VERIFIED and MERGED (owner's instruction 2026-12-16) | PR #141 merged into `b01-base` as `3aee7767015b631a36a9ffd5a93e589251161d7c` (head `fb6f960`), checks green | Addendum §11 (C-1 to C-5) |
 | R2 | Complete B04 NamespaceBackend audit | mission 2 | VERIFIED and MERGED (owner's instruction 2026-12-16) | PR #140 merged into `b01-base` as `abb73f2` (head `8c446f5`); test file 10 passed, 4 xfailed on the disposable host; hosted CI green incl. manifest step GREEN | D5 done. The findings stay open (B04-F1, B04-F2, DEBT-040) |
 | R3 | Resolve PR #86 questions (CI run, 112 vs 224, mutation rounds) | mission 3, task §4 | VERIFIED | Register §1, §2 | Ownership check for #86 stays NOT VERIFIED |
-| R4 | Prepare DG-1, DG-2 decision packet | mission 4, task §9 | IMPLEMENTED, owner review pending | PR #147 (head `ecb45bf`, base merged in) | Both gates already had recorded rulings; framed as confirm or reopen |
+| R4 | Prepare DG-1, DG-2 decision packet | mission 4, task §9 | IMPLEMENTED and MERGED as documents; the decisions D1 to D4, D6, D8 are still open | PR #147 merged as `b63c7183173b269f81195e84a9dd136cafebd6bb` (head `ecb45bf`) | Both gates already had recorded rulings; framed as confirm or reopen |
 | R5 | Q34-1..4 each with behavior, defect or interpretation, consequence, resolution, change, needed-before | task §8, §9 | IMPLEMENTED (as proposals) | Register §4, §5; packet §4 | Proposals untested against Docker |
 | R6 | Execute selected DockerBackend architecture | mission 5 | BLOCKED on owner (D1, D3, D8) | none | Stage F, not authorized |
 | R7 | Wire and prove capacity / IPv6 enforcement | mission 6 | DEFERRED (B10 to B13) | none | Guard module is inert: nothing imports it |
@@ -681,14 +682,14 @@ Docker's own IPv6 settings on an IPv4-only bridge; `ip6tables` behavior on a hos
 ## 7. Git / Repository Checkpoint
 
 - Primary repository: `1h0lde4/ocbrain-v4.1` (public)
-- Base branch of the stack: `sandbox-network-isolation/b01-base`, now `abb73f2e99644e9c9987fbf1e20334896a2eb193` after PR #140 (it was `ee4294b`; PR #141's branch is based on the old tip); `main` at `18db156` when last checked (sandbox files unchanged since `c94a4f5`)
+- Base branch of the stack: `sandbox-network-isolation/b01-base`, now `b63c7183173b269f81195e84a9dd136cafebd6bb` after PRs #140, #141 and #147 (it was `ee4294b`); `main` at `41cf1f3` when last checked (the sandbox files and the specification are unchanged since `c94a4f5`; unrelated auth work moved it) (sandbox files unchanged since `c94a4f5`)
 - Work branches and tips (all pushed, no force pushes):
 
 | Branch | Tip | PR (into `b01-base`) |
 |---|---|---|
 | `sandbox-network-isolation/b04-namespace-f6-audit` | `8c446f5465bdbfb1e59ddd0f9bb81433a103428c` | #140 **merged** (merge `abb73f2e99644e9c9987fbf1e20334896a2eb193`) |
-| `integration/sandbox-network-isolation/b05-h2-comparative-study` | `fb6f960de1693d9f4aeeaf18892bf418681735fb` | #141 open |
-| `sandbox-network-isolation/dg-decision-packet` | `ecb45bf` (merge of the new base `abb73f2`, then a state update) | #147 open |
+| `integration/sandbox-network-isolation/b05-h2-comparative-study` | `fb6f960de1693d9f4aeeaf18892bf418681735fb` | #141 **merged** (merge `3aee7767015b631a36a9ffd5a93e589251161d7c`) |
+| `sandbox-network-isolation/dg-decision-packet` | `ecb45bf` (merge of the new base `abb73f2`, then a state update) | #147 **merged** (merge `b63c7183173b269f81195e84a9dd136cafebd6bb`) |
 | `handoff/sandbox-network-isolation-deferred-20261215` | the tip of this branch; parent `05144b1` | none |
 
 - Transfer commit: the three tips above (implementation state). Handoff commit: the tip of this branch (a file cannot contain its own hash)
@@ -754,7 +755,8 @@ Documents and one test file only. No production code, no CI configuration, no sp
 | Local manifest tests | `tests/test_ci_junit_manifest.py` and `tests/test_ci_workflow_config.py`, Python 3.12 | 228 passed, 2 failed; the same 2 fail on the unchanged tree because the local interpreter has pytest 9.1.1, not the pinned 9.2.0 (environmental; hosted CI passed) |
 | Merge of PR #140 | `gh api -X PUT .../pulls/140/merge` with the head sha, merge method `merge` | merged; `b01-base` is `abb73f2`; head `8c446f5` is its ancestor; `main` unchanged at `18db156` |
 | PR #141 hosted CI | head `fb6f960` | tests, typecheck-b03, drift-and-ownership success; Graphify neutral |
-| PR #147 hosted CI | head `05144b1` | tests, drift-and-ownership, typecheck-b03 success; Graphify neutral. A docs-only change, so this says nothing about sandbox behavior |
+| PR #147 hosted CI | heads `05144b1` and `ecb45bf` | tests, drift-and-ownership, typecheck-b03 success on both; Graphify neutral. A docs-only change, so this says nothing about sandbox behavior |
+| Merges of PR #141 and PR #147 | `gh api -X PUT .../pulls/{141,147}/merge` with the head sha, merge method `merge` | both merged; `b01-base` is `b63c718`; heads `fb6f960` and `ecb45bf` are its ancestors; the merged tree has the packet, register, scripts, B05 study and section 23 |
 | Drift check | `python3 scripts/check_drift.py` | exit 0 on the packet branch |
 | Secret scan | grep for token patterns in the new files | none |
 | Remote verification | `git ls-remote origin refs/heads/<branch>` for each branch | see the final section of the session report; re-run in section 18 |
@@ -786,7 +788,7 @@ Spec: `docs/architecture/sandbox-network-isolation-master-specification.md` (§4
 
 1. Wait for the owner's answers to D1 to D8. Do not infer them from "continue".
 2. (done 2026-12-16) D5: enrolment and merge of PR #140.
-2a. PR #141 (B05) and PR #147 (packet) are open; merge only on an explicit word. PR #141's branch predates the new base tip; merging the base into it is allowed (no rebase).
+2a. (done 2026-12-16) PR #141 and PR #147 merged on the owner's "Continue merging". Nothing is open in this stage except the owner decisions in the packet.
 3. If D1 and D3 are confirmed and a disposable host with root, Docker 29.8.0 or later and iptables, and permission for firewall rules are provided: start B10 (provisioning script with the `ip6tables` decision), then B11, B12, B13; in B11 replace the inertness test with wiring tests (register §5).
 4. If D2 is confirmed as remediate: B30 with unique addressing first, the environment fix, IPv6 in scope, and a two-process test with both sandboxes alive; if withdraw: change `create()` as well as the capability.
 5. Separate PRs from `main`: `KNOWN_ISSUES.md` corrections and rows for B04-F1, B04-F2; the B04-F2 environment fix.
@@ -794,8 +796,8 @@ Spec: `docs/architecture/sandbox-network-isolation-master-specification.md` (§4
 
 ## 18. Resume Instructions
 
-1. `git fetch`; confirm the branches and tips in section 7 (`b01-base` should be at or after `abb73f2`), and that `main` has not moved in `core/sandbox` or in the specification.
-2. Check the state of PRs #140, #141, #147 and read any comments before acting.
+1. `git fetch`; confirm the branches and tips in section 7 (`b01-base` should be at or after `b63c718`), and that `main` has not moved in `core/sandbox` or in the specification.
+2. PRs #140, #141 and #147 are merged; read any new comments on them or on the base before acting.
 3. Read the packet and the register; do not redo the investigation in section 11 unless a revisit trigger fired.
 4. Ask the owner only for the open decisions in section 15 that block the next step.
 5. Do not merge anything.
