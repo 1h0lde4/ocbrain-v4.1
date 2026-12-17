@@ -1273,3 +1273,110 @@ ip route get 10.200.0.2
 Output: `10.200.0.2 dev ocbf1ha src 10.200.0.1`; A to port 18081: `CONNECTED`; A to port 18082: `CONNECTED`; B to either port: `NOT REACHED TimeoutError`. (The listener and probe bodies are four-line Python socket snippets; the full script is preserved in the session scratch only. Re-create it from this description if it is needed.)
 
 **What this addendum changes.** B04-F1 is reclassified from an availability finding to a candidate cross-sandbox reach pending a backend-level test. DEBT-039 and DEBT-040 are unchanged. Nothing else in section 23 changes.
+
+## 24. B10: the host-rule provisioning script and its tests (December 17 2026)
+
+Status words follow the project vocabulary. **VERIFIED** means a command was run and its output is recorded in §24.5; **INFERRED** means read from code or derived, not run; **NOT TESTED** means the batch did not look. Authority: the owner's instruction of 2026-12-16 09:19 UTC to "start B10", read as authorizing the bounded implementation of B10 (script, tests, documentation, branch, commits, push, PR), not the installation of firewall rules in a real host's network namespace. DR-1 (T-FW) and DR-5 (Q34-3, direction only) of the 2026-12-16 decision record are the governing decisions; both are ACCEPTED, neither VERIFIED.
+
+### 24.1 What B10 delivers
+
+`scripts/sandbox/provision_network_isolation.sh` (POSIX `sh`, ruling OD-4's path) with four modes and one argument:
+
+| Mode | Effect | Privilege |
+|---|---|---|
+| `show` | prints the commands below | none |
+| `install` | inserts DROP, then ACCEPT. Never deletes. A no-op if the layout is already canonical; completes an install that stopped after the DROP; refuses any other layout (exit 4) before changing anything | `CAP_NET_ADMIN` in the namespace edited |
+| `verify` | exit 0 only if the pair is present once, ACCEPT as rule 1 and DROP as rule 2 (and the IPv6 DROP as rule 1 where the kernel has IPv6); exit 2 otherwise | same (listing needs it) |
+| `remove` | deletes every copy, ACCEPT first, bounded at 16, then re-checks | same |
+
+Exit codes: 0 ok, 1 usage or constant error, 2 verify failed, 3 preflight failed (tool missing, variant not `nf_tables`, no privilege), 4 a firewall command failed or the layout is not one `install` changes. The preflight for both address families runs before any change, so a refusal changes nothing.
+
+**Exact rule text** (the constants are `OCB_SANDBOX_PROXY_PORT=3128` and `OCB_SANDBOX_BRIDGE_PREFIX=ocbsbx`, assigned unconditionally, so the environment cannot override them; the script reads no environment variable but `PATH`):
+
+```
+iptables -w -I INPUT -i ocbsbx+ -j DROP
+iptables -w -I INPUT 1 -i ocbsbx+ -p tcp --dport 3128 -m addrtype --dst-type LOCAL --limit-iface-in -j ACCEPT
+ip6tables -w -I INPUT -i ocbsbx+ -j DROP
+```
+
+The first two are the commands of spec §4.1 with `<PORT>` filled in; a test reads the fenced block from the specification and compares. The third is the **PROPOSED** IPv6 layer (register Q34-3, DR-5) and runs only where `/proc/sys/net/ipv6` exists, or where `/proc/sys/net` itself is unreadable (unknown is treated as present, DR-4). As listed by `iptables -w -S INPUT` (nf_tables 1.8.10, which adds `-m tcp`):
+
+```
+-A INPUT -i ocbsbx+ -p tcp -m tcp --dport 3128 -m addrtype --dst-type LOCAL --limit-iface-in -j ACCEPT
+-A INPUT -i ocbsbx+ -j DROP
+```
+
+The rule text carries no destination, host name or allowlist input (S1) and is keyed on the ingress interface prefix (S2). The `--dst-type LOCAL --limit-iface-in` match is the one finding F28 makes mandatory; a mutation that removes it fails 13 cases (§24.6). The ACCEPT's own text contains no address.
+
+`tests/core/sandbox/test_provision_network_isolation.py` (45 cases):
+
+- **TC-05, always runs, no privilege (13 cases):** the rule text equals spec §4.1; no destination or host token; the script accepts a mode and nothing else (7 argument shapes, none reach iptables); constants defined once with the ruled values and an interface-name length bound; hostile environment variables change nothing; a corrupted constant is refused; and the deliberate pin below.
+- **TC-20 logic layer, always runs (a stand-in `iptables` and `ip6tables` on `PATH`, 25 cases):** install order, idempotence, verify against six drifted layouts, install refusing four layouts, interrupted-install resume, remove leaving foreign rules, refusal of a legacy variant, of a missing privilege and of a missing tool, and the IPv6 branches (present, absent, unknown, `ip6tables` missing). **These show what the script does, not what iptables does.**
+- **TC-20 real layer, root only (5 cases):** the same script against the real `nf_tables` `iptables` and `ip6tables` inside a throwaway `unshare --net` namespace. Install twice leaves exactly one pair with the literal lines above; removal restores the `iptables-save` baseline with foreign rules intact; `verify` gives 2 when the rules are absent, 0 when present, 2 with the ACCEPT deleted, 2 with a foreign rule in front and 2 after removal, and `install` on that drifted layout gives 4 and changes nothing; the preflight reports the kernel and tool variant; and the IPv6 rule's install, verify, drift detection and removal against the real `ip6tables`.
+- **Meta (2 cases):** the script is executable POSIX `sh` at the ruled path (and `dash -n` parses it), and the skip reason names every prerequisite of the real layer.
+
+**Deliberate pin.** `test_the_backend_defines_neither_shared_constant_yet` asserts that no module under `core/` mentions `ocbsbx` or `3128`. Spec S4 and TC-05 require the script's constants to equal the backend's, and the backend has none yet. B11, which adds them, makes this test fail and must replace it with the equality assertion; it is not to be deleted.
+
+### 24.2 What this evidence does and does not show
+
+- The rules install, list in the expected form, verify, and remove in a throwaway namespace with the real tools. **VERIFIED**, §24.5.
+- **Nothing here shows that the rules block anything.** A rule listing is not enforcement. TC-01 to TC-04, the canary (B12), and the Docker-level behaviour (the per-sandbox network, the proxy bound to its gateway, an `0.0.0.0`-bound host listener unreachable from a sandbox) are B11 to B13 and need a Docker host. **NOT TESTED.**
+- **The IPv6 rule is mechanics only.** The session host boots with `ipv6.disable=1`, so there is no `/proc/sys/net/ipv6`; the real IPv6 case selects the branch through a copy of the script whose `IPV6_SYSCTL_DIR` names an existing directory (the shipped script has no such knob; the test asserts the constant occurs exactly once). That `ip6tables` accepts, lists and removes the rule inside a namespace on this kernel, although IPv6 is disabled at boot, is **OBSERVED** and is new evidence for Q34-3. Whether the rule blocks IPv6 frames from a sandbox bridge on a kernel with an IPv6 stack is **NOT TESTED**. The layer remains PROPOSED.
+- **A namespace is not the host.** The rules were exercised in a fresh namespace with an empty ruleset. The host's own ruleset was empty (digest `e3b0c44298fc`, the sha256 of the empty string), so the interaction of the two rules with Docker's own chains, `ufw`, `firewalld` or a non-empty `INPUT` policy is **NOT TESTED**, as is persistence across a reboot or a flush (the canary is the designed detector, OD-9).
+- **The legacy variant is refused, not supported.** The refusal is tested against a stand-in that prints `(legacy)`; no legacy `iptables` was run.
+
+### 24.3 Hosted CI consequence, and an owner decision
+
+On a hosted runner (non-root) the gate fails and the five real-layer cases skip with the single reason `requires root, unshare and the nf_tables variant of iptables and ip6tables (rules are installed only inside a throwaway network namespace)`. Skip identities, generated by forcing the gate off (a `PATH` without `iptables`) and reading the JUnit XML, not by a hosted run:
+
+```
+tests.core.sandbox.test_provision_network_isolation::test_tc20_real_installing_twice_yields_exactly_one_rule_pair
+tests.core.sandbox.test_provision_network_isolation::test_tc20_real_removal_restores_the_baseline_snapshot
+tests.core.sandbox.test_provision_network_isolation::test_tc20_real_verify_is_non_zero_when_the_rules_are_absent_or_drifted
+tests.core.sandbox.test_provision_network_isolation::test_tc20_real_preflight_reports_the_variant_and_kernel_for_the_evidence_record
+tests.core.sandbox.test_provision_network_isolation::test_tc20_real_ipv6_rule_mechanics_with_the_real_ip6tables
+```
+
+`scripts/ci_junit_manifest.py` treats an unlisted skip as red, and enrolling them means editing `tests/ci/pytest-execution-manifest.json` and the pin tests in `tests/test_ci_junit_manifest.py`, neither of which is in B10's file list. **B10 did not edit them.** The PR's hosted `tests` job is therefore expected to be red at the manifest step if a hosted run skips these five, for this stated reason and no other. Decision for the owner: authorize an enrolment of five `env-skip` entries with the reason above (after reading the identities from the hosted run's own manifest report, as was done for B04), or accept the red. The owner's authorization of 2026-12-16 was for B04's entries and is not read as covering these.
+
+### 24.4 Interpretations to confirm
+
+1. **POSIX `sh`, not bash or Python.** The script runs on a minimal host and is the thing a human reads before running as root. It reads nothing but `PATH`.
+2. **`verify` is strict about position.** Anything in front of the pair, including a rule a firewall manager inserts, makes it exit 2. That is a fail-closed signal and may be noisy on hosts with such a manager; coexistence is out of B10's scope.
+3. **`install` never deletes.** Deleting by rule number is racy against another writer, so an unrecognised layout is refused and the operator runs `remove` then `install`.
+4. **The IPv6 branch ships although it is PROPOSED.** DR-5 fixes the direction, not the layers. If the owner prefers it left out until a kernel with IPv6 is available, the change is the third command and the `host_has_ipv6` branches.
+5. **Constants live in the script until B11.** See the pin in §24.1.
+6. **Hosts without root.** B10's acceptance reads "both tests pass on a host with root". They pass on the session host, in a throwaway namespace. Whether that satisfies "a host" (as distinct from the D6 question of whether this host is a disposable VM) is the owner's call.
+
+### 24.5 OD-6 record
+
+| Field | Value |
+|---|---|
+| Final commit SHA | `3ed15d5f77bec86f577d4500345570b49102c13e` (script and tests; blobs `e488c00244b1b0dbeb28b51d2eea570381a95eca` for the script, 323 lines, sha256 `010fe3da48c8945c3ad4ddda383985d8621ac79fb2da626f33cecc4becf2771c`, and `4ed3c21cbe0190d0d671c8be107ad998e00fc0b2` for the test file, 688 lines, sha256 `ab9fc5f1f2219983f98de17ff5a32b1e139dae032c9327d5e771d80bc03c28c3`). The commit that records this section follows it and changes only this document |
+| Branch and base | `sandbox-network-isolation/b10-provisioning`, from `sandbox-network-isolation/b01-base` = `b63c7188` (includes merged PRs #140, #141 and #147) |
+| Host fingerprint | Linux `6.18.44-fc-v2771` x86_64 (a Firecracker guest), Ubuntu 24.04.5, uid 0; Python 3.12.3; pytest 9.2.0; iptables and ip6tables v1.8.10 (nf_tables); iproute2 6.1.0; util-linux 2.39.3; Docker CLI 29.10.1 with **no reachable daemon** (`/var/run/docker.sock` absent); no `/proc/sys/net/ipv6` (`ipv6.disable=1`) |
+| Environment adjustments the verdict depends on | `NO_PROXY` and `no_proxy` unset for pytest; `/usr/bin/python3.12` with `PYTHONPATH` set to a virtualenv's `site-packages`; `iptables`, `ip6tables`, `unshare` and `iptables-save` on `PATH`; root |
+| Exact command (evidence of record) | `env -u NO_PROXY -u no_proxy PYTHONPATH=<venv>/lib/python3.12/site-packages /usr/bin/python3.12 -m pytest tests/core/sandbox/test_provision_network_isolation.py -q -p no:cacheprovider -W ignore`, on the clean committed tree at `3ed15d5` |
+| Result | `45 passed` in 5.05 s, 4.67 s and 4.85 s (three runs, 2026-12-17 `08:33:40Z` to `08:33:50Z`). With the real-layer gate forced off: `40 passed, 5 skipped` (§24.3) |
+| Directory result | `tests/core/sandbox`: **373 passed, 85 skipped, 4 xfailed, 1 failed** in 42.98 s. Without the new file: 328 passed, 85 skipped, 4 xfailed, 1 failed (the same 1 failed). The one failure is `test_docker_backend.py::test_a9_af_vsock_socketcall_bypass_is_mitigated_by_the_container_deny_rule`, the A9 infrastructure failure of §23.3, identical with and without B10's file; the 85 skips are tests that need a Docker daemon (and one seccomp case, no `AF_ALG` on this kernel) |
+| Static analysis | `mypy --explicit-package-bases --follow-imports=silent` on the test file, default and `--strict`: no issues (mypy 2.4.0). `sh -n` and `dash -n` on the script: clean. `shellcheck` is not installed and no shell-lint step exists in CI. `python3 scripts/check_drift.py` on the tip: exit 0 |
+| Cleanup and baseline check | The host's firewall digest (non-comment `iptables-save` and `ip6tables-save` lines) was `e3b0c44298fc` before and after every run, including the directory run; zero network namespaces and the same four links before and after. Every real case also asserts the host firewall unchanged. **No rule was installed in the host's own network namespace** |
+| Reproduction artifacts | The command above and the committed files. A manual run of the script in a throwaway namespace against the real tools (before the tests were written) gave: `verify` on an empty chain 2; `install` 0; second `install` 0 and a no-op; `verify` 0 with the chain exactly the two lines of §24.1; a stray duplicate DROP gave `verify` 2 and `install` 4; `remove` deleted one ACCEPT and two DROPs; a DROP-only state was resumed by `install`; with the IPv6 branch selected, `ip6tables -w -S INPUT` listed `-A INPUT -i ocbsbx+ -j DROP` and `remove` deleted it |
+
+### 24.6 Checks that the tests can fail
+
+Each mutation was applied to a copy of the committed script's working file, the suite was run, and the file was restored byte-identical (`cmp`; the tree was clean afterwards):
+
+| Mutation | Result |
+|---|---|
+| The ACCEPT spec loses `-m addrtype --dst-type LOCAL --limit-iface-in` | 13 failed, 32 passed |
+| Any `iptables` variant accepted (the `nf_tables` refusal removed) | 3 failed, 42 passed |
+| ACCEPT inserted before DROP | 10 failed, 35 passed |
+| Port constant `3129` | 13 failed, 32 passed |
+| The IPv6 DROP is never inserted | 3 failed, 42 passed |
+
+An earlier mutation attempt on the last row did not match its anchor, so nothing was changed and all 45 passed; it was redone with the correct anchor. That attempt is recorded because a mutation that is not applied proves nothing, and the table above is from applied mutations only.
+
+### 24.7 What B10 did not do
+
+It did not install any rule in the host's network namespace, did not run Docker (no daemon), did not re-run E9 and did not produce TC-04's precondition, did not touch controller code, the canary or firewall-manager coexistence, did not edit the CI manifest, the specification, the decision record, `KNOWN_ISSUES.md` or the frozen sandbox-fabric documents, did not choose a ruling the owner has not made, and did not merge anything. The Docker-level steps need a host with root, Docker 29.8.0 or later (CI pins it, `.github/workflows/ci.yml`), `iptables`, and the owner's permission to install firewall rules there; that request is made separately.
