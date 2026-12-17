@@ -1,4 +1,4 @@
-# Update — December 14, 2026 (v19, on top of v18, v17, v16, v14 and v13). Read this before the v8 text below.
+# Update — December 14, 2026 (v20, on top of v19, v18, v17, v16, v14 and v13). Read this before the v8 text below.
 
 Where this update and v8 disagree, this update is newer. Re-verify against the remote before acting.
 
@@ -22,7 +22,7 @@ Where this update and v8 disagree, this update is newer. Re-verify against the r
 - **Decision: DEFERRED, Option A (preserve current behaviour).** The owner forwarded a review recommending A as the answer to the decision question on Dec 14; the review itself states it is not ratification, so treat the choice as "A, no change" (it authorizes nothing, so nothing depends on the distinction).
 - **Implementation: none authorized.** Restrictions while deferred: no authentication behaviour change; no EventStream path anchoring; no new event types; no test changes made only to accommodate an unapproved design; no Policy B or Windows work.
 - **Technical status: the audit-trail gap REMAINS OPEN.** Do not mark 112-01 resolved because A was chosen. Runtime security is not affected (no bypass of enforcement has been shown); the property at stake is audit completeness only.
-**Qualification that A requires:** A means a *known and documented limitation*, not a claim that the audit history is complete. **Consumers must not treat the last `api.auth_enabled` / `api.auth_disabled` record as authoritative evidence of the current mode:** after a restart it can be wrong. (The restart gap is already documented in report A15 and section 6; this consumer caution is NOT yet written there: add it with the next docs change.)
+**Qualification that A requires:** A means a *known and documented limitation*, not a claim that the audit history is complete. **Consumers must not treat the last `api.auth_enabled` / `api.auth_disabled` record as authoritative evidence of the current mode:** after a restart it can be wrong. (WRITTEN on `main` by docs PR #150, merge `7a54763`: report item 16 and the DEBT-025 register row now record the deferral and this caution.)
 **Why B and C stay unattractive (from the review):** B hides a precedence question: if the persisted history says `disabled` and the configuration says `required`, which wins? History overriding current configuration would be dangerous; configuration winning means reconciling state, which is more than "restoring the last mode", i.e. a new configuration-authority contract. C does not fix the unanchored EventStream path either (a start from another directory writes to another database) and is justified only when per-start evidence is an established audit requirement, which it is not.
 **Reopen only on:** a demonstrated security defect, an established requirement for complete per-start authentication evidence, or an explicit owner decision.
 
