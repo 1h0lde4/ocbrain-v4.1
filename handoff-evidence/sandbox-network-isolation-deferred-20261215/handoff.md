@@ -805,3 +805,36 @@ Spec: `docs/architecture/sandbox-network-isolation-master-specification.md` (§4
 ## 19. Transfer Status
 
 TRANSFER READY for the documents and tests of this stage, once the push of this branch is verified (checked after the push, see the session report). Stage F is not started by design.
+
+## 20. Addendum, 2026-12-17: DG review recorded, and B10 started
+
+This addendum supersedes sections 17 and 18 where they differ. It was written by the same session after the original transfer; the repository, not this text, is the authority.
+
+### 20.1 Instruction received after the transfer
+
+| When | Instruction | Effect and interpretation |
+|---|---|---|
+| 2026-12-16 09:19 UTC | "review DG-1/DG-2 and if nothing is wrong confirm it, do the same with Q34 proposals. afterwards, start B10" | The review found nothing that changes a recommendation; DG-1 (T-FW) and DG-2 (remediate via B30) were recorded as ACCEPTED, not VERIFIED, with the owner's own earlier choices cited (2026-12-05, 2026-12-11), in PR #149. "Start B10" was read as authorizing B10's bounded implementation (script, tests, docs, branch, push, PR). **It was not read as permission to install firewall rules in a real host's network namespace, and none were installed.** "Continue" messages after it are still not merge authorizations |
+
+### 20.2 What exists now (all pushed, none merged)
+
+| PR | Branch | Tip | State |
+|---|---|---|---|
+| #149 decision record (DR-1 to DR-6, spec amendment notes) | `sandbox-network-isolation/dg-confirmation-record` | `950686826a2c539e319a12c683e6856d53ba23aa` | open; hosted CI green (`tests`, `drift-and-ownership`, `typecheck-b03`); `mergeable_state` clean; the only comment is a bot notice that its reviews are paused |
+| #151 B10 provisioning script and tests | `sandbox-network-isolation/b10-provisioning` | `65b9b2e8b2f7c5d56982f3f818150e2a2cbd9b60` (implementation `3ed15d5`, evidence record `f6b73d8`, hosted result `65b9b2e`) | open; `drift-and-ownership` and `typecheck-b03` green; `tests` red **only** at the JUnit manifest step: 5 unlisted skips, exactly the root-only `test_tc20_real_*` cases, reason `requires root, unshare and the nf_tables variant of iptables and ip6tables (rules are installed only inside a throwaway network namespace)`; pytest itself `2826 passed, 31 skipped, 9 xfailed`. Run 50011702186 on head `f6b73d8` |
+
+B10 evidence is in section 24 of `docs/architecture/sandbox-execution-fabric-existing-code-reconciliation.md` on the B10 branch: 45 test cases pass on the session host (three runs), five applied mutations each fail the suite, the host firewall digest `e3b0c44298fc` (empty) was unchanged before and after every run, and no rule was installed in the host namespace. **NOT TESTED:** enforcement (TC-01 to TC-04, the canary), B10's Docker-level steps (the E9 re-run and TC-04's precondition; no Docker daemon on the session host), the IPv6 rule on a kernel with an IPv6 stack (the host has none), a non-empty host ruleset, firewall managers, persistence, the legacy iptables variant.
+
+### 20.3 Open items that need the owner (unchanged in kind, updated in detail)
+
+1. **CI manifest enrolment for PR #151**: five `env-skip` entries in `tests/ci/pytest-execution-manifest.json` plus the pin tests in `tests/test_ci_junit_manifest.py`, identities in §24.3. The 2026-12-16 authorization covered B04's entries only; not applied.
+2. **A host for B10's Docker-level steps** (and B11 to B13): root, Docker 29.8.0 or later, iptables, and permission to install firewall rules there. D6 (does the session host count as a disposable VM) is still the owner's call.
+3. **Merging** #149 and #151: no merge without the owner's explicit word.
+4. Still open from section 15 and the decision record §5: the proxy dial-anywhere ruling on `_net_proxy.py`; the Unix-socket relay option; the `KNOWN_ISSUES.md` PR from `main` (B04-F1/F2 rows, DEBT-023 record); jail, capability and seccomp review of `NamespaceBackend` (NOT TESTED; do not write or run an escape probe).
+
+### 20.4 Updated next steps and resume
+
+1. `git fetch`; confirm #149 and #151 tips above, that `b01-base` is still `b63c718` unless the owner merged something, and read any new comments.
+2. Do not start B11 to B14, B21, B22 or B30: they are gated on the owner's host and enrolment decisions above.
+3. When B11 adds the shared constants (port 3128, prefix `ocbsbx`) to the backend, replace the deliberate pin `test_the_backend_defines_neither_shared_constant_yet` with the S4 equality test; do not delete it.
+4. Do not merge anything.
