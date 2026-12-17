@@ -825,9 +825,13 @@ This addendum supersedes sections 17 and 18 where they differ. It was written by
 
 B10 evidence is in section 24 of `docs/architecture/sandbox-execution-fabric-existing-code-reconciliation.md` on the B10 branch: 45 test cases pass on the session host (three runs), five applied mutations each fail the suite, the host firewall digest `e3b0c44298fc` (empty) was unchanged before and after every run, and no rule was installed in the host namespace. **NOT TESTED:** enforcement (TC-01 to TC-04, the canary), B10's Docker-level steps (the E9 re-run and TC-04's precondition; no Docker daemon on the session host), the IPv6 rule on a kernel with an IPv6 stack (the host has none), a non-empty host ruleset, firewall managers, persistence, the legacy iptables variant.
 
+### 20.2a Update, later on 2026-12-17
+
+The owner replied "authorised" to the question whether to enrol the five root-only B10 skips in the CI manifest. Done in commit `8a5f3af` on the B10 branch (manifest 0.4.0, 31 skips, 117 entries). PR #151 tip is now `7fa0384468f093c91535827dcc041e7ee5bb6f37`; hosted run 50087999697 on `8a5f3af`: `tests` green, manifest check GREEN, `mergeable_state` clean. This supersedes the "red only at the manifest step" row of 20.2 and item 1 of 20.3. The authorization covered those five entries only; it is not a merge authorization. Nothing is merged.
+
 ### 20.3 Open items that need the owner (unchanged in kind, updated in detail)
 
-1. **CI manifest enrolment for PR #151**: five `env-skip` entries in `tests/ci/pytest-execution-manifest.json` plus the pin tests in `tests/test_ci_junit_manifest.py`, identities in §24.3. The 2026-12-16 authorization covered B04's entries only; not applied.
+1. ~~**CI manifest enrolment for PR #151**~~ RESOLVED, see 20.2a. Was: **CI manifest enrolment for PR #151**: five `env-skip` entries in `tests/ci/pytest-execution-manifest.json` plus the pin tests in `tests/test_ci_junit_manifest.py`, identities in §24.3. The 2026-12-16 authorization covered B04's entries only; not applied.
 2. **A host for B10's Docker-level steps** (and B11 to B13): root, Docker 29.8.0 or later, iptables, and permission to install firewall rules there. D6 (does the session host count as a disposable VM) is still the owner's call.
 3. **Merging** #149 and #151: no merge without the owner's explicit word.
 4. Still open from section 15 and the decision record §5: the proxy dial-anywhere ruling on `_net_proxy.py`; the Unix-socket relay option; the `KNOWN_ISSUES.md` PR from `main` (B04-F1/F2 rows, DEBT-023 record); jail, capability and seccomp review of `NamespaceBackend` (NOT TESTED; do not write or run an escape probe).
