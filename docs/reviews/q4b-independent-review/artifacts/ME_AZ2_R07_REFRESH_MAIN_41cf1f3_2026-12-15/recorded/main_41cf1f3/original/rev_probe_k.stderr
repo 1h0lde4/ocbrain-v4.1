@@ -1,0 +1,8 @@
+{"trace_id": "85dbdaab-3034-40cf-93f5-319267d8f222", "span": "orchestrator_v3", "duration_ms": 49, "metadata": {}}
+{"trace_id": "aa00f98d-f394-4c6c-9a83-00034a424e42", "span": "orchestrator_v3", "duration_ms": 49, "metadata": {}}
+{"trace_id": "67431946-7929-421f-90a9-d00b332c117c", "span": "orchestrator_v3", "duration_ms": 76, "metadata": {}}
+api.auth_denied reason=host method=POST path='/query' client='127.0.0.1' host='t'
+api.auth_denied reason=host method=POST path='/brain/v2/query' client='127.0.0.1' host='t'
+api.auth_denied reason=host method=POST path='/query' client='127.0.0.1' host='t'
+api.auth_denied reason=host method=POST path='/query' client='127.0.0.1' host='t'
+api.auth_denied reason=host method=POST path='/query' client='127.0.0.1' host='t'

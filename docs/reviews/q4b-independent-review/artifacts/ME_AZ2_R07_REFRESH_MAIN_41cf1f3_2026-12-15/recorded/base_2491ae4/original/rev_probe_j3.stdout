@@ -1,0 +1,19 @@
+== ok: answer='stub answer to: Generate text from a pro' adapter_calls=1
+   orchestrator.query_completed keys=['execution_path', 'interaction_id', 'outcome'] outcome=success success=None error=''
+   execution.completed          keys=['duration_ms', 'error', 'request_id', 'success', 'worker_id', 'worker_type'] outcome=None success=True error=''
+   worker.completed             keys=['duration_ms', 'success', 'task_id', 'worker_id', 'workflow_id'] outcome=None success=True error=''
+   workflow.completed           keys=['duration_ms', 'instance_id', 'nodes_executed', 'success', 'workflow_id'] outcome=None success=True error=''
+   execution.completed          keys=['execution_id', 'node_id', 'status', 'summary'] outcome=None success=None error=''
+   workflow.started             keys=['entry_node', 'instance_id', 'name', 'node_count', 'workflow_id'] outcome=None success=None error=''
+   orchestrator.query_started   keys=['interaction_id', 'query_preview'] outcome=None success=None error=''
+== adapterfail: answer='' adapter_calls=1
+   orchestrator.query_completed keys=['execution_path', 'interaction_id', 'outcome'] outcome=success success=None error=''
+   execution.completed          keys=['duration_ms', 'error', 'request_id', 'success', 'worker_id', 'worker_type'] outcome=None success=True error=''
+   worker.completed             keys=['duration_ms', 'success', 'task_id', 'worker_id', 'workflow_id'] outcome=None success=True error=''
+   workflow.completed           keys=['duration_ms', 'instance_id', 'nodes_executed', 'success', 'workflow_id'] outcome=None success=False error=''
+   execution.failed             keys=['execution_id', 'node_id', 'status', 'summary'] outcome=None success=None error=''
+   execution.node.failed        keys=['current_action', 'execution_id', 'last_progress_at', 'metadata', 'node_id', 'parent_id', 'progress', 'progress_units', 'status', 'summary', 'updated_at'] outcome=None success=None error=''
+   execution.completed          keys=['duration_ms', 'error', 'request_id', 'success', 'worker_id', 'worker_type'] outcome=None success=False error="All 1 adapter(s) failed for 'llm_complet"
+   worker.completed             keys=['duration_ms', 'success', 'task_id', 'worker_id', 'workflow_id'] outcome=None success=False error=''
+   workflow.started             keys=['entry_node', 'instance_id', 'name', 'node_count', 'workflow_id'] outcome=None success=None error=''
+   orchestrator.query_started   keys=['interaction_id', 'query_preview'] outcome=None success=None error=''

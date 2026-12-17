@@ -1,0 +1,5 @@
+status codes: [401, 401, 401, 401]
+trace id seen at handle() entry per request: []
+distinct ambient trace ids at handle() entry: 0 of 0 requests (sequential x2, concurrent x2, one keep-alive client connection)
+trace ids found in cognitive.* events (count per id): {}
+adapter failure via real /query: {'status': 401, 'success': None, 'error': None, 'answer': 'None', 'adapter_calls': 0}

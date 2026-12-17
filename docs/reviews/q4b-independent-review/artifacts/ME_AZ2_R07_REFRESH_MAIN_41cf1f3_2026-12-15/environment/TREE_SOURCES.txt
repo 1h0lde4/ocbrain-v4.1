@@ -1,0 +1,5 @@
+baseline commit: 2491ae469edd6ef1267a14604c4f8f40d698f7ea
+main commit    : 41cf1f34509b134d35ddce02ddedb036a8669658
+extraction     : git archive <commit> | tar -x into a clean directory outside the repository checkout (one per commit)
+baseline       : 559 tracked files in git; 559 files extracted and recorded before the runs
+main           : 590 tracked files in git; 590 files extracted. NOTE: an import smoke test was run in this tree before the runner's first manifest, which added 3 untracked runtime files, so the runner's 'before' manifest lists 593 files; no TRACKED file changed during the runs (see recorded/TREE_INTEGRITY.txt, main: changed=0)

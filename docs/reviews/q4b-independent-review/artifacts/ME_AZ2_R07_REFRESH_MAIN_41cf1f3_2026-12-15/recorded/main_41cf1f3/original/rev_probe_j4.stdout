@@ -1,0 +1,3 @@
+cognitive.plan_compiled            operation_id=98eac842 root_operation_id=fab59e3f stage_tag=None
+cognitive.capabilities_discovered  operation_id=2112a965 root_operation_id=None stage_tag='capability_discovery:5042ad97-1c46-4cec-9e21-573f3306128e:0'
+cognitive.constraints_extracted    operation_id=2112a965 root_operation_id=None stage_tag='constraint_extraction'

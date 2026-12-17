@@ -1,0 +1,18 @@
+CHECK D01 PASS | base_2491ae4 original/rev_probe_i: same exit code and normalised stdout as at 5642362 | rc 0 vs 0
+CHECK D02 PASS | base_2491ae4 original/rev_probe_j2: same exit code and normalised stdout as at 5642362 | rc 0 vs 0
+CHECK D03 PASS | base_2491ae4 original/rev_probe_k: same exit code and normalised stdout as at 5642362 | rc 0 vs 0
+CHECK D04 PASS | base_2491ae4 original/rev_probe_j3: same exit code and normalised stdout as at 5642362 | rc 0 vs 0
+CHECK D05 PASS | base_2491ae4 original/rev_probe_j4: same exit code and normalised stdout as at 5642362 | rc 0 vs 0
+CHECK D06 PASS | base_2491ae4 control/probe_auth_control: same exit code and normalised stdout as at 5642362 | rc 0 vs 0
+CHECK D07 PASS | main_41cf1f3 control/probe_auth_control: same exit code and normalised stdout as at 5642362 | rc 0 vs 0
+CHECK D08 PASS | main_41cf1f3 original/rev_probe_i: same exit code and normalised stdout as at 5642362 | rc 1 vs 1
+CHECK D09 PASS | main_41cf1f3 original/rev_probe_j2: same exit code and normalised stdout as at 5642362 | rc 0 vs 0
+CHECK D10 PASS | main_41cf1f3 original/rev_probe_k: same exit code and normalised stdout as at 5642362 | rc 0 vs 0
+CHECK D11 PASS | main_41cf1f3 original/rev_probe_j3: same exit code and normalised stdout as at 5642362 | rc 0 vs 0
+CHECK D12 PASS | main_41cf1f3 original/rev_probe_j4: same exit code and normalised stdout as at 5642362 | rc 0 vs 0
+CHECK D13 PASS | main_41cf1f3 adapted/rev_probe_i: same exit code and normalised stdout as at 5642362 | rc 0 vs 0
+CHECK D14 PASS | main_41cf1f3 adapted/rev_probe_j2: same exit code and normalised stdout as at 5642362 | rc 0 vs 0
+CHECK D15 PASS | main_41cf1f3 adapted/rev_probe_k: same exit code and normalised stdout as at 5642362 | rc 0 vs 0
+CHECK D16 PASS | probe I memory per unknown-id request within 15% of the 5642362 run | [4775, 4178] vs [4778, 4180]
+
+16 of 16 checks passed (expected 16 checks)

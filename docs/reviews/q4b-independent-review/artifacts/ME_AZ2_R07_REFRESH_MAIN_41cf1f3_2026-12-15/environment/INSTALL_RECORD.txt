@@ -1,0 +1,4 @@
+package: re-run of the AZ2/R07 procedure on current main (the recipe is unchanged; the virtual environment of the 2026-12-09 package was reused, not rebuilt)
+pins used: environment/pins_used.txt, equal to the 2026-12-09 package's: yes
+pip freeze equal to the 2026-12-09 package's: yes
+dependency files changed on main between 5642362 and 41cf1f3: 0 (0 = none)

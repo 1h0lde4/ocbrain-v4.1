@@ -1,0 +1,3 @@
+api.auth_denied reason=missing method=GET path='/executions/az2-control' client='127.0.0.1'
+api.auth_denied reason=invalid method=GET path='/executions/az2-control' client='127.0.0.1'
+api.auth_denied reason=host method=GET path='/executions/az2-control' client='127.0.0.1' host='t'
