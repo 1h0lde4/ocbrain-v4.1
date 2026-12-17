@@ -1,6 +1,6 @@
 {
   "schema_version": "pytest-execution-manifest/1",
-  "manifest_version": "0.3.0",
+  "manifest_version": "0.4.0",
   "pins": {
     "pytest": "9.2.0",
     "plugins": {
@@ -304,6 +304,61 @@
       "criticality": "environmental",
       "required": true,
       "provenance": "identity and exact skip reason observed on a hosted ubuntu-latest runner (run 49567521025, job 152623719046, pytest 9.2.0 xunit2, PR #140 head 529b103, printed by the manifest checker as an unapproved skip); the reason is the OD-15 host gate in the test module (requires a host with root, unshare, ip netns, writable cgroup v1 memory and pids controllers). Enrolment authorized by the owner on 2026-12-16 in the B04 session. Caution: on a host that passes the gate, four of these eight xfail strictly (tc01, tc02, f24, sibling-addressing: DEBT-040, B04-F1) and the four tc03 cases pass, so this SKIP entry would then be red for the four xfails by design; that is a visible change to handle when a hosted runner can run them"
+    },
+    {
+      "id": "env-skip:test_provision_network_isolation:test_tc20_real_installing_twice_yields_exactly_one_rule_pair",
+      "source": "tests/core/sandbox/test_provision_network_isolation.py",
+      "junit_classname": "tests.core.sandbox.test_provision_network_isolation",
+      "junit_name": "test_tc20_real_installing_twice_yields_exactly_one_rule_pair",
+      "expected_outcome": "SKIP",
+      "skip_reason": "requires root, unshare and the nf_tables variant of iptables and ip6tables (rules are installed only inside a throwaway network namespace)",
+      "criticality": "environmental",
+      "required": true,
+      "provenance": "identity and exact skip reason observed on a hosted ubuntu-latest runner (run 50011702186, job 154162671016, pytest 9.2.0 xunit2, PR #151 head f6b73d8, printed by the manifest checker as an unapproved skip); the reason is the host gate of the real layer in the test module (_firewall_namespace_ready: root, unshare, and the nf_tables variant of iptables and ip6tables, each probed inside a throwaway network namespace). Enrolment authorized by the owner on 2026-12-17 in the B10 session. On a host that passes the gate these cases pass, and a SKIP entry accepts a pass as well as the exact skip, so enrolling them does not turn a root run red"
+    },
+    {
+      "id": "env-skip:test_provision_network_isolation:test_tc20_real_removal_restores_the_baseline_snapshot",
+      "source": "tests/core/sandbox/test_provision_network_isolation.py",
+      "junit_classname": "tests.core.sandbox.test_provision_network_isolation",
+      "junit_name": "test_tc20_real_removal_restores_the_baseline_snapshot",
+      "expected_outcome": "SKIP",
+      "skip_reason": "requires root, unshare and the nf_tables variant of iptables and ip6tables (rules are installed only inside a throwaway network namespace)",
+      "criticality": "environmental",
+      "required": true,
+      "provenance": "identity and exact skip reason observed on a hosted ubuntu-latest runner (run 50011702186, job 154162671016, pytest 9.2.0 xunit2, PR #151 head f6b73d8, printed by the manifest checker as an unapproved skip); the reason is the host gate of the real layer in the test module (_firewall_namespace_ready: root, unshare, and the nf_tables variant of iptables and ip6tables, each probed inside a throwaway network namespace). Enrolment authorized by the owner on 2026-12-17 in the B10 session. On a host that passes the gate these cases pass, and a SKIP entry accepts a pass as well as the exact skip, so enrolling them does not turn a root run red"
+    },
+    {
+      "id": "env-skip:test_provision_network_isolation:test_tc20_real_verify_is_non_zero_when_the_rules_are_absent_or_drifted",
+      "source": "tests/core/sandbox/test_provision_network_isolation.py",
+      "junit_classname": "tests.core.sandbox.test_provision_network_isolation",
+      "junit_name": "test_tc20_real_verify_is_non_zero_when_the_rules_are_absent_or_drifted",
+      "expected_outcome": "SKIP",
+      "skip_reason": "requires root, unshare and the nf_tables variant of iptables and ip6tables (rules are installed only inside a throwaway network namespace)",
+      "criticality": "environmental",
+      "required": true,
+      "provenance": "identity and exact skip reason observed on a hosted ubuntu-latest runner (run 50011702186, job 154162671016, pytest 9.2.0 xunit2, PR #151 head f6b73d8, printed by the manifest checker as an unapproved skip); the reason is the host gate of the real layer in the test module (_firewall_namespace_ready: root, unshare, and the nf_tables variant of iptables and ip6tables, each probed inside a throwaway network namespace). Enrolment authorized by the owner on 2026-12-17 in the B10 session. On a host that passes the gate these cases pass, and a SKIP entry accepts a pass as well as the exact skip, so enrolling them does not turn a root run red"
+    },
+    {
+      "id": "env-skip:test_provision_network_isolation:test_tc20_real_preflight_reports_the_variant_and_kernel_for_the_evidence_record",
+      "source": "tests/core/sandbox/test_provision_network_isolation.py",
+      "junit_classname": "tests.core.sandbox.test_provision_network_isolation",
+      "junit_name": "test_tc20_real_preflight_reports_the_variant_and_kernel_for_the_evidence_record",
+      "expected_outcome": "SKIP",
+      "skip_reason": "requires root, unshare and the nf_tables variant of iptables and ip6tables (rules are installed only inside a throwaway network namespace)",
+      "criticality": "environmental",
+      "required": true,
+      "provenance": "identity and exact skip reason observed on a hosted ubuntu-latest runner (run 50011702186, job 154162671016, pytest 9.2.0 xunit2, PR #151 head f6b73d8, printed by the manifest checker as an unapproved skip); the reason is the host gate of the real layer in the test module (_firewall_namespace_ready: root, unshare, and the nf_tables variant of iptables and ip6tables, each probed inside a throwaway network namespace). Enrolment authorized by the owner on 2026-12-17 in the B10 session. On a host that passes the gate these cases pass, and a SKIP entry accepts a pass as well as the exact skip, so enrolling them does not turn a root run red"
+    },
+    {
+      "id": "env-skip:test_provision_network_isolation:test_tc20_real_ipv6_rule_mechanics_with_the_real_ip6tables",
+      "source": "tests/core/sandbox/test_provision_network_isolation.py",
+      "junit_classname": "tests.core.sandbox.test_provision_network_isolation",
+      "junit_name": "test_tc20_real_ipv6_rule_mechanics_with_the_real_ip6tables",
+      "expected_outcome": "SKIP",
+      "skip_reason": "requires root, unshare and the nf_tables variant of iptables and ip6tables (rules are installed only inside a throwaway network namespace)",
+      "criticality": "environmental",
+      "required": true,
+      "provenance": "identity and exact skip reason observed on a hosted ubuntu-latest runner (run 50011702186, job 154162671016, pytest 9.2.0 xunit2, PR #151 head f6b73d8, printed by the manifest checker as an unapproved skip); the reason is the host gate of the real layer in the test module (_firewall_namespace_ready: root, unshare, and the nf_tables variant of iptables and ip6tables, each probed inside a throwaway network namespace). Enrolment authorized by the owner on 2026-12-17 in the B10 session. On a host that passes the gate these cases pass, and a SKIP entry accepts a pass as well as the exact skip, so enrolling them does not turn a root run red"
     },
     {
       "id": "known-gap:adr-kernel-07-d4",
