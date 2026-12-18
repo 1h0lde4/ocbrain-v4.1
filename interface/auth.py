@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import asyncio
 import getpass
+import hashlib
 import hmac
 import json
 import logging
@@ -50,6 +51,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -113,6 +115,18 @@ THROTTLE_BURST = 20
 
 class AuthConfigError(RuntimeError):
     """The authentication configuration is unusable.  Callers must fail closed."""
+
+
+class TokenExposedError(AuthConfigError):
+    """The token file can be reached by other users.  ``reason`` says how (never a secret)."""
+
+    def __init__(self, message: str, reason: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+class TokenRevokedError(AuthConfigError):
+    """The token was recorded as exposed earlier: exposure means compromise (Policy B)."""
 
 
 @dataclass(frozen=True)
@@ -323,11 +337,12 @@ def _refuse_if_reachable(path: Path, sid: str, sddl: str) -> None:
     extra = sorted(set(trustees) - set(_WINDOWS_ALWAYS_ALLOWED_TRUSTEES) - mine)
     if extra:
         named = ", ".join(_WINDOWS_TRUSTEE_NAMES.get(t, t) for t in extra)
-        raise AuthConfigError(
+        raise TokenExposedError(
             f"API token file {path} can be reached by other principals with access: {named}. "
-            "Treat that token as exposed. It is refused while the file stays like this: replace it with "
-            "`ocbrain token --rotate` (tightening the permissions by hand does not undo a copy that "
-            "may already exist)."
+            "Treat that token as exposed: it is refused and recorded as compromised, and the file is left as it is. "
+            "It stays refused even after the permissions are tightened (exposure means compromise): replace it "
+            "with `ocbrain token --rotate`.",
+            f"readable by {named}",
         )
     if not set(trustees) & mine:
         raise AuthConfigError(
@@ -366,10 +381,10 @@ def _enforce_private_mode(path: Path) -> None:
     """The token file must be private: no group or other permission bit on POSIX, and on Windows no
     principal besides the owner (and SYSTEM, Administrators, OWNER RIGHTS).
 
-    A file that others can reach is refused and left exactly as found, on both platforms: it may
-    already have been copied, and changing its permissions would erase the only record of that, so
-    the next start would accept the same token.  ``ocbrain token --rotate`` is the supported recovery;
-    tightening the permissions by hand also ends the refusal but does not invalidate a copy.
+    A file that others can reach is refused and left exactly as found, on both platforms, and the
+    token's fingerprint is recorded durably (Policy B: exposure means compromise): it stays refused
+    after the permissions are tightened and after a restart, until it is replaced with
+    ``ocbrain token --rotate``.
     """
     if _IS_WINDOWS:
         _require_private_windows(path)  # refuses a token others can reach; never repairs it
@@ -378,17 +393,19 @@ def _enforce_private_mode(path: Path) -> None:
     if not mode & 0o077:
         return
     if path.is_symlink():
-        raise AuthConfigError(
+        raise TokenExposedError(
             f"API token file {path} is a symlink to a file other users can reach (mode {oct(mode)}). "
-            "Treat that token as exposed: it is refused until the target is replaced. This module never "
-            "changes a file it does not own, and `ocbrain token --rotate` cannot follow a symlink, so "
-            "replace the token where the file really lives."
+            "Treat that token as exposed: it is refused and recorded as compromised, and stays refused even after "
+            "the permissions are tightened. This module never changes a file it does not own, and "
+            "`ocbrain token --rotate` cannot follow a symlink, so replace the token where the file really lives.",
+            f"symlink target mode {oct(mode)}",
         )
-    raise AuthConfigError(
+    raise TokenExposedError(
         f"API token file {path} can be reached by other users (mode {oct(mode)}). "
-        "Treat that token as exposed. It is refused while the file stays like this: replace it with "
-        "`ocbrain token --rotate` (tightening the permissions by hand does not undo a copy that "
-        "may already exist)."
+        "Treat that token as exposed: it is refused and recorded as compromised, and the file is left as it is. "
+        "It stays refused even after the permissions are tightened (exposure means compromise): replace it "
+        "with `ocbrain token --rotate`.",
+        f"mode {oct(mode)}",
     )
 
 
@@ -427,22 +444,161 @@ def _ensure_token_dir(path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
 
 
+# ── Policy B: the record of exposed tokens ───────────────────────────────────
+# A token observed exposed is compromised for good.  Its SHA-256 fingerprint (never the token) is kept in
+# a private sidecar file next to the token file, so the refusal survives a hand fix and a restart.  A
+# fingerprint, not a flag: replacing the token by ANY means ends the refusal, and putting the old value
+# back is refused again.  Limits: a process that cannot write the record refuses in-process only; the
+# read-modify-write is not safe across several server processes (single instance assumed); anyone who can
+# delete files in the token's directory can erase the record (the directory-control issue, separate).
+
+REVOKED_MAX = 100
+_ledger_lock = threading.Lock()
+_revoked: dict = {"path": None, "entries": {}}
+
+
+def _fingerprint(token: str) -> str:
+    return hashlib.sha256(token.strip().encode("utf-8")).hexdigest()
+
+
+def _ledger_path(path: Path) -> Path:
+    return path.with_name(path.name + ".revoked")
+
+
+def _read_ledger(path: Path) -> list[dict]:
+    """[] when there is no record; AuthConfigError when it exists but cannot be trusted (fail closed)."""
+    lp = _ledger_path(path)
+    try:
+        raw = lp.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        raise AuthConfigError(
+            f"the record of exposed tokens {lp} cannot be read ({type(exc).__name__}); refusing until it is "
+            "repaired or the token is replaced with `ocbrain token --rotate`."
+        ) from exc
+    try:
+        data = json.loads(raw)
+        entries = data["revoked"]
+        if data.get("version") != 1 or not isinstance(entries, list) or not all(
+                isinstance(e, dict) and isinstance(e.get("sha256"), str) for e in entries):
+            raise ValueError("unexpected structure")
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise AuthConfigError(
+            f"the record of exposed tokens {lp} is corrupt; refusing until it is repaired or the token is "
+            "replaced with `ocbrain token --rotate`."
+        ) from exc
+    return entries
+
+
+def _write_ledger(path: Path, entries: list[dict]) -> None:
+    """Replace the record atomically, private from its first instant."""
+    lp = _ledger_path(path)
+    _ensure_token_dir(path)
+    tmp = lp.with_name(f"{lp.name}.{os.getpid()}.tmp")
+    try:
+        os.unlink(tmp)  # a leftover from a crashed run
+    except FileNotFoundError:
+        pass
+    fd = _create_private_file(tmp)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump({"version": 1, "revoked": entries[-REVOKED_MAX:]}, handle, indent=1)
+            handle.write("\n")
+        os.replace(tmp, lp)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _load_revoked(path: Path) -> dict:
+    entries = {e["sha256"]: e for e in _read_ledger(path)}
+    with _ledger_lock:
+        if _revoked["path"] == str(path):
+            entries = {**entries, **_revoked["entries"]}  # keep what only this process knows (a record it could not write)
+        _revoked["path"], _revoked["entries"] = str(path), dict(entries)
+    return entries
+
+
+def _revoked_entry(token: str) -> Optional[dict]:
+    return _revoked["entries"].get(_fingerprint(token))
+
+
+def _revoked_message(path: Path, entry: dict) -> str:
+    return (f"API token file {path} holds a token recorded as exposed on {entry.get('at', 'an earlier date')} "
+            f"({entry.get('reason', 'reason not recorded')}). Exposure means compromise: it stays refused even "
+            "though the file is private now, until it is replaced with `ocbrain token --rotate`.")
+
+
+def _record_exposure(path: Path, token: str, reason: str) -> None:
+    """Remember, durably, that this token was observed exposed.  Never raises."""
+    fp = _fingerprint(token)
+    entry = {"sha256": fp, "at": _iso(_wall()), "reason": reason[:200]}
+    with _ledger_lock:
+        if _revoked["path"] != str(path):
+            _revoked["path"], _revoked["entries"] = str(path), {}
+        _revoked["entries"].setdefault(fp, entry)  # first: refused for the life of this process whatever follows
+        try:
+            try:
+                entries = _read_ledger(path)
+            except AuthConfigError:
+                entries = []  # an untrustworthy record is replaced; the entry below is what matters now
+            if all(e.get("sha256") != fp for e in entries):
+                entries.append(entry)
+            _write_ledger(path, entries)
+        except Exception as exc:  # the refusal itself must never become a crash
+            log.error("Could not record the exposed API token in %s (%s: %s); it stays refused in this process only.",
+                      _ledger_path(path), type(exc).__name__, exc)
+
+
+def _note_exposed_file(path: Path, exc: TokenExposedError) -> None:
+    try:
+        token = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return  # cannot tell which token it is: refused anyway, nothing to record
+    if token:
+        _record_exposure(path, token, exc.reason)
+
+
+def revoked_entry_for(value: str) -> Optional[dict]:
+    """For the CLI: the record about this token value, if the exposure record lists it (best effort)."""
+    try:
+        return {e["sha256"]: e for e in _read_ledger(token_path())}.get(_fingerprint(value))
+    except AuthConfigError:
+        return None
+
+
+def _checked_file_token(path: Path) -> str:
+    """An existing token file: it must be private, readable, long enough and not recorded as exposed."""
+    try:
+        _enforce_private_mode(path)
+    except TokenExposedError as exc:
+        _note_exposed_file(path, exc)
+        raise
+    token = _validate_token(path.read_text(encoding="utf-8"), f"the token file {path}")
+    entry = _load_revoked(path).get(_fingerprint(token))
+    if entry is not None:
+        raise TokenRevokedError(_revoked_message(path, entry))
+    return token
+
+
 def _token_from_file(path: Path) -> str:
     if path.is_symlink() and not path.exists():
         raise AuthConfigError(f"API token file {path} is a dangling symlink.")
     if path.exists():
         if not path.is_file():
             raise AuthConfigError(f"API token path {path} exists but is not a regular file.")
-        _enforce_private_mode(path)
-        return _validate_token(path.read_text(encoding="utf-8"), f"the token file {path}")
+        return _checked_file_token(path)
 
     _ensure_token_dir(path)
     token = secrets.token_urlsafe(32)
     try:
         fd = _create_private_file(path)
     except FileExistsError:  # lost a creation race: use the winner's token
-        _enforce_private_mode(path)
-        return _validate_token(path.read_text(encoding="utf-8"), f"the token file {path}")
+        return _checked_file_token(path)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(token + "\n")
     _enforce_private_mode(path)  # verify what was created; fail closed otherwise
@@ -499,6 +655,15 @@ def rotate_token() -> tuple[str, Path]:
         except OSError:
             pass
         raise
+    if _ledger_path(path).exists():  # keep what is recorded; an unreadable record is replaced by a valid one
+        try:
+            try:
+                entries = _read_ledger(path)
+            except AuthConfigError:
+                entries = []
+            _write_ledger(path, entries)
+        except OSError as exc:
+            log.warning("Rotated the token but could not rewrite the record of exposed tokens: %s", exc)
     return token, path
 
 
@@ -556,20 +721,27 @@ def _recheck_due() -> bool:
     return last is None or _clock() - last >= (RECHECK_WINDOWS_S if _IS_WINDOWS else 0.0)
 
 
-def _inspect_private(path: Path) -> Optional[str]:
-    """Blocking.  None when the token file is private, otherwise why it is not trusted.
+def _inspect_private(path: Path, token: Optional[str] = None) -> Optional[str]:
+    """Blocking.  None when the token file is private and the token is not recorded as exposed,
+    otherwise why it is not trusted.
 
-    Any ordinary failure (a timeout, undecodable output, an unexpected exception) is a refusal:
-    failing to establish privacy must never leave the cached token usable.  KeyboardInterrupt,
-    SystemExit and cancellation are not Exceptions and still propagate.
+    Observed exposure is recorded (Policy B).  Any other ordinary failure (a timeout, undecodable
+    output, an unexpected exception) is a refusal but NOT evidence of exposure, so nothing is
+    recorded: failing to establish privacy must never leave the cached token usable.
+    KeyboardInterrupt, SystemExit and cancellation are not Exceptions and still propagate.
     """
     try:
         _enforce_private_mode(path)
-        return None
+    except TokenExposedError as exc:
+        if token:
+            _record_exposure(path, token, exc.reason)
+        return str(exc)
     except AuthConfigError as exc:
         return str(exc)
     except Exception as exc:
         return f"could not verify the privacy of the API token file {path}: {type(exc).__name__}: {exc}"
+    entry = _revoked_entry(token) if token else None
+    return _revoked_message(path, entry) if entry is not None else None
 
 
 def _record_inspection(refusal: Optional[str]) -> None:
@@ -585,14 +757,18 @@ def _recheck_private(path: Path) -> None:
         if _recheck["inflight"] is not None:
             raise AuthConfigError("the API token file's privacy is being re-verified; refusing until that completes")
         _recheck["refusal"] = _UNFINISHED  # set first: anything that stops the inspection leaves it refused
-        _record_inspection(_inspect_private(path))
+        _record_inspection(_inspect_private(path, _cached_token()))
     if _recheck["refusal"] is not None:
         raise AuthConfigError(_recheck["refusal"])
 
 
-async def _inspect_in_worker(path: Path) -> None:
+def _cached_token() -> Optional[str]:
+    return _cached.token.decode("utf-8") if _cached is not None else None
+
+
+async def _inspect_in_worker(path: Path, token: Optional[str]) -> None:
     try:
-        refusal = await asyncio.get_running_loop().run_in_executor(None, _inspect_private, path)
+        refusal = await asyncio.get_running_loop().run_in_executor(None, _inspect_private, path, token)
         _record_inspection(refusal)
     finally:
         _recheck["inflight"] = None  # a cancelled or failed flight leaves ``refusal`` set
@@ -611,7 +787,7 @@ async def verify_token_file_privacy() -> None:
     flight = _recheck["inflight"]
     if flight is None:
         _recheck["refusal"] = _UNFINISHED
-        flight = _recheck["inflight"] = asyncio.ensure_future(_inspect_in_worker(token_path()))
+        flight = _recheck["inflight"] = asyncio.ensure_future(_inspect_in_worker(token_path(), _cached_token()))
     try:
         await asyncio.wait_for(asyncio.shield(flight), timeout=RECHECK_WAIT_S)
     except asyncio.TimeoutError:
@@ -652,6 +828,7 @@ def reset_cache_for_tests() -> None:
     _cached = None
     _last_mode = None
     _recheck.update(checked_at=None, refusal=None, inflight=None)
+    _revoked.update(path=None, entries={})
     _throttle.update(start=0.0, count=0, suppressed=0, warned=False, total=0, reasons={}, start_wall=0.0, window_id=0)
     _pending.clear()
     _audit_state.update(next_attempt=0.0, flushing=False, dropped_aggregates=0, dropped_denials=0, last_error_log=-1e9,
