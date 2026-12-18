@@ -37,6 +37,13 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 
+from core.events.fencing import (
+    CLAIMS_TABLE,
+    FencedOutError,
+    Fence,
+    FencingUnsupportedError,
+)
+
 logger = logging.getLogger("ocbrain.events.stream")
 
 
@@ -116,17 +123,39 @@ class EventStore(ABC):
         """Append event and return its sequence number."""
         ...
 
+    # ── Fenced append (DEBT-028 / ADR-KERNEL-10, D-5) ────────────────────────
+    # An explicit capability, not a silent one: a backend that cannot validate a
+    # claim and insert the event in ONE transaction must not pretend to.
+
+    @property
+    def supports_fencing(self) -> bool:
+        """True iff :meth:`append_fenced` is atomic in this backend."""
+        return False
+
+    async def append_fenced(self, event: StreamEvent, fence: Fence) -> int:
+        """Append ``event`` only if ``fence`` is still the live claim, atomically.
+
+        Raises :class:`FencedOutError` (nothing written) when it is not, and
+        :class:`FencingUnsupportedError` when the backend cannot enforce a fence.
+        """
+        raise FencingUnsupportedError(
+            f"{type(self).__name__} cannot enforce a fence atomically"
+        )
+
     @abstractmethod
     async def query(self, *,
                     event_type: Optional[str] = None,
                     source: Optional[str] = None,
-                    since: float = 0.0,
-                    until: float = 0.0,
+                    since: Optional[float] = None,
+                    until: Optional[float] = None,
                     limit: int = 100,
                     payload_workflow_id: Optional[str] = None) -> List[StreamEvent]:
         """Query events by type, source, time range, and optional workflow_id.
 
         Args:
+            since / until: Inclusive timestamp bounds.  ``None`` (the default)
+                leaves that side of the window open; ``0.0`` is a real bound (the
+                epoch), not "unset".
             payload_workflow_id: When set, only return events whose payload
                 contains a matching workflow_id.  Implementations should
                 filter at the storage level (not in Python) for efficiency.
@@ -140,7 +169,11 @@ class EventStore(ABC):
 
     @abstractmethod
     async def get_checkpoint(self, name: str) -> Optional[StreamEvent]:
-        """Retrieve the latest checkpoint event by name."""
+        """Retrieve the latest checkpoint event by name.
+
+        An empty name never names a checkpoint (ordinary events carry
+        ``checkpoint=""``), so it returns ``None``.
+        """
         ...
 
     @abstractmethod
@@ -167,11 +200,37 @@ class SQLiteEventStore(EventStore):
     All writes are through a single connection to maintain sequence ordering.
     """
 
-    def __init__(self, db_path: str = ".data/events/stream.db") -> None:
+    def __init__(self, db_path: str = ".data/events/stream.db", *,
+                 clock: Callable[[], float] = time.time,
+                 busy_timeout_s: float = 5.0) -> None:
         self._db_path = db_path
-        os.makedirs(os.path.dirname(db_path), exist_ok=True)
+        # The clock a fence's lease expiry is judged by. It is the SAME clock the claim
+        # store uses (SqliteClaimStore.from_event_store shares it), so claim operations
+        # and the protected insert can never disagree about "now".
+        self._clock = clock
+        self._busy_timeout_s = busy_timeout_s
+        parent_dir = os.path.dirname(db_path)
+        if parent_dir:  # a bare filename ("stream.db") has no directory part to create
+            os.makedirs(parent_dir, exist_ok=True)
         self._sequence: int = 0
         self._init_db()
+
+    @property
+    def db_path(self) -> str:
+        return self._db_path
+
+    @property
+    def clock(self) -> Callable[[], float]:
+        return self._clock
+
+    @property
+    def backend_key(self) -> str:
+        """Identity of the database this store writes to (claims must share it)."""
+        return os.path.normcase(os.path.realpath(self._db_path))
+
+    @property
+    def supports_fencing(self) -> bool:
+        return True
 
     def _init_db(self) -> None:
         """Initialize schema and recover sequence counter."""
@@ -227,6 +286,57 @@ class SQLiteEventStore(EventStore):
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(None, self._append_sync, event)
 
+    async def append_fenced(self, event: StreamEvent, fence: Fence) -> int:
+        """Atomic fenced append (see :meth:`_append_fenced_sync`)."""
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(None, self._append_fenced_sync, event, fence)
+
+    def _append_fenced_sync(self, event: StreamEvent, fence: Fence) -> int:
+        """Insert ``event`` iff ``fence`` is the live claim, in ONE transaction.
+
+        ``BEGIN IMMEDIATE`` takes the write reservation first, so a competing acquire,
+        renew or release cannot interleave; the claim check is part of the INSERT itself
+        (``INSERT ... SELECT ... WHERE EXISTS``), not a separate read.  Exactly one of
+        two outcomes: the claim was live and the event is committed, or it was not and
+        nothing was written.  There is no third outcome in which a stale holder writes
+        after a newer claimant took over.
+        """
+        conn = sqlite3.connect(self._db_path, timeout=self._busy_timeout_s,
+                               isolation_level=None)
+        with closing(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = conn.execute(
+                    f"""INSERT INTO events
+                        (event_id, event_type, source, timestamp, payload, checkpoint)
+                        SELECT ?, ?, ?, ?, ?, ?
+                        WHERE EXISTS (
+                            SELECT 1 FROM {CLAIMS_TABLE}
+                            WHERE instance_id = ? AND holder_id = ?
+                              AND fencing_token = ? AND lease_expires_at > ?)""",
+                    (event.event_id, event.event_type, event.source,
+                     event.timestamp, json.dumps(event.payload, default=str),
+                     event.checkpoint,
+                     fence.instance_id, fence.holder_id, fence.fencing_token,
+                     self._clock()),
+                )
+                if cursor.rowcount != 1:
+                    conn.execute("ROLLBACK")
+                    raise FencedOutError(
+                        fence.instance_id,
+                        "the claim is gone, expired, or belongs to a newer claimant",
+                    )
+                seq = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+                conn.execute("COMMIT")
+            except BaseException:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass  # already rolled back / no transaction active
+                raise
+        self._sequence = seq
+        return seq
+
     def _append_sync(self, event: StreamEvent) -> int:
         with closing(sqlite3.connect(self._db_path)) as conn:
             cursor = conn.execute(
@@ -245,11 +355,12 @@ class SQLiteEventStore(EventStore):
     async def query(self, *,
                     event_type: Optional[str] = None,
                     source: Optional[str] = None,
-                    since: float = 0.0,
-                    until: float = 0.0,
+                    since: Optional[float] = None,
+                    until: Optional[float] = None,
                     limit: int = 100,
                     payload_workflow_id: Optional[str] = None) -> List[StreamEvent]:
-        """Query events with optional filters."""
+        """Query events with optional filters (``since``/``until`` are inclusive;
+        ``None`` leaves that side open, ``0.0`` is a real bound)."""
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(
             None, self._query_sync, event_type, source, since, until, limit,
@@ -257,7 +368,7 @@ class SQLiteEventStore(EventStore):
         )
 
     def _query_sync(self, event_type: Optional[str], source: Optional[str],
-                    since: float, until: float, limit: int,
+                    since: Optional[float], until: Optional[float], limit: int,
                     payload_workflow_id: Optional[str] = None) -> List[StreamEvent]:
         clauses: List[str] = []
         params: List[Any] = []
@@ -267,10 +378,10 @@ class SQLiteEventStore(EventStore):
         if source:
             clauses.append("source = ?")
             params.append(source)
-        if since > 0:
+        if since is not None:
             clauses.append("timestamp >= ?")
             params.append(since)
-        if until > 0:
+        if until is not None:
             clauses.append("timestamp <= ?")
             params.append(until)
         if payload_workflow_id is not None:
@@ -322,6 +433,10 @@ class SQLiteEventStore(EventStore):
         )
 
     def _get_checkpoint_sync(self, name: str) -> Optional[StreamEvent]:
+        if not name:
+            # Ordinary events are stored with checkpoint = '', so an empty name would
+            # match the newest ordinary event, which is not a checkpoint.
+            return None
         with closing(sqlite3.connect(self._db_path)) as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute(
@@ -348,6 +463,32 @@ class SQLiteEventStore(EventStore):
 
 # Subscriber type: async callable receiving a StreamEvent
 Subscriber = Callable[[StreamEvent], Any]
+
+
+def _snapshot_payload(payload: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """The payload exactly as storage will hold and replay it, as a private copy.
+
+    Taken at the first step of :meth:`EventStream.append` (before it first awaits),
+    so the event no longer shares state with the dict the caller keeps working on:
+    later changes by the caller, including while the write is still in flight on
+    the store's executor thread, cannot alter it, and the live event equals the
+    replayed one (Law 2).  It uses the same codec as :meth:`StreamEvent.to_dict`
+    (JSON, ``default=str``), so non-JSON values are normalised once, here, instead
+    of differently on the live path and on replay.
+
+    Limits, deliberately accepted:
+
+    * A coroutine that has been created but not started has not taken its copy yet,
+      so changes made before it first runs are included.
+    * The copy is one dict shared by the returned event, every subscriber and an
+      in-memory store; a subscriber that mutates ``event.payload`` in place still
+      affects what the others see.
+    * The extra JSON round trip runs on the event loop: roughly 0.2 ms for a 25 KB
+      payload and 1.3 ms for 400 KB (measured Dec 2026, CPython 3.12).
+    """
+    if not payload:
+        return {}
+    return json.loads(json.dumps(payload, default=str))
 
 
 class EventStream:
@@ -378,6 +519,11 @@ class EventStream:
         self._global_subscribers: List[Subscriber] = []
         logger.info("EventStream initialized")
 
+    @property
+    def store(self) -> EventStore:
+        """The persistence backend (host-scope claims must share it; see ADR-KERNEL-10)."""
+        return self._store
+
     def subscribe(self, event_type: str, handler: Subscriber) -> None:
         """Subscribe to events of a specific type.
 
@@ -401,22 +547,35 @@ class EventStream:
             except ValueError:
                 pass
         else:
+            handlers = self._subscribers.get(event_type)
+            if handlers is None:
+                return  # never subscribed: must not create an entry (stats, memory)
             try:
-                self._subscribers[event_type].remove(handler)
+                handlers.remove(handler)
             except ValueError:
                 pass
+            if not handlers:
+                del self._subscribers[event_type]  # keep subscriber_types honest
 
     async def append(self, event_type: str, *,
                      source: str = "",
                      payload: Optional[Dict[str, Any]] = None,
-                     checkpoint: str = "") -> StreamEvent:
+                     checkpoint: str = "",
+                     fence: Optional[Fence] = None) -> StreamEvent:
         """Create, persist, and broadcast an event.
 
         Args:
             event_type: Categorical event type (e.g. "worker.started").
             source: Originating component identifier.
-            payload: Structured event data.
+            payload: Structured event data.  It is copied, normalised exactly as
+                storage will hold it, when this method first runs (before its first
+                await); the caller's dict is neither kept nor modified.  See
+                :func:`_snapshot_payload` for the limits.
             checkpoint: If non-empty, marks this event as a checkpoint.
+            fence: If given, the event is a PROTECTED write: it is persisted only if
+                this claim is still live, atomically (DEBT-028 / ADR-KERNEL-10). A
+                refused write raises :class:`FencedOutError`, after ``fence.reject()``
+                has told the holder, and is never broadcast.
 
         Returns:
             The persisted StreamEvent with assigned sequence number.
@@ -427,12 +586,27 @@ class EventStream:
         event = StreamEvent(
             event_type=event_type,
             source=source,
-            payload=payload or {},
+            payload=_snapshot_payload(payload),
             checkpoint=checkpoint,
         )
 
         # Persist
-        seq = await self._store.append(event)
+        if fence is None:
+            seq = await self._store.append(event)
+        else:
+            if not self._store.supports_fencing:
+                raise FencingUnsupportedError(
+                    f"{type(self._store).__name__} does not support fenced appends; "
+                    "a protected write is refused rather than written unprotected"
+                )
+            fence.check()  # a holder that already knows it is lost writes nothing (no I/O)
+            try:
+                seq = await self._store.append_fenced(event, fence)
+            except FencedOutError as exc:
+                # Tell the holder FIRST (synchronously), so that however the caller
+                # then handles the exception, the loss of authority is already recorded.
+                fence.reject(exc.reason)
+                raise
         # frozen dataclass — recreate with sequence
         event = StreamEvent(
             event_id=event.event_id,
@@ -482,7 +656,8 @@ class EventStream:
             yield event
 
     async def create_checkpoint(self, name: str,
-                                 payload: Optional[Dict[str, Any]] = None
+                                 payload: Optional[Dict[str, Any]] = None,
+                                 fence: Optional[Fence] = None
                                  ) -> StreamEvent:
         """Create a named checkpoint event.
 
@@ -493,19 +668,36 @@ class EventStream:
         Args:
             name: Checkpoint name (e.g. "workflow:abc:step3").
             payload: Additional checkpoint state.
+            fence: Protected write (see :meth:`append`); passed on only when given, so
+                an EventStream subclass without the parameter keeps working.
 
         Returns:
             The persisted checkpoint StreamEvent.
+
+        Raises:
+            ValueError: ``name`` is empty.  ``checkpoint=""`` marks an ordinary event,
+                so an unnamed "checkpoint" would not be one and could never be read
+                back.
         """
+        if not name:
+            raise ValueError("a checkpoint needs a non-empty name")
+        extra: Dict[str, Any] = {} if fence is None else {"fence": fence}
         return await self.append(
             event_type="system.checkpoint",
             source="EventStream",
             payload=payload or {},
             checkpoint=name,
+            **extra,
         )
 
     async def get_checkpoint(self, name: str) -> Optional[StreamEvent]:
-        """Retrieve the latest checkpoint by name."""
+        """Retrieve the latest checkpoint by name.
+
+        An empty name never names a checkpoint, whatever the store: ordinary events
+        carry ``checkpoint=""``, so it returns ``None`` without asking the store.
+        """
+        if not name:
+            return None
         return await self._store.get_checkpoint(name)
 
     async def stats(self) -> Dict[str, Any]:

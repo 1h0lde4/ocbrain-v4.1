@@ -39,7 +39,7 @@ OCBrain is an active engineering project. The cognitive front-end and substantia
 | Events and auditability | EventStream provides durable SQLite/WAL-backed events, while EventBus remains a separate in-process mechanism. They are not yet one unified audit system. |
 | C-MoE | Research and architecture direction only. No production C-MoE implementation is included on the current main baseline. |
 | Verification / Critic / Evidence | A separate workstream has unmerged Phase C contracts. It is not a production verification engine and is not part of C-MoE or the GovernanceKernel. |
-| Kernel v1.0 freeze | **Not freeze-authorized.** G4 remains OPEN / High / freeze-blocking; FZ-01, FZ-02 residuals, FZ-05, and FZ-06 remain open. |
+| Kernel v1.0 freeze | **Not freeze-authorized.** G4 is closed on the owner-amended scope (FTS/SQLite; Dec 3, 2026), and the wider isolation requirements INV-01 to INV-22 remain open outside it; FZ-01, FZ-02 residuals, FZ-05, and FZ-06 remain open. |
 
 ### What is fixed, and what remains open
 
@@ -51,7 +51,7 @@ The current register distinguishes verified fixes from partial remediation and p
 - FZ-02 has merged provider-failure, stalled/deadline, and router-cleanup work, but end-to-end cancellation and terminal outcome semantics remain open. PR #104 is router-resource cleanup, not workflow cancellation.
 - FZ-05 execution-registry growth and EventStream retention remain open.
 - FZ-06 / DEBT-030 execution identity across event, workflow, and capability boundaries remains open.
-- G4 / DEBT-042 remains a High, freeze-blocking workstream. D1–D11 remain open; no product implementation is authorized by the current handoff. *(Nov 25, 2026: the narrow DEBT-042 `_fts_escape` query-syntax fix was merged separately in PR #116 on the owner's instruction and DEBT-042 stays OPEN pending independent verification; the G4 decisions D1–D11 are unchanged and no G4 implementation is authorized.)*
+- G4 (FTS delete-trigger and migration correctness) is closed on the owner-amended scope as of Dec 3, 2026: PR #124 (merge `dcea09c`) is IMPLEMENTED and VERIFIED on `main` (DEBT-047); see `docs/reports/g4-fts-correctness/G4_CLOSURE_RECORD_DEC2026.md` for the decisions, timings and limits. The isolation requirements INV-01 to INV-22 remain open outside G4. DEBT-042 (`_fts_escape`, PR #116) stays OPEN pending independent verification. No freeze-readiness claim.
 
 Other important open areas include API authentication/authorization (DEBT-025), test/config isolation (DEBT-012), learning-boundary remediation (DEBT-014), Context authority boundaries (including CTX-AUTH-001b), and incomplete sandbox isolation. See the live register rather than relying on this abbreviated list.
 
@@ -195,7 +195,7 @@ This is the current priority. The kernel must become a dependable substrate befo
 
 The critical work includes:
 
-- Resolve the currently open freeze-blocking correctness and authority decisions, including G4 and the FZ-01/FZ-02/FZ-05/FZ-06 residuals.
+- Resolve the currently open freeze-blocking correctness and authority decisions, including the FZ-01/FZ-02/FZ-05/FZ-06 residuals and the INV-01 to INV-22 isolation requirements.
 - Establish consistent terminal outcomes, typed failures, cancellation propagation, operation/attempt identity, idempotency, and durable recovery.
 - Close the execution-isolation, memory-authority, authentication/authorization, and bounded-resource gaps that would become more dangerous as autonomy grows.
 - Make events, state transitions, and execution lineage sufficiently durable and inspectable to explain what happened and why.
