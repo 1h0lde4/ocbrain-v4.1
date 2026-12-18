@@ -517,7 +517,9 @@ def main() -> int:
         new, _ = auth.rotate_token()
         check("rotation: new token differs", new != token)
         private(path, sid, "after rotation")
-        check("rotation: no temp files left", [p.name for p in work.iterdir()] == ["api_token"], str([p.name for p in work.iterdir()]))
+        names = sorted(p.name for p in work.iterdir())
+        # the record of exposed tokens (written when the loosened token was refused above) is expected; temp files are not
+        check("rotation: no temp files left", [n for n in names if n not in ("api_token", "api_token.revoked")] == [] and "api_token" in names, str(names))
         auth.reset_cache_for_tests()
         check("rotation ends the refusal: the new token loads", auth.load_or_create_token() == new)
         old_status, new_status = api_status(token), api_status(new)
