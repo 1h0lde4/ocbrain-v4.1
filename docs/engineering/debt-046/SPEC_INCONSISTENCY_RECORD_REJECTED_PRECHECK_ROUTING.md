@@ -1,7 +1,7 @@
 # Specification inconsistency record — routing of `REJECTED_PRECHECK` (K4.2)
 
-**Status:** DRAFT record; **owner and decision authority: TO BE NAMED BY THE OWNER** (the DEBT-046 decision on D8 requires both). Not part of the DEBT-046 code change; no specification edit and no Supervisor change is made or authorized by this record.
-**Basis:** `main` @ `5642362e12d236c681158cc47d7e3a87a614e784`; the K4.2 specification (`docs/architecture/K4_2_CONTRACT_EVOLUTION_AND_DIAGNOSTIC_ARCHITECTURE_SPECIFICATION.md`) is unchanged since `cc446f8`.
+**Status:** DRAFT record awaiting the owner's acceptance; **owner: K4.2 Cognitive Front-End maintenance; decision authority: project owner** (named 2026-12-18 under the owner's delegation; the owner may replace either). Not part of the DEBT-046 code change; no specification edit and no Supervisor change is made or authorized by this record.
+**Basis:** `main` @ `7a54763075268a326e28eb4dc3002de564576e1d` (re-checked 2026-12-18; compiler, orchestrator, supervisor and the specification are unchanged since `5642362`, so the routing facts below hold); the K4.2 specification (`docs/architecture/K4_2_CONTRACT_EVOLUTION_AND_DIAGNOSTIC_ARCHITECTURE_SPECIFICATION.md`) is unchanged since `cc446f8`.
 
 ## The inconsistency
 | Where | Text |
@@ -28,4 +28,4 @@ Preserve the existing Compiler-side `REJECTED_PRECHECK` → Supervisor route; re
 Correct the §13 parenthetical so it no longer says the Planner's terminal `rejected_precheck` "matches" the Compiler's own `REJECTED_PRECHECK`, and state the two routes as in the table above. Who edits the specification and when is for the named owner to decide.
 
 ## To be completed by the owner
-Record owner: ________ · Decision authority for the routing: ________ · Date accepted: ________
+Record owner: K4.2 Cognitive Front-End maintenance · Decision authority for the routing: project owner · Date accepted: ________ (to be entered by the owner; not self-granted)

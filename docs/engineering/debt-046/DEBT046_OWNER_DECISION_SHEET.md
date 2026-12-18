@@ -21,3 +21,9 @@ Planner → Orchestrator → Plan Compiler handoff invariants. **This sheet's ti
 | D9 | Scope | accept · extend | **Accept.** The precheck covers the root type, `goal_id`, `steps`, step membership and `step_id` only; other fields, arbitrary status strings and the late `WorkflowDefinition.validate()` route stay out | ☑ **accept** (recorded) ☐ extend |
 
 **Recorded 2026-12-09 on the owner's message:** D1–D5, D7 and D9 confirmed as recommended; D6a, D6b and D8 as stated in the rows above. **These decisions do not authorize implementation, merging or closure.** Still open: the DRI designation (D6a); the owner and decision authority for the specification record (D8); disposing of #120 and #121 (D5) — each of which is a gated step needing its own explicit authorization.
+
+**Follow-up 2026-12-18 (decided under the owner's instruction "decide on all decisions"; each reversible by the owner; none authorizes implementation, merging or closure):**
+- **D6a:** interim DRI = the project owner until a named individual replaces him.
+- **D6b:** Low retained. Provisional DEBT-046-local rubric (not project-wide): *Low* = not demonstrated reachable in production, contained, no governance bypass or data impact; *Medium* = ordinary production conditions produce the defect, or a broader reliability failure; *High* = governance bypass, unintended execution or data-integrity impact.
+- **D8:** record owner = K4.2 Cognitive Front-End maintenance; decision authority = project owner; acceptance is the owner's explicit act (still open).
+- **D5:** unchanged: #120/#121 reconciliation stays gated on explicit authorization. Facts refreshed against `main` @ `7a54763075268a326e28eb4dc3002de564576e1d` (#120 clean, #121 conflicts in `KNOWN_ISSUES.md`; both 122 commits behind).
