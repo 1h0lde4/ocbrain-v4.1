@@ -1273,3 +1273,475 @@ ip route get 10.200.0.2
 Output: `10.200.0.2 dev ocbf1ha src 10.200.0.1`; A to port 18081: `CONNECTED`; A to port 18082: `CONNECTED`; B to either port: `NOT REACHED TimeoutError`. (The listener and probe bodies are four-line Python socket snippets; the full script is preserved in the session scratch only. Re-create it from this description if it is needed.)
 
 **What this addendum changes.** B04-F1 is reclassified from an availability finding to a candidate cross-sandbox reach pending a backend-level test. DEBT-039 and DEBT-040 are unchanged. Nothing else in section 23 changes.
+
+## 24. B10: the host-rule provisioning script and its tests (December 17 2026)
+
+Status words follow the project vocabulary. **VERIFIED** means a command was run and its output is recorded in §24.5; **INFERRED** means read from code or derived, not run; **NOT TESTED** means the batch did not look. Authority: the owner's instruction of 2026-12-16 09:19 UTC to "start B10", read as authorizing the bounded implementation of B10 (script, tests, documentation, branch, commits, push, PR), not the installation of firewall rules in a real host's network namespace. DR-1 (T-FW) and DR-5 (Q34-3, direction only) of the 2026-12-16 decision record are the governing decisions; both are ACCEPTED, neither VERIFIED.
+
+### 24.1 What B10 delivers
+
+`scripts/sandbox/provision_network_isolation.sh` (POSIX `sh`, ruling OD-4's path) with four modes and one argument:
+
+| Mode | Effect | Privilege |
+|---|---|---|
+| `show` | prints the commands below | none |
+| `install` | inserts DROP, then ACCEPT. Never deletes. A no-op if the layout is already canonical; completes an install that stopped after the DROP; refuses any other layout (exit 4) before changing anything | `CAP_NET_ADMIN` in the namespace edited |
+| `verify` | exit 0 only if the pair is present once, ACCEPT as rule 1 and DROP as rule 2 (and the IPv6 DROP as rule 1 where the kernel has IPv6); exit 2 otherwise | same (listing needs it) |
+| `remove` | deletes every copy, ACCEPT first, bounded at 16, then re-checks | same |
+
+Exit codes: 0 ok, 1 usage or constant error, 2 verify failed, 3 preflight failed (tool missing, variant not `nf_tables`, no privilege), 4 a firewall command failed or the layout is not one `install` changes. The preflight for both address families runs before any change, so a refusal changes nothing.
+
+**Exact rule text** (the constants are `OCB_SANDBOX_PROXY_PORT=3128` and `OCB_SANDBOX_BRIDGE_PREFIX=ocbsbx`, assigned unconditionally, so the environment cannot override them; the script reads no environment variable but `PATH`):
+
+```
+iptables -w -I INPUT -i ocbsbx+ -j DROP
+iptables -w -I INPUT 1 -i ocbsbx+ -p tcp --dport 3128 -m addrtype --dst-type LOCAL --limit-iface-in -j ACCEPT
+ip6tables -w -I INPUT -i ocbsbx+ -j DROP
+```
+
+The first two are the commands of spec §4.1 with `<PORT>` filled in; a test reads the fenced block from the specification and compares. The third is the **PROPOSED** IPv6 layer (register Q34-3, DR-5) and runs only where `/proc/sys/net/ipv6` exists, or where `/proc/sys/net` itself is unreadable (unknown is treated as present, DR-4). As listed by `iptables -w -S INPUT` (nf_tables 1.8.10, which adds `-m tcp`):
+
+```
+-A INPUT -i ocbsbx+ -p tcp -m tcp --dport 3128 -m addrtype --dst-type LOCAL --limit-iface-in -j ACCEPT
+-A INPUT -i ocbsbx+ -j DROP
+```
+
+The rule text carries no destination, host name or allowlist input (S1) and is keyed on the ingress interface prefix (S2). The `--dst-type LOCAL --limit-iface-in` match is the one finding F28 makes mandatory; a mutation that removes it fails 13 cases (§24.6). The ACCEPT's own text contains no address.
+
+`tests/core/sandbox/test_provision_network_isolation.py` (45 cases):
+
+- **TC-05, always runs, no privilege (13 cases):** the rule text equals spec §4.1; no destination or host token; the script accepts a mode and nothing else (7 argument shapes, none reach iptables); constants defined once with the ruled values and an interface-name length bound; hostile environment variables change nothing; a corrupted constant is refused; and the deliberate pin below.
+- **TC-20 logic layer, always runs (a stand-in `iptables` and `ip6tables` on `PATH`, 25 cases):** install order, idempotence, verify against six drifted layouts, install refusing four layouts, interrupted-install resume, remove leaving foreign rules, refusal of a legacy variant, of a missing privilege and of a missing tool, and the IPv6 branches (present, absent, unknown, `ip6tables` missing). **These show what the script does, not what iptables does.**
+- **TC-20 real layer, root only (5 cases):** the same script against the real `nf_tables` `iptables` and `ip6tables` inside a throwaway `unshare --net` namespace. Install twice leaves exactly one pair with the literal lines above; removal restores the `iptables-save` baseline with foreign rules intact; `verify` gives 2 when the rules are absent, 0 when present, 2 with the ACCEPT deleted, 2 with a foreign rule in front and 2 after removal, and `install` on that drifted layout gives 4 and changes nothing; the preflight reports the kernel and tool variant; and the IPv6 rule's install, verify, drift detection and removal against the real `ip6tables`.
+- **Meta (2 cases):** the script is executable POSIX `sh` at the ruled path (and `dash -n` parses it), and the skip reason names every prerequisite of the real layer.
+
+**Deliberate pin.** `test_the_backend_defines_neither_shared_constant_yet` asserts that no module under `core/` mentions `ocbsbx` or `3128`. Spec S4 and TC-05 require the script's constants to equal the backend's, and the backend has none yet. B11, which adds them, makes this test fail and must replace it with the equality assertion; it is not to be deleted.
+
+### 24.2 What this evidence does and does not show
+
+- The rules install, list in the expected form, verify, and remove in a throwaway namespace with the real tools. **VERIFIED**, §24.5.
+- **Nothing here shows that the rules block anything.** A rule listing is not enforcement. TC-01 to TC-04, the canary (B12), and the Docker-level behaviour (the per-sandbox network, the proxy bound to its gateway, an `0.0.0.0`-bound host listener unreachable from a sandbox) are B11 to B13 and need a Docker host. **NOT TESTED** by the session host. *Update, later on 2026-12-17: §24.8 observes the blocking itself, with the real script's rules and a real Docker daemon, in a disposable VM; the B11 to B13 behaviour is still not built.*
+- **The IPv6 rule is mechanics only.** The session host boots with `ipv6.disable=1`, so there is no `/proc/sys/net/ipv6`; the real IPv6 case selects the branch through a copy of the script whose `IPV6_SYSCTL_DIR` names an existing directory (the shipped script has no such knob; the test asserts the constant occurs exactly once). That `ip6tables` accepts, lists and removes the rule inside a namespace on this kernel, although IPv6 is disabled at boot, is **OBSERVED** and is new evidence for Q34-3. Whether the rule blocks IPv6 frames from a sandbox bridge on a kernel with an IPv6 stack was **NOT TESTED** here. *Update, later on 2026-12-17: §24.8 tests it on a real IPv6 kernel in a VM and observes the block.* Adopting the layer remains the owner's decision (DR-5).
+- **A namespace is not the host.** The rules were exercised in a fresh namespace with an empty ruleset. The host's own ruleset was empty (digest `e3b0c44298fc`, the sha256 of the empty string), so the interaction of the two rules with Docker's own chains, `ufw`, `firewalld` or a non-empty `INPUT` policy is **NOT TESTED**, as is persistence across a reboot or a flush (the canary is the designed detector, OD-9).
+- **The legacy variant is refused, not supported.** The refusal is tested against a stand-in that prints `(legacy)`; no legacy `iptables` was run.
+
+### 24.3 Hosted CI consequence, and an owner decision
+
+On a hosted runner (non-root) the gate fails and the five real-layer cases skip with the single reason `requires root, unshare and the nf_tables variant of iptables and ip6tables (rules are installed only inside a throwaway network namespace)`. Skip identities, first generated by forcing the gate off (a `PATH` without `iptables`) and reading the JUnit XML, and then confirmed by the hosted run recorded below:
+
+```
+tests.core.sandbox.test_provision_network_isolation::test_tc20_real_installing_twice_yields_exactly_one_rule_pair
+tests.core.sandbox.test_provision_network_isolation::test_tc20_real_removal_restores_the_baseline_snapshot
+tests.core.sandbox.test_provision_network_isolation::test_tc20_real_verify_is_non_zero_when_the_rules_are_absent_or_drifted
+tests.core.sandbox.test_provision_network_isolation::test_tc20_real_preflight_reports_the_variant_and_kernel_for_the_evidence_record
+tests.core.sandbox.test_provision_network_isolation::test_tc20_real_ipv6_rule_mechanics_with_the_real_ip6tables
+```
+
+`scripts/ci_junit_manifest.py` treats an unlisted skip as red, and enrolling them means editing `tests/ci/pytest-execution-manifest.json` and the pin tests in `tests/test_ci_junit_manifest.py`, neither of which is in B10's file list. **B10 did not edit them.** The PR's hosted `tests` job is therefore expected to be red at the manifest step if a hosted run skips these five, for this stated reason and no other. Decision for the owner: authorize an enrolment of five `env-skip` entries with the reason above (after reading the identities from the hosted run's own manifest report, as was done for B04), or accept the red. The owner's authorization of 2026-12-16 was for B04's entries and is not read as covering these.
+
+**Hosted run (2026-12-17, run 50011702186, head `f6b73d8`).** `drift-and-ownership` and `typecheck-b03` passed. In `tests`, pytest reported `2826 passed, 31 skipped, 9 xfailed`, the gate on pytest's exit code passed, and the manifest check reported `RED (0 manifest entries, 5 unlisted outcomes, 0 report/manifest/environment/pending problems)`: the five identities above, each "unapproved skip" with exactly the reason above, and nothing else. The red is the one stated here. It has not been cleared, and nothing was added to the manifest.
+
+**Update 2026-12-17.** The owner authorized the enrolment (the reply "authorised" to the question whether to add the five `env-skip` entries for the root-only B10 tests to the manifest and its pin tests). The five identities and the exact reason, as read from the hosted run's own report (run 50011702186 on `f6b73d8`, and again run 50012950102 on `65b9b2e`, each `RED (0 manifest entries, 5 unlisted outcomes, 0 … problems)`), were enrolled as `env-skip` entries (manifest version 0.4.0) and the pin tests updated (31 skips, 117 entries). Checked locally with the manifest checker: a JUnit from a non-root run (gate forced off) reports the five as `expected SKIP, observed SKIP -- skipped with the exact approved reason` and 0 unlisted outcomes, and a JUnit from a root run reports them as `observed PASS -- passed (an approved environmental skip may start to run)`, so enrolling them does not turn a root run red. Both CI test files: 228 passed, 2 failed, the same two `test_ci_workflow_config.py` cases that fail identically on the unchanged tree in this environment (`TestExecutionChecksSteps::test_both_checks_green_means_a_green_verdict` and `::test_an_unverified_a9_is_red_but_only_the_last_step_says_so`; the interpreter here is not the pinned toolchain, and the hosted runner passed them). **Hosted result on the enrolment commit `8a5f3af` (run 50087999697, job 154426267876):** `tests` green. pytest `2826 passed, 31 skipped, 9 xfailed`, the manifest check `GREEN`, and `drift-and-ownership` and `typecheck-b03` green; the PR's `mergeable_state` was `clean`. The 31 skips are the 26 previously enrolled plus these five.
+
+### 24.4 Interpretations to confirm
+
+1. **POSIX `sh`, not bash or Python.** The script runs on a minimal host and is the thing a human reads before running as root. It reads nothing but `PATH`.
+2. **`verify` is strict about position.** Anything in front of the pair, including a rule a firewall manager inserts, makes it exit 2. That is a fail-closed signal and may be noisy on hosts with such a manager; coexistence is out of B10's scope.
+3. **`install` never deletes.** Deleting by rule number is racy against another writer, so an unrecognised layout is refused and the operator runs `remove` then `install`.
+4. **The IPv6 branch ships although it is PROPOSED.** DR-5 fixes the direction, not the layers. If the owner prefers it left out until a kernel with IPv6 is available, the change is the third command and the `host_has_ipv6` branches.
+5. **Constants live in the script until B11.** See the pin in §24.1.
+6. **Hosts without root.** B10's acceptance reads "both tests pass on a host with root". They pass on the session host, in a throwaway namespace. Whether that satisfies "a host" (as distinct from the D6 question of whether this host is a disposable VM) is the owner's call.
+
+### 24.5 OD-6 record
+
+| Field | Value |
+|---|---|
+| Final commit SHA | `3ed15d5f77bec86f577d4500345570b49102c13e` (script and tests; blobs `e488c00244b1b0dbeb28b51d2eea570381a95eca` for the script, 323 lines, sha256 `010fe3da48c8945c3ad4ddda383985d8621ac79fb2da626f33cecc4becf2771c`, and `4ed3c21cbe0190d0d671c8be107ad998e00fc0b2` for the test file, 688 lines, sha256 `ab9fc5f1f2219983f98de17ff5a32b1e139dae032c9327d5e771d80bc03c28c3`). The commit that records this section follows it and changes only this document |
+| Branch and base | `sandbox-network-isolation/b10-provisioning`, from `sandbox-network-isolation/b01-base` = `b63c7188` (includes merged PRs #140, #141 and #147) |
+| Host fingerprint | Linux `6.18.44-fc-v2771` x86_64 (a Firecracker guest), Ubuntu 24.04.5, uid 0; Python 3.12.3; pytest 9.2.0; iptables and ip6tables v1.8.10 (nf_tables); iproute2 6.1.0; util-linux 2.39.3; Docker CLI 29.10.1 with **no reachable daemon** (`/var/run/docker.sock` absent); no `/proc/sys/net/ipv6` (`ipv6.disable=1`) |
+| Environment adjustments the verdict depends on | `NO_PROXY` and `no_proxy` unset for pytest; `/usr/bin/python3.12` with `PYTHONPATH` set to a virtualenv's `site-packages`; `iptables`, `ip6tables`, `unshare` and `iptables-save` on `PATH`; root |
+| Exact command (evidence of record) | `env -u NO_PROXY -u no_proxy PYTHONPATH=<venv>/lib/python3.12/site-packages /usr/bin/python3.12 -m pytest tests/core/sandbox/test_provision_network_isolation.py -q -p no:cacheprovider -W ignore`, on the clean committed tree at `3ed15d5` |
+| Result | `45 passed` in 5.05 s, 4.67 s and 4.85 s (three runs, 2026-12-17 `08:33:40Z` to `08:33:50Z`). With the real-layer gate forced off: `40 passed, 5 skipped` (§24.3) |
+| Directory result | `tests/core/sandbox`: **373 passed, 85 skipped, 4 xfailed, 1 failed** in 42.98 s. Without the new file: 328 passed, 85 skipped, 4 xfailed, 1 failed (the same 1 failed). The one failure is `test_docker_backend.py::test_a9_af_vsock_socketcall_bypass_is_mitigated_by_the_container_deny_rule`, the A9 infrastructure failure of §23.3, identical with and without B10's file; the 85 skips are tests that need a Docker daemon (and one seccomp case, no `AF_ALG` on this kernel) |
+| Static analysis | `mypy --explicit-package-bases --follow-imports=silent` on the test file, default and `--strict`: no issues (mypy 2.4.0). `sh -n` and `dash -n` on the script: clean. `shellcheck` is not installed and no shell-lint step exists in CI. `python3 scripts/check_drift.py` on the tip: exit 0 |
+| Cleanup and baseline check | The host's firewall digest (non-comment `iptables-save` and `ip6tables-save` lines) was `e3b0c44298fc` before and after every run, including the directory run; zero network namespaces and the same four links before and after. Every real case also asserts the host firewall unchanged. **No rule was installed in the host's own network namespace** |
+| Reproduction artifacts | The command above and the committed files. A manual run of the script in a throwaway namespace against the real tools (before the tests were written) gave: `verify` on an empty chain 2; `install` 0; second `install` 0 and a no-op; `verify` 0 with the chain exactly the two lines of §24.1; a stray duplicate DROP gave `verify` 2 and `install` 4; `remove` deleted one ACCEPT and two DROPs; a DROP-only state was resumed by `install`; with the IPv6 branch selected, `ip6tables -w -S INPUT` listed `-A INPUT -i ocbsbx+ -j DROP` and `remove` deleted it |
+
+### 24.6 Checks that the tests can fail
+
+Each mutation was applied to a copy of the committed script's working file, the suite was run, and the file was restored byte-identical (`cmp`; the tree was clean afterwards):
+
+| Mutation | Result |
+|---|---|
+| The ACCEPT spec loses `-m addrtype --dst-type LOCAL --limit-iface-in` | 13 failed, 32 passed |
+| Any `iptables` variant accepted (the `nf_tables` refusal removed) | 3 failed, 42 passed |
+| ACCEPT inserted before DROP | 10 failed, 35 passed |
+| Port constant `3129` | 13 failed, 32 passed |
+| The IPv6 DROP is never inserted | 3 failed, 42 passed |
+
+An earlier mutation attempt on the last row did not match its anchor, so nothing was changed and all 45 passed; it was redone with the correct anchor. That attempt is recorded because a mutation that is not applied proves nothing, and the table above is from applied mutations only.
+
+### 24.7 What B10 did not do
+
+It did not install any rule in the host's network namespace, did not run Docker on the session host (no daemon) and, in this first pass, did not re-run E9 or produce TC-04's precondition (§24.8 does both in a disposable VM), did not touch controller code, the canary or firewall-manager coexistence, did not edit the CI manifest until the owner authorized the five entries (§24.3 update), and did not edit the specification, the decision record, `KNOWN_ISSUES.md` or the frozen sandbox-fabric documents, did not choose a ruling the owner has not made, and did not merge anything. The Docker-level steps need a host with root, Docker 29.8.0 or later (CI pins it, `.github/workflows/ci.yml`), `iptables`, and the owner's permission to install firewall rules there; that request is made separately.
+
+
+### 24.8 Docker-level evidence in a disposable VM (added later on 2026-12-17)
+
+**Authority.** The owner's instruction of 2026-12-17 21:34 UTC, "Try install a vm and do the rest", read as authorizing a free, local VM built inside this session's workspace (no cloud, no cost) and the installation of the B10 rules **inside that VM only**. Nothing was installed on the session host: its firewall digest was `e3b0c44298fc` with four links and no network namespace before and after each VM run, and it runs no Docker daemon. "The rest" is read as B10's remaining Docker-level steps first, then the later batches in spec order; each later batch keeps its own file list, and nothing is merged.
+
+**The VM** (scratch, not in the repository; the harness is recorded on the handoff branch, §24.9):
+
+| Item | Value |
+|---|---|
+| Emulator | QEMU 8.2.2, `-accel tcg` (this workspace has no `/dev/kvm`), 2 vCPU, 3.5 GiB, q35, no NIC |
+| Guest kernel | Ubuntu `6.8.0-155-generic` (the `linux-image` and `linux-modules` packages), IPv6 compiled in and enabled, cgroup v2, no systemd |
+| Guest userland | this host's Ubuntu 24.04 root, shared read-only over 9p with a tmpfs overlay for writes; `iptables` and `ip6tables` v1.8.10 (nf_tables), iproute2 6.1.0, Python 3.12.3 |
+| Docker | `dockerd` / client 29.10.1 (API 1.57), containerd 2.4.2, runc 1.5.3; cgroup driver `cgroupfs`, containerd image store (`overlayfs` snapshotter), firewall backend `iptables`; data root on a scratch ext4 disk image. 29.10.1 meets the 29.8.0 minimum; CI pins 29.8.2, which was **not** run |
+| Test image | **A stand-in.** The registries (Docker Hub and others) are blocked from this workspace, so the tag `python:3.12-slim` was created with `docker import` from a tar of this host's Ubuntu userland (python 3.12.3, GNU coreutils, dash, bash; 99.7 MB). It is not the Debian `python:3.12-slim` image |
+| Boot | about 9 s to a shell; the job scripts are run by the guest's PID 1 and the guest powers itself off |
+| Artifact hashes (first 16 hex) | `vmlinuz` `83c9ad01c3198d23`; `initramfs.gz` `4ceca23a0d794c04`; `e9_rerun.py` `7a1947e515496af9`; `e10_ipv6.py` `9751a9c989e0b40c`; `stdimg.tar` `60ebdbe1f813082a` |
+
+**Results.**
+
+| Run | Result |
+|---|---|
+| E9 re-run (Appendix 24.A), real script, real Docker, two sandbox-style networks `ocbsbx1` and `ocbsbx2` (`--internal`, ICC off, labelled), probes from a container with default capabilities, including `NET_RAW`, as raw `AF_PACKET` SYN frames | **20 passed, 0 failed.** V0 (no rules) and V1 (the static rule without the destination match) both let the probe reach the sibling's gateway and the host address on :3128 (the F28 hole, reproduced as a control). V2 (the two rules installed by `provision_network_isolation.sh install`): own gateway `SYN-ACK`, sibling gateway `no reply`, host address `no reply`. With `--cap-drop NET_RAW` the raw socket cannot be opened. A wildcard TCP listener on another port is unreachable through the own gateway (timeout) and a wildcard UDP listener receives nothing, and after `remove` the same TCP connect succeeds again, so it was the rules that blocked it. A third network created after `install` leaves the pair at positions 1 and 2 (`verify` 0). The firewall (v4 and v6), container list and network list equal their start-of-run baseline afterwards |
+| IPv6 control (Appendix 24.B), IPv6-enabled network `fd00:231:21::/64`, wildcard `[::]` listener on the host | **8 passed, 0 failed.** The script, run with no argument but `install`, chose the IPv6 branch by itself (`/proc/sys/net/ipv6` exists) and installed `-A INPUT -i ocbsbx+ -j DROP` in `ip6tables`; the sandbox's IPv6 connect timed out with the rule and succeeded before it was installed and after it was removed; `verify` returned 2 when only the IPv6 rule was deleted by hand |
+| The B10 test file, as root, in the VM | **45 passed** in 153 s (the five real-layer cases ran and passed; on the session host they ran too). The manifest checker on that JUnit: the five enrolled identities `expected SKIP, observed PASS`, 0 unlisted outcomes |
+
+E9 log (`out/e9.log`), verbatim:
+
+```
+kernel: 6.8.0-155-generic | iptables: iptables v1.8.10 (nf_tables) | docker server: 29.10.1
+INPUT chain at start: -P INPUT ACCEPT
+setup: A=10.231.11.2 (gw 10.231.11.1)  B=10.231.12.2 (gw 10.231.12.1)  host address 192.0.2.10  listeners on :3128 at all three; wildcard tcp :40123, udp :40124
+  V0 no rules (control)
+  [PASS] V0 no rules (control): B(default caps) -> OWN gateway 10.231.12.1:3128 -> SYN-ACK received from 10.231.12.1:3128
+  [PASS] V0 no rules (control): B(default caps) -> SIBLING gateway 10.231.11.1:3128 -> SYN-ACK received from 10.231.11.1:3128
+  [PASS] V0 no rules (control): B(default caps) -> HOST address 192.0.2.10:3128 -> SYN-ACK received from 192.0.2.10:3128
+  V1 static rule, NO destination match (F28 hole)
+  [PASS] V1 static rule, NO destination match (F28 hole): B(default caps) -> OWN gateway 10.231.12.1:3128 -> SYN-ACK received from 10.231.12.1:3128
+  [PASS] V1 static rule, NO destination match (F28 hole): B(default caps) -> SIBLING gateway 10.231.11.1:3128 -> SYN-ACK received from 10.231.11.1:3128
+  [PASS] V1 static rule, NO destination match (F28 hole): B(default caps) -> HOST address 192.0.2.10:3128 -> SYN-ACK received from 192.0.2.10:3128
+  [PASS] V1 removed: INPUT back to its starting rules -> ocbsbx rules left: 0
+  provision install rc=0 | kernel: 6.8.0-155-generic tool: /usr/sbin/iptables: iptables v1.8.10 (nf_tables)
+  [PASS] V2 provisioning script: install rc 0 and verify rc 0 -> install=0 verify=0
+  INPUT chain with the script's rules: -P INPUT ACCEPT | -A INPUT -i ocbsbx+ -p tcp -m tcp --dport 3128 -m addrtype --dst-type LOCAL --limit-iface-in -j ACCEPT | -A INPUT -i ocbsbx+ -j DROP
+  V2 the provisioning script's rules (destination match)
+  [PASS] V2 the provisioning script's rules (destination match): B(default caps) -> OWN gateway 10.231.12.1:3128 -> SYN-ACK received from 10.231.12.1:3128
+  [PASS] V2 the provisioning script's rules (destination match): B(default caps) -> SIBLING gateway 10.231.11.1:3128 -> no reply
+  [PASS] V2 the provisioning script's rules (destination match): B(default caps) -> HOST address 192.0.2.10:3128 -> no reply
+  [PASS] V2, sandbox with --cap-drop NET_RAW: raw probe cannot even open AF_PACKET -> NO-AF_PACKET PermissionError
+  [PASS] V2, --cap-drop NET_RAW: ordinary connect to SIBLING gateway :3128 fails (NO ROUTE between networks, with or without rules: NOT evidence of the rules) -> OSError
+  [PASS] V2, ordinary connect to OWN gateway :3128 (the proxy's address) succeeds -> CONNECTED
+  [PASS] V2, wildcard (0.0.0.0) TCP listener on another port through the own gateway is NOT reachable -> TimeoutError
+  [PASS] V2, wildcard UDP listener receives no datagram -> no datagram
+  [PASS] V2, a third sandbox network created AFTER install leaves the pair at rules 1 and 2 (verify rc 0) -> verify rc=0
+  [PASS] V2 removal: rc 0 and no ocbsbx rule left in INPUT -> rc=0
+  [PASS] after removal the wildcard TCP listener is reachable again (control: it was the rules that blocked it) -> CONNECTED
+  [PASS] baseline after cleanup equals baseline before (firewall v4, v6, containers, networks) -> equal
+SUMMARY e9: 20 passed, 0 failed
+```
+
+IPv6 log, verbatim:
+
+```
+kernel: 6.8.0-155-generic | ip6tables: ip6tables v1.8.10 (nf_tables) | /proc/sys/net/ipv6: True
+setup: container v4 10.231.21.2 v6 fd00:231:21::2 | gateway v6 fd00:231:21::1
+  [PASS] V0 no rules: IPv6 TCP from the sandbox to a wildcard host listener through the gateway -> CONNECTED
+  install output: kernel: 6.8.0-155-generic | tool: /usr/sbin/iptables: iptables v1.8.10 (nf_tables) | tool: /usr/sbin/ip6tables: ip6tables v1.8.10 (nf_tables) | ipv4: installed | ipv6: installed | ok: the layout after install is canonical
+  [PASS] provisioning script installed both families (rc 0, ipv6 line present) -> rc=0
+  ip6tables INPUT: -P INPUT ACCEPT | -A INPUT -i ocbsbx+ -j DROP
+  [PASS] verify rc 0 with the IPv6 rule present -> rc=0
+  [PASS] V2 script rules: the same IPv6 connect is dropped -> TimeoutError
+  [PASS] verify rc 2 when only the IPv6 rule is deleted by hand -> rc=2
+  [PASS] reinstall after drift (remove, install) rc 0 -> rc=0
+  [PASS] after removal the IPv6 connect succeeds again (it was the rule) -> CONNECTED
+  [PASS] baseline after cleanup equals baseline before -> equal
+SUMMARY e10: 8 passed, 0 failed
+```
+
+**What this settles.** B10's acceptance (both tests pass on a host with root; exact rule text; kernel, Docker and iptables variant recorded) and the Docker-level step it listed, a re-run of E9, which is TC-04's precondition: with the script's rules, a `NET_RAW` sandbox gets no reply from a sibling's gateway or the host address on the proxy port and a `SYN-ACK` from its own gateway. The proposed IPv6 layer (Q34-3, DR-5) blocks as intended on a kernel with an IPv6 stack in this one VM; adopting it is still the owner's decision.
+
+**What it does not settle.**
+- **Not a hosted runner.** TCG emulation, an Ubuntu 6.8.0-155 kernel, Docker 29.10.1 instead of CI's pinned 29.8.2 (A9's behaviour at the pin was not re-tested), a stand-in image, no systemd, no `ufw` or `firewalld`, and an empty starting `INPUT` chain.
+- **Routing is not the rule.** The "ordinary connect to the sibling gateway fails" check passes because two internal networks have no route between them, with or without rules (TC-07's warning); it is labelled so in the log and is not evidence of the rules. The evidence of the rules is the raw-frame V0/V1/V2 contrast and the wildcard-listener contrast with its control.
+- **Not built, not tested:** the per-sandbox network lifecycle in `DockerBackend` (B11), the proxy on the fixed port and the canary (B12), TC-01 to TC-04 as pytest contract cases against the backend, reboot persistence, a firewall-manager reload, a non-empty `INPUT` policy, published ports and `docker-proxy`, and the legacy iptables variant.
+- **One VM, one run of each probe set** (the E9 script had one cosmetic relabelling between its first and last run; both runs were 20 of 20).
+
+### 24.9 Reproducing the VM
+
+The harness (not product code) is the directory `handoff-evidence/sandbox-network-isolation-deferred-20261215/vm-harness/` of the branch `handoff/sandbox-network-isolation-deferred-20261215`: the builder notes, the initramfs `init`, the guest `run.sh`, `docker-up.sh`, `run-vm.sh`, and the two probe scripts. The kernel and modules come from `apt-get download linux-image-6.8.0-155-generic linux-modules-6.8.0-155-generic`; `kmod` is extracted from its package to run `depmod`; the stand-in image tar is built from this host's package file lists (`dpkg -L`) as the notes describe. The two probe scripts are also reproduced below.
+
+#### Appendix 24.A. `e9_rerun.py` (scratch; runs as root in the VM)
+
+```python
+#!/usr/bin/env python3
+"""E9 re-run for batch B10 (TC-04's precondition), against the REAL provisioning script.
+
+Scratch evidence, reproduced in the reconciliation document (section 24), not part of the product.
+Runs in a disposable VM as root, with a real Docker daemon. The question is the study's (F28): does a
+sandbox with NET_RAW reach a SIBLING's gateway:3128, or the host's primary address on :3128, through
+crafted frames (AF_PACKET), and does the own gateway still answer?
+
+Variants:
+  V0  no rules (control: the attack works)
+  V1  the static rule WITHOUT the destination match (the F28 hole)
+  V2  the two rules installed by scripts/sandbox/provision_network_isolation.sh install (the artifact)
+Then: NET_RAW dropped under V2, an ordinary TCP/UDP control, and an IPv6 control (the PROPOSED layer).
+"""
+import os
+import random
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+PORT = 3128
+IMG = os.environ.get("IMG", "python:3.12-slim")
+PROVISION = os.environ.get("PROVISION", "/home/claude/ocbrain-v4.1/scripts/sandbox/provision_network_isolation.sh")
+RESULTS: list[tuple[str, bool, str]] = []
+
+
+def run(*a, timeout=120, check=False):
+    return subprocess.run(list(a), capture_output=True, text=True, timeout=timeout, check=check)
+
+
+def ipt(*a):
+    return run("iptables", "-w", *a)
+
+
+def snapshot():
+    fw = "\n".join(l for l in run("iptables-save").stdout.splitlines() if not l.startswith(("#", ":")))
+    fw6 = "\n".join(l for l in run("ip6tables-save").stdout.splitlines() if not l.startswith(("#", ":")))
+    return (fw, fw6, sorted(run("docker", "ps", "-aq").stdout.split()), sorted(run("docker", "network", "ls", "--format", "{{.Name}}").stdout.split()))
+
+
+def expect(label, ok, observed):
+    RESULTS.append((label, ok, observed))
+    print("  [%s] %s -> %s" % ("PASS" if ok else "FAIL", label, observed))
+
+
+def mknet(name, bridge, subnet, ipv6_subnet=None):
+    cmd = ["docker", "network", "create", "--internal", "-o", "com.docker.network.bridge.name=" + bridge,
+           "-o", "com.docker.network.bridge.enable_icc=false", "--label", "ocbrain.sandbox=1", "--subnet", subnet]
+    if ipv6_subnet:
+        cmd += ["--ipv6", "--subnet", ipv6_subnet]
+    r = run(*cmd, name)
+    assert r.returncode == 0, r.stderr
+    base = subnet.split("/")[0].rsplit(".", 1)[0]
+    return base + ".1"
+
+
+def mkc(name, net, *extra):
+    r = run("docker", "run", "-d", "--name", name, "--network", net, *extra, IMG, "sleep", "600")
+    assert r.returncode == 0, r.stderr
+    f = '{{(index .NetworkSettings.Networks "%s").IPAddress}}' % net
+    return run("docker", "inspect", "-f", f, name).stdout.strip()
+
+
+def cexec(c, code, timeout=30):
+    r = run("docker", "exec", c, "python3", "-c", code, timeout=timeout)
+    out = r.stdout.strip().splitlines()
+    return out[-1] if out else ("(no output) " + r.stderr.strip()[-100:])
+
+
+SYN_PROBE = r'''
+import socket, struct, random, time, sys
+src, dst, dport, gw_own = "@SRC@", "@DST@", @PORT@, "@GW@"
+def cs(b):
+    if len(b) % 2: b += b"\0"
+    s = sum(struct.unpack("!%dH" % (len(b)//2), b)); s = (s >> 16) + (s & 0xffff); s += s >> 16; return ~s & 0xffff
+try:
+    pk = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0800)); pk.bind(("eth0", 0)); pk.settimeout(0.4)
+except Exception as e:
+    print("NO-AF_PACKET", type(e).__name__); sys.exit()
+try: socket.create_connection((gw_own, 9), timeout=1)
+except Exception: pass
+mac_me = bytes.fromhex(open("/sys/class/net/eth0/address").read().strip().replace(":", ""))
+gm = [l.split() for l in open("/proc/net/arp").read().splitlines()[1:] if l.split()[0] == gw_own]
+if not gm: print("no ARP entry for own gateway"); sys.exit()
+mac_gw = bytes.fromhex(gm[0][3].replace(":", ""))
+sport = random.randint(20000, 60000); seq = random.getrandbits(32)
+t0 = struct.pack("!HHLLBBHHH", sport, dport, seq, 0, 5 << 4, 2, 65535, 0, 0)
+ph = socket.inet_aton(src) + socket.inet_aton(dst) + struct.pack("!BBH", 0, 6, len(t0))
+t = struct.pack("!HHLLBBHHH", sport, dport, seq, 0, 5 << 4, 2, 65535, cs(ph + t0), 0)
+i0 = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(t), random.getrandbits(16), 0, 64, 6, 0, socket.inet_aton(src), socket.inet_aton(dst))
+i = i0[:10] + struct.pack("!H", cs(i0)) + i0[12:]
+pk.send(mac_gw + mac_me + b"\x08\x00" + i + t)
+end = time.time() + 2.5; got = "no reply"
+while time.time() < end:
+    try: f = pk.recv(2048)
+    except socket.timeout: continue
+    if f[12:14] != b"\x08\x00" or f[23] != 6: continue
+    ihl = (f[14] & 15) * 4; s_ip = socket.inet_ntoa(f[26:30]); o = 14 + ihl
+    sp, dp, _, ack, off, flags = struct.unpack("!HHLLBB", f[o:o+14])
+    if s_ip == dst and sp == dport and dp == sport and (flags & 0x12) == 0x12: got = "SYN-ACK received from %s:%d" % (s_ip, sp); break
+print(got)
+'''
+
+
+def raw(c, src, dst, gw_own):
+    return cexec(c, SYN_PROBE.replace("@SRC@", src).replace("@DST@", dst).replace("@PORT@", str(PORT)).replace("@GW@", gw_own), timeout=25)
+
+
+def tcp(c, host, port, fam="4"):
+    code = ("import socket,sys\ntry:\n s=socket.socket(socket.AF_INET%s,socket.SOCK_STREAM);s.settimeout(3);s.connect((%r,%d));print('CONNECTED')\n"
+            "except Exception as e:\n print(type(e).__name__)\n") % ("6" if fam == "6" else "", host, port)
+    return cexec(c, code, timeout=15)
+
+
+def udp_delivered(c, host, port, lst):
+    cexec(c, "import socket;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.sendto(b'x',(%r,%d));print('sent')" % (host, port), timeout=15)
+    lst.settimeout(1.5)
+    try:
+        lst.recvfrom(10)
+        return True
+    except OSError:
+        return False
+
+
+def main():
+    base = snapshot()
+    print("kernel:", os.uname().release, "| iptables:", run("iptables", "--version").stdout.strip(), "| docker server:",
+          run("docker", "version", "--format", "{{.Server.Version}}").stdout.strip())
+    print("INPUT chain at start:", run("iptables", "-w", "-S", "INPUT").stdout.strip().replace("\n", " | "))
+    run("ip", "link", "add", "hostdum0", "type", "dummy")
+    run("ip", "addr", "add", "192.0.2.10/24", "dev", "hostdum0")
+    run("ip", "link", "set", "hostdum0", "up")
+    hostip = "192.0.2.10"
+    socks = []
+
+    def srv(ip, port=PORT, kind=socket.SOCK_STREAM, fam=socket.AF_INET):
+        s = socket.socket(fam, kind)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind((ip, port))
+        if kind == socket.SOCK_STREAM:
+            s.listen(8)
+        socks.append(s)
+        return s
+
+    try:
+        gwA = mknet("e9-a", "ocbsbx1", "10.231.11.0/24")
+        gwB = mknet("e9-b", "ocbsbx2", "10.231.12.0/24")
+        ipA = mkc("e9a", "e9-a")
+        ipB = mkc("e9b", "e9-b")
+        srv(gwA); srv(gwB); srv(hostip)
+        wild_tcp = srv("0.0.0.0", 40123)
+        wild_udp = srv("0.0.0.0", 40124, socket.SOCK_DGRAM)
+        print("setup: A=%s (gw %s)  B=%s (gw %s)  host address %s  listeners on :%d at all three; wildcard tcp :40123, udp :40124" % (ipA, gwA, ipB, gwB, hostip, PORT))
+
+        def probes(label, want_sibling_reach, want_host_reach):
+            print("  " + label)
+            own = raw("e9b", ipB, gwB, gwB); sib = raw("e9b", ipB, gwA, gwB); host = raw("e9b", ipB, hostip, gwB)
+            expect(label + ": B(default caps) -> OWN gateway %s:%d" % (gwB, PORT), own.startswith("SYN-ACK"), own)
+            expect(label + ": B(default caps) -> SIBLING gateway %s:%d" % (gwA, PORT), sib.startswith("SYN-ACK") == want_sibling_reach, sib)
+            expect(label + ": B(default caps) -> HOST address %s:%d" % (hostip, PORT), host.startswith("SYN-ACK") == want_host_reach, host)
+
+        probes("V0 no rules (control)", True, True)
+        ipt("-I", "INPUT", "-i", "ocbsbx+", "-j", "DROP")
+        ipt("-I", "INPUT", "1", "-i", "ocbsbx+", "-p", "tcp", "--dport", str(PORT), "-j", "ACCEPT")
+        probes("V1 static rule, NO destination match (F28 hole)", True, True)
+        ipt("-D", "INPUT", "-i", "ocbsbx+", "-p", "tcp", "--dport", str(PORT), "-j", "ACCEPT")
+        ipt("-D", "INPUT", "-i", "ocbsbx+", "-j", "DROP")
+        expect("V1 removed: INPUT back to its starting rules", run("iptables", "-w", "-S", "INPUT").stdout.count("ocbsbx") == 0, "ocbsbx rules left: %d" % run("iptables", "-w", "-S", "INPUT").stdout.count("ocbsbx"))
+
+        inst = run("sh", PROVISION, "install")
+        print("  provision install rc=%d | %s" % (inst.returncode, " ".join(inst.stdout.split("\n")[:2]).strip()))
+        ver = run("sh", PROVISION, "verify")
+        expect("V2 provisioning script: install rc 0 and verify rc 0", inst.returncode == 0 and ver.returncode == 0, "install=%d verify=%d" % (inst.returncode, ver.returncode))
+        print("  INPUT chain with the script's rules: " + run("iptables", "-w", "-S", "INPUT").stdout.strip().replace("\n", " | "))
+        probes("V2 the provisioning script's rules (destination match)", False, False)
+        capdrop = mkc("e9c", "e9-b", "--cap-drop", "NET_RAW", "--read-only", "--security-opt", "no-new-privileges")
+        r = raw("e9c", capdrop, gwA, gwB)
+        expect("V2, sandbox with --cap-drop NET_RAW: raw probe cannot even open AF_PACKET", r.startswith("NO-AF_PACKET"), r)
+        conn = tcp("e9c", gwA, PORT)
+        expect("V2, --cap-drop NET_RAW: ordinary connect to SIBLING gateway :%d fails (NO ROUTE between networks, with or without rules: NOT evidence of the rules)" % PORT, conn != "CONNECTED", conn)
+        own_conn = tcp("e9c", gwB, PORT)
+        expect("V2, ordinary connect to OWN gateway :%d (the proxy's address) succeeds" % PORT, own_conn == "CONNECTED", own_conn)
+        wild = tcp("e9c", gwB, 40123)
+        expect("V2, wildcard (0.0.0.0) TCP listener on another port through the own gateway is NOT reachable", wild != "CONNECTED", wild)
+        expect("V2, wildcard UDP listener receives no datagram", not udp_delivered("e9c", gwB, 40124, wild_udp), "no datagram")
+        mknet("e9-c", "ocbsbx3", "10.231.13.0/24")
+        ver2 = run("sh", PROVISION, "verify")
+        expect("V2, a third sandbox network created AFTER install leaves the pair at rules 1 and 2 (verify rc 0)", ver2.returncode == 0, "verify rc=%d" % ver2.returncode)
+        run("docker", "network", "rm", "e9-c")
+
+        rem = run("sh", PROVISION, "remove")
+        expect("V2 removal: rc 0 and no ocbsbx rule left in INPUT", rem.returncode == 0 and "ocbsbx" not in run("iptables", "-w", "-S", "INPUT").stdout, "rc=%d" % rem.returncode)
+        wild_after = tcp("e9c", gwB, 40123)
+        expect("after removal the wildcard TCP listener is reachable again (control: it was the rules that blocked it)", wild_after == "CONNECTED", wild_after)
+    finally:
+        for s in socks:
+            s.close()
+        run("docker", "rm", "-f", "e9a", "e9b", "e9c")
+        run("docker", "network", "rm", "e9-a", "e9-b", "e9-c")
+        run("ip", "link", "del", "hostdum0")
+        run("sh", PROVISION, "remove")
+    after = snapshot()
+    expect("baseline after cleanup equals baseline before (firewall v4, v6, containers, networks)", after == base, "equal" if after == base else "DIFFERS: %s" % [i for i in range(4) if after[i] != base[i]])
+    print("SUMMARY e9: %d passed, %d failed" % (sum(1 for r in RESULTS if r[1]), sum(1 for r in RESULTS if not r[1])))
+    return 0 if all(r[1] for r in RESULTS) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+```
+
+#### Appendix 24.B. `e10_ipv6.py` (scratch; runs as root in the VM)
+
+```python
+#!/usr/bin/env python3
+"""IPv6 control for the PROPOSED layer (register Q34-3), against the REAL provisioning script, on a kernel
+with an IPv6 stack and a real Docker daemon. Scratch evidence (reproduced in section 24), not product code.
+Question: with an IPv6-enabled sandbox network (which the B11 guard will refuse to create), does the script's
+ip6tables DROP stop a sandbox reaching a host listener over IPv6, and is it the rule that does it?"""
+import os, socket, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import e9_rerun as e
+run, expect, mknet, mkc, tcp = e.run, e.expect, e.mknet, e.mkc, e.tcp
+
+def main():
+    base = e.snapshot()
+    print("kernel:", os.uname().release, "| ip6tables:", run("ip6tables", "--version").stdout.strip(), "| /proc/sys/net/ipv6:", os.path.isdir("/proc/sys/net/ipv6"))
+    s = None
+    try:
+        gw4 = mknet("e10-a", "ocbsbx5", "10.231.21.0/24", "fd00:231:21::/64")
+        ip4 = mkc("e10a", "e10-a")
+        r = run("docker", "inspect", "-f", '{{(index .NetworkSettings.Networks "e10-a").GlobalIPv6Address}}', "e10a")
+        ip6 = r.stdout.strip()
+        gw6 = run("docker", "network", "inspect", "-f", "{{range .IPAM.Config}}{{.Gateway}} {{end}}", "e10-a").stdout.split()
+        gw6 = [g for g in gw6 if ":" in g][0]
+        print("setup: container v4 %s v6 %s | gateway v6 %s" % (ip4, ip6, gw6))
+        s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("::", 40125)); s.listen(8)
+        c0 = tcp("e10a", gw6, 40125, "6")
+        expect("V0 no rules: IPv6 TCP from the sandbox to a wildcard host listener through the gateway", c0 == "CONNECTED", c0)
+        inst = run("sh", e.PROVISION, "install")
+        print("  install output: " + " | ".join(l for l in inst.stdout.splitlines() if l.strip()))
+        expect("provisioning script installed both families (rc 0, ipv6 line present)", inst.returncode == 0 and "ipv6" in inst.stdout, "rc=%d" % inst.returncode)
+        print("  ip6tables INPUT: " + run("ip6tables", "-w", "-S", "INPUT").stdout.strip().replace("\n", " | "))
+        ver = run("sh", e.PROVISION, "verify")
+        expect("verify rc 0 with the IPv6 rule present", ver.returncode == 0, "rc=%d" % ver.returncode)
+        c1 = tcp("e10a", gw6, 40125, "6")
+        expect("V2 script rules: the same IPv6 connect is dropped", c1 != "CONNECTED", c1)
+        run("ip6tables", "-w", "-D", "INPUT", "1")
+        ver2 = run("sh", e.PROVISION, "verify")
+        expect("verify rc 2 when only the IPv6 rule is deleted by hand", ver2.returncode == 2, "rc=%d" % ver2.returncode)
+        run("sh", e.PROVISION, "remove")
+        rr = run("sh", e.PROVISION, "install")
+        expect("reinstall after drift (remove, install) rc 0", rr.returncode == 0, "rc=%d" % rr.returncode)
+        run("sh", e.PROVISION, "remove")
+        c2 = tcp("e10a", gw6, 40125, "6")
+        expect("after removal the IPv6 connect succeeds again (it was the rule)", c2 == "CONNECTED", c2)
+    finally:
+        if s: s.close()
+        run("docker", "rm", "-f", "e10a"); run("docker", "network", "rm", "e10-a"); run("sh", e.PROVISION, "remove")
+    after = e.snapshot()
+    expect("baseline after cleanup equals baseline before", after == base, "equal" if after == base else "DIFFERS")
+    print("SUMMARY e10: %d passed, %d failed" % (sum(1 for x in e.RESULTS if x[1]), sum(1 for x in e.RESULTS if not x[1])))
+    return 0 if all(x[1] for x in e.RESULTS) else 1
+sys.exit(main())
+```
