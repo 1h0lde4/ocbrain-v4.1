@@ -58,9 +58,9 @@ Recommendation: do not merge it. It carries a root `handoff.md` (other branches 
 > **Title:** [DO NOT MERGE] Q4-b independent review: evidence archive
 > **Body:** Documentation only. This branch archives the independent review of the Q4-b brief: the missing-evidence recovery batches, the reconciliation matrix snapshots, the owner statements, and the executed verification packages (AZ1 six-file run, R01/R02, R02-R06, AZ2/R07). Review disposition: OPEN, NO PASS; nothing here accepts or closes a finding. Start with `handoff.md`, then `docs/reviews/q4b-independent-review/artifacts/` (each package has a `SHA256SUMS.txt` and, where it records a run, a verification script with an expected check count). As of its last merge of `main`, it differs from `main` only under `docs/reviews/q4b-independent-review/` and in the root `handoff.md` (`analysis/check_facts.py`, check F17, re-verifies this). **Please close this PR rather than merge it**; it exists for visibility.
 
-### 4b. FZ-01 branch `fix/fz-01-orchestrator-result-channel-dec2026` (pushed 2026-12-12; no PR yet)
+### 4b. FZ-01 branch `fix/fz-01-orchestrator-result-channel-dec2026` (pushed 2026-12-12; **opened as draft PR #146 on 2026-12-15 using this text**, with the evidence bullets updated there)
 
-Opening a PR to `main` is what runs CI on Python 3.11 and 3.12, which is the evidence still missing.
+Opening a PR to `main` is what runs CI on Python 3.11 and 3.12. It was done at the owner's choice on 2026-12-15 and CI (run 49504053850) concluded success; the logs were not readable from the sandbox.
 
 > **Title:** fix(fz-01): structured result channel for Orchestrator.handle(), increment 1 (FZ-D1 option (a))
 > **Summary.** Implements the owner decision FZ-D1 option (a): `handle() -> str` is unchanged and a structured internal result (`OrchestratorResult`, `Orchestrator.handle_result()`) is consumed by `POST /query`. Before: on the K4.2 branch a failed workflow still produced `outcome: "success"` and `POST /query` returned HTTP 200 `success: true` with an empty answer. After: a workflow failure or a contained exception is a classified failure (`query_failed` event, `success: false` from `/query`, opaque `meta.error_id`); a failed run no longer stores an interaction record, context entry or shadow-learning call; shadow learning is a best-effort hook.
@@ -153,4 +153,4 @@ Data: `data/dependabot_open_alerts_2026-12-12.tsv` (read-only API call, 2026-12-
 
 ## Files
 
-`analysis/check_facts.py` (read-only fact check, 17 checks), `data/dependabot_open_alerts_2026-12-12.tsv`, `recorded/CHECK_FACTS_OUTPUT.txt` (run at `main` `2d1b9b9`), `recorded/CHECK_FACTS_OUTPUT_AFTER_MAIN_395131a.txt` (the same 17 checks after `main` moved to `395131a`; identical verdicts), `recorded/R02_LOCATOR_AFTER_MAIN_566b770.txt`, `recorded/R02_R06_CHECKS_AFTER_MAIN_566b770_INFORMATIONAL.txt`, `SHA256SUMS.txt`.
+`analysis/check_facts.py` (read-only fact check, 17 checks), `data/dependabot_open_alerts_2026-12-12.tsv`, `recorded/CHECK_FACTS_OUTPUT.txt` (run at `main` `2d1b9b9`), `recorded/CHECK_FACTS_OUTPUT_AFTER_MAIN_395131a.txt` (the same 17 checks after `main` moved to `395131a`; identical verdicts), `recorded/R02_LOCATOR_AFTER_MAIN_566b770.txt`, `recorded/R02_R06_CHECKS_AFTER_MAIN_566b770_INFORMATIONAL.txt`, `recorded/CHECK_FACTS_OUTPUT_AT_PUSH.txt` (the 17 checks on the final merged state before the push), `SHA256SUMS.txt`.

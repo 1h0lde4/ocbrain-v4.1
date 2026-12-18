@@ -15,7 +15,8 @@ REPO, PKG = sys.argv[1], Path(sys.argv[2])
 ART = PKG.parent
 EXPECTED = 17
 FZ01_BRANCH = "fix/fz-01-orchestrator-result-channel-dec2026"
-FZ01_TIP = "88666a3219d84413a10b5ac80ae606dac7541a73"
+# The branch was pushed at 88666a3 (2026-12-12); one documentation commit was added on top at the owner's request (2026-12-15).
+FZ01_TIPS = {"88666a3219d84413a10b5ac80ae606dac7541a73", "c4ae5dc35def26b4b98e85fc63925049326166d2"}
 results = []
 
 
@@ -78,7 +79,7 @@ check("F13", "Dependabot data: 7 alerts, 4 advisories, 3 chromadb advisories wit
 rc, out = subprocess.run(["git", "ls-remote", "https://github.com/1h0lde4/ocbrain-v4.1.git", f"refs/heads/{FZ01_BRANCH}"],
                          capture_output=True, text=True).returncode, subprocess.run(
     ["git", "ls-remote", "https://github.com/1h0lde4/ocbrain-v4.1.git", f"refs/heads/{FZ01_BRANCH}"], capture_output=True, text=True).stdout
-check("F14", "the FZ-01 branch on the remote is at the recorded tip", out.split("\t")[0] == FZ01_TIP, out.split("\t")[0][:12] if out else "absent")
+check("F14", "the FZ-01 branch on the remote is at one of the two recorded tips", out.split("\t")[0] in FZ01_TIPS, out.split("\t")[0][:12] if out else "absent")
 
 PACKAGES = ["ME_RECOVERY_BATCH_1", "ME_RECOVERY_BATCH_1_ADDENDUM_AUTH_GITHUB", "ME_RECOVERY_BATCH_2_INTAKE_2026-11-18",
             "ME_RECOVERY_BATCH_3_LOGS_INTAKE_2026-11-20", "ME_RECOVERY_BATCH_4_FILES_ZIP_2026-11-26", "ME_AZ1_SIX_FILE_RUN_2026-11-24",

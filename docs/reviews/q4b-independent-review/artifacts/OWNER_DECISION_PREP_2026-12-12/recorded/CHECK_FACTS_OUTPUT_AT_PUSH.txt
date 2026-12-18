@@ -1,0 +1,19 @@
+CHECK F01 PASS | main's KNOWN_ISSUES.md still says stages C-a to C-d are not started | 
+CHECK F02 PASS | main's KNOWN_ISSUES.md does not mention #128 | mentions=0
+CHECK F03 PASS | exactly one commit on main carries '(#128)' | 5642362 fix(runtime): C-a - clear WorkingMemory first and publish no completion event on c
+CHECK F04 PASS | production code builds no Chroma HTTP/server client | matches=0
+CHECK F05 PASS | production code uses the embedded chromadb.PersistentClient | origin/main:modules/base.py:68:        self._chroma_client = chromadb.PersistentClient(pat
+CHECK F06 PASS | no trust_remote_code in production code or config | matches=0
+CHECK F07 PASS | every SentenceTransformer(...) call names a model, never a filesystem path | 2 call sites
+CHECK F08 PASS | requirements.txt pins chromadb==0.5.3 and sentence-transformers>=3.0.0,<4.0 | 
+CHECK F09 PASS | pyproject.toml carries the same two pins | 
+CHECK F10 PASS | matrix: AZ3 is 'Not authorized.' and MI-01, MI-02, MI-03, MI-09 rows exist | 
+CHECK F11 PASS | the proposed card text contains the phrase 'not implemented or verified' (checklist item C4) | 
+CHECK F12 PASS | owner statements: RD1 = FZ-D1 option (a), RD2 = FZ-D2 option (i) | 
+CHECK F13 PASS | Dependabot data: 7 alerts, 4 advisories, 3 chromadb advisories with no patched version, sentence-transformers fixed in 5.6.0 | 7 rows, 4 advisories
+CHECK F14 PASS | the FZ-01 branch on the remote is at one of the two recorded tips | c4ae5dc35def
+CHECK F15 PASS | all 16 packages named in the reviewer index exist | missing=[]
+CHECK F16 PASS | all 13 AZ3 search markers appear in the original probe scripts | absent=[]
+CHECK F17 PASS | the review branch differs from main only under docs/reviews/q4b-independent-review/ and in handoff.md | outside=[]
+
+17 of 17 checks passed (expected 17 checks)
