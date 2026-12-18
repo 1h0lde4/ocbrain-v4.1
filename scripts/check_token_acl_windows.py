@@ -550,6 +550,32 @@ def main() -> int:
             auth.RECHECK_WINDOWS_S = interval
             auth.reset_cache_for_tests()
 
+        # Policy B: exposure means compromise.  Refused after the ACL is tightened by hand AND after a restart, until
+        # the token is replaced; the record holds a fingerprint only and is private like the token file
+        auth.reset_cache_for_tests()
+        exposed_token = auth.load_or_create_token()
+        record = auth._ledger_path(path)
+        run("icacls", str(path), "/grant", "*S-1-5-32-545:(R)")                     # exposed
+        refusal = load_refusal()
+        check("policy B: an exposed token file is refused", "other principals" in refusal, refusal[:120])
+        text = record.read_text(encoding="utf-8") if record.exists() else ""
+        check("policy B: the exposure is recorded as a fingerprint, never the token",
+              auth._fingerprint(exposed_token) in text and exposed_token not in text, f"record exists={record.exists()}")
+        private(record, sid, "policy B record")
+        run("icacls", str(path), "/remove", "*S-1-5-32-545")                        # tightened by hand
+        auth.reset_cache_for_tests()                                                 # and the server restarts
+        refusal = load_refusal()
+        check("policy B: tightened by hand and restarted, the token is STILL refused",
+              "recorded as exposed" in refusal and "rotate" in refusal, refusal[:160])
+        status = api_status(exposed_token)
+        check("policy B: the API refuses it too (503)", status == 503, f"status {status}")
+        replacement, _ = auth.rotate_token()
+        auth.reset_cache_for_tests()
+        old_status, new_status = api_status(exposed_token), api_status(replacement)
+        check("policy B: rotation ends it (old 401, new 200)", (old_status, new_status) == (401, 200), f"old {old_status}, new {new_status}")
+        check("policy B: the record keeps the old fingerprint after the rotation",
+              auth._fingerprint(exposed_token) in record.read_text(encoding="utf-8"))
+
         # the real Windows inspection must not stall the event loop, and a failed inspection must refuse
         auth.reset_cache_for_tests()
         live_token = auth.get_settings().token.decode()          # cached from here on
