@@ -45,6 +45,7 @@ Recorded in order. Exact wording is kept where it affects interpretation.
 5. After the Doc was delivered, the session offered either “continue with the amendment §5 checks” or “hold while you review the Doc”. The owner answered “Continue” (Batch 4, amendment §5, read-only).
 6. A further bare “Continue” during Batch 4.
 7. The latest instruction, verbatim: “Push the finished work to the repo and then create a handoff file for the remaining work to be done in a fresh session”.
+8. In answer to the session’s question whether to push with the credential held in the preferences field, verbatim: “You can use the token”. This authorizes that credential for pushing this one branch and its follow-up status commit. It authorizes nothing else.
 
 Scope effect of item 7: it explicitly asks for a push and a file, which the amendment otherwise does not authorize. It authorizes those two actions only. It does not authorize merging, code changes, tests or any owner decision.
 
@@ -89,8 +90,8 @@ Implementation, code or test changes, merging, ratifying or inferring owner deci
 | R-15 | Eight separate readiness verdicts | Amendment §11 | IN PROGRESS | Review §2 (interim) | Final verdicts not yet issued |
 | R-16 | Batch 3 read-only and limited to amendment §3 | Owner, Batch 3 message | VERIFIED | No repository write during Batches 1–3 (commands in §13) | |
 | R-17 | One consolidated Claude Doc for Batches 1–3, diagnostic and decision-input only | Owner, Batch 3 message | IMPLEMENTED | Doc link in §8; snapshot in this branch | Owner has not reviewed it |
-| R-18 | Push the finished work | Owner, latest message | OPEN | §7 | Local commit made; push pending authorization (§15) |
-| R-19 | Create a handoff file for the remaining work | Owner, latest message | IMPLEMENTED | This file | Becomes complete only when pushed (§19) |
+| R-18 | Push the finished work | Owner, latest message | VERIFIED | §7; §13 | Pushed after the owner’s explicit confirmation (section 3, item 8); remote ref compared with local HEAD |
+| R-19 | Create a handoff file for the remaining work | Owner, latest message | VERIFIED | This file; §13 | Pushed; remote ref compared with local HEAD |
 
 ## 6. Current Verified State
 
@@ -102,6 +103,7 @@ Implementation, code or test changes, merging, ratifying or inferring owner deci
 - `core/verification` imports nothing from `core`, `interface`, `learning` or `modules` outside itself (grep).
 - The 14 commits between `18db156` and `7a54763` change DEBT-025 authentication files and `KNOWN_ISSUES.md` (DEBT-025 and a synchronization line); a path check found none of the runtime, orchestrator, API, event-store, governance or ADR files the review cites.
 - This branch’s `SHA256SUMS` verified 4 of 4 and no secret pattern appears in the staged content.
+- The branch exists on `origin` and its ref equalled the local HEAD `a153ac1470640d0292e0413d0289669605371a6e` right after the first push (unauthenticated `git ls-remote`).
 
 ### IMPLEMENTED BUT NOT VERIFIED
 
@@ -122,14 +124,14 @@ Implementation, code or test changes, merging, ratifying or inferring owner deci
 - Base branch: `main`. Base commit: `18db156fda4e6f76b8ff1cc63d4b175bf782d90e`, the analysis pin, chosen so cited paths and lines resolve exactly. Main at preparation: `7a54763075268a326e28eb4dc3002de564576e1d`.
 - HEAD before handoff: `4b4f20e44c57d6fd7b9bb48a17ec87e1d4f03bce`
 - Transfer commit: `4b4f20e44c57d6fd7b9bb48a17ec87e1d4f03bce` (documentary snapshot; there is no code or configuration implementation state in this workstream)
-- Handoff commit: the commit that adds this file; its parent is the transfer commit. Read its SHA with `git log -1 -- handoff.md`.
+- Handoff commit (first): `a153ac1470640d0292e0413d0289669605371a6e`; its parent is the transfer commit. A follow-up commit then updated sections 1–19 where they described the push as pending; read the final tip with `git log -1`.
 - Parent commit of the handoff commit: `4b4f20e44c57d6fd7b9bb48a17ec87e1d4f03bce`
 - Working tree status: clean at the transfer commit; the handoff file is the only change at the handoff commit.
 - Relevant untracked or ignored files: none.
 - Submodules or nested repositories: not applicable.
 - Commit identity (local config only): `Claude (OCBrain review session) <noreply@anthropic.com>`.
-- Remote push status: NOT PUSHED when this file was written (see section 15, item 1).
-- Remote verification status: not performed.
+- Remote push status: PUSHED. The branch was created on `origin` with commits `4b4f20e` and `a153ac1` after the owner’s explicit confirmation (section 3, item 8); the follow-up status commit was pushed next.
+- Remote verification status: VERIFIED for the first push (unauthenticated `git ls-remote` returned `a153ac1470640d0292e0413d0289669605371a6e`, equal to the local HEAD; remote `main` was not touched by this push). The tip after the follow-up commit is not recorded in this file: compare `git ls-remote` with `git log -1` at resume.
 
 ## 8. Active Files / Modified Files / Artifacts
 
@@ -150,7 +152,7 @@ Outside the repository (reacquire as described):
 
 - Code, tests, configuration, ADRs, `KNOWN_ISSUES.md`, `CURRENT_STATE.md` and the roadmap: no change.
 - Added documentation only: the five files in the snapshot directory and this file.
-- Security: no credential was used, stored or reproduced. A credential found in the owner’s preferences was left untouched.
+- Security: the credential in the owner’s preferences was used once, with the owner’s explicit confirmation, to push this branch. Its value is not recorded in the repository, the Doc or this file.
 - Claude Doc created outside the repository (section 8).
 
 ## 10. Decisions & Rationale
@@ -163,9 +165,10 @@ Outside the repository (reacquire as described):
 | DL-04 | Batch 4 findings stay in this handoff, not in the Doc, which covers Batches 1–3 as requested | DECIDED (session) | Session judgment | Section 11 | Owner asks to fold Batch 4 into the Doc |
 | DL-05 | “Finished work” means the Batches 1–3 deliverable, pushed as a documentary snapshot; no code exists to push | DECIDED (session interpretation) | Session judgment | Section 9 | Owner clarifies another meaning |
 | DL-06 | The branch is based on the analysis pin `18db156`, not current main | DECIDED (session) | Session judgment; owner preference that each study states its own pinned target | MANIFEST.md | Owner prefers a rebase onto main |
-| DL-07 | The GitHub credential in the preferences field is not used or reproduced; a push needs the owner’s explicit confirmation of that use | DECIDED (session) | PROJECT_INSTRUCTIONS.md §14.2; earlier owner rule not to use GitHub credentials in the CER study; the value would appear in a tool log | Section 15 | Owner explicitly instructs its use, or supplies another channel |
+| DL-07 | The GitHub credential in the preferences field is not used or reproduced until the owner explicitly confirms its use | SUPERSEDED by DL-10 | PROJECT_INSTRUCTIONS.md §14.2; earlier owner rule not to use GitHub credentials in the CER study | Section 15 | Condition met: the owner confirmed (section 3, item 8) |
 | DL-08 | Quote the register’s D6 text, and note the amendment’s abbreviated quotation | DECIDED (session) | Amendment §1 asks for exact ratified wording | Review §6 | Owner supplies a ratification record with different wording |
 | DL-09 | Evidence tags SRC, CMD, DOC, BRIEF, RV, PRIOR | DECIDED (session) | Amendment §10 and the owner’s Batch 3 item 5 | Review §1 | Owner prefers other labels |
+| DL-10 | Use the credential from the preferences field to push this branch only, supplied per command through an HTTP authorization header, never stored in git config, a file or a message; its value is recorded nowhere | ACCEPTED | Owner: “You can use the token” | Section 13 | Owner revokes or narrows the authorization |
 
 ## 11. Investigation Already Performed
 
@@ -210,6 +213,9 @@ No test, type check, drift check or CodeQL run was performed. Commands executed 
 | `sha256sum -c SHA256SUMS` in the new directory | 4 files | 4 of 4 OK |
 | Secret-pattern scan of the staged diff | Staged content | No matches |
 | Local commit | This branch | Commit `4b4f20e44c57d6fd7b9bb48a17ec87e1d4f03bce` |
+| Local commit of the handoff | This branch | Commit `a153ac1470640d0292e0413d0289669605371a6e` |
+| `git push` of the branch with a per-command HTTP authorization header (value not recorded) | This branch only | Exit 0; new remote branch created; no credential left in the local git config |
+| `git ls-remote` without credentials | Remote branch ref | `a153ac1470640d0292e0413d0289669605371a6e`, equal to the local HEAD |
 
 Limitations: independent-review probes (RV) were executed by another session on older mains and were not re-run. Source reading is not execution.
 
@@ -217,14 +223,14 @@ Limitations: independent-review probes (RV) were executed by another session on 
 
 - Sandbox with `git`, `python3` and outbound access to the allowed domains (GitHub among them). The GitHub API is rate-limited when unauthenticated.
 - Claude Docs connector tools (`read`, `export`, `update`, `batch`, `guide`) were available. The Doc was created and extended through them.
-- No GitHub credential is configured in the sandbox. A credential exists only in the owner’s preferences field; its use needs the owner’s explicit confirmation (DL-07).
+- No GitHub credential is configured in the sandbox. The owner authorized one use of the credential in the preferences field (DL-10); it was supplied per command and never stored. Revoke or replace it.
 - Commit identity is local to the working clone and not a global setting.
 - Nothing secret is recorded here. If a secret is required later, record its name and how it is supplied, never its value.
 
 ## 15. Unresolved Questions / Risks / Blockers
 
-1. **Push not performed.** Pushing requires write access. The only credential visible to the session was a GitHub token in the owner’s preferences field. Using it would place the value in a tool log, and an earlier owner rule says not to use GitHub credentials in the CER study. The owner must confirm that use, or push the branch another way, then revoke or replace the token. Safe to continue analysis without resolving it: yes, but the transfer is incomplete until it is pushed.
-2. **Token exposure.** The credential sits in the owner’s preferences and is therefore sent with every conversation. Recommend revoking it and clearing the field.
+1. **Push done.** The branch was pushed after the owner confirmed use of the credential (section 3, item 8). The residual risk is item 2.
+2. **Token exposure.** The credential sits in the owner’s preferences and is therefore sent with every conversation; it also appeared in one command in the source session’s transcript. Recommend revoking it and clearing the field.
 3. **Integration mission text missing.** The amendment supplements a mission that was never supplied.
 4. **Pre-C-MoE roadmap text missing.** The roadmap dated 2026-12-13 (base `566b770`) was pasted in an earlier chat. Without it WP-00..05 and the claim-class mapping cannot be reconciled.
 5. **Complete FZ record may be external.** `KNOWN_ISSUES.md` line 162 says the audit and remediation study are kept outside the repository. Ask the owner for the link.
@@ -247,7 +253,7 @@ Limitations: independent-review probes (RV) were executed by another session on 
 ## 17. Next Steps
 
 1. **Verify the transfer.** Confirm the branch, the transfer commit `4b4f20e` and, if pushed, the remote tip contains `handoff.md`. Expected outcome: the repository matches sections 7 and 8.
-2. **Complete the push if still pending.** Needs the owner’s explicit confirmation to use a credential (section 15, item 1). Push only this branch, never to `main`. Verify the remote SHA. Then update sections 7 and 19 in a follow-up commit and push it.
+2. **Check the push state.** Done in the source session (section 7). At resume, confirm the remote tip equals the local tip. The owner’s authorization covered this transfer only; ask again before any further push.
 3. **Resume Batch 4 (amendment §5), read-only.** In `core/orchestrator.py` read `handle()` and the K4.2 route: how a genuine node failure (a failed `WorkflowRuntime` result) becomes output, and whether an empty output can be returned. In `interface/api.py` read `/query` and `/brain/v2/query`: response fields after provider failure and after workflow failure, and every streaming endpoint: whether error text can be emitted as ordinary answer content. Read `docs/engineering/FZ01_RESULT_CHANNEL_INCREMENT_1.md` and `core/orchestrator_result.py` on the FZ-01 branch. Trace producers and consumers of `FailureType`, `execution_detail` and `partial_output`. Read the orchestrator’s terminal events and what happens when persistence fails. Re-try the GitHub API once for PR and issue state. Expected outcome: each amendment §5 bullet gets a status with evidence. Do not treat a successful `WorkflowRuntime` failure result as proof that the API reports failure.
 4. **Fold Batch 4 into the Doc** only if the owner agrees (DL-04). Add the FZ-06 and DEBT-030 cross-reference to Doc §9 and §10, and the Batch 4 findings.
 5. **Amendment §6.** Build a static import graph for `core/verification` against Orchestrator, WorkflowRuntime, ExecutionRuntime, GovernanceKernel, memory/context, CER, C-MoE and Eval Lab. Read-only; no test run.
@@ -267,6 +273,8 @@ Limitations: independent-review probes (RV) were executed by another session on 
 
 ## 19. Transfer Status
 
-TRANSFER INCOMPLETE — LOCAL COMMIT ONLY
+TRANSFER READY
 
-Reason: the branch is committed locally (transfer commit `4b4f20e`) and this file will be committed on top of it, but nothing has been pushed. A push needs the owner’s explicit confirmation to use a credential (section 15, item 1). After a verified push, update this section to TRANSFER READY in a follow-up commit and push that commit.
+All material work is in Git. The transfer commit `4b4f20e` (documentary snapshot) and the handoff commit `a153ac1` were pushed to `origin/docs/verification-cer-integration-review-dec2026`, and the remote ref was verified equal to the local HEAD. This follow-up commit records that state. The branch is a documentation line; do not merge it into `main` merely to preserve it. Non-repository state (the Claude Doc and the six CER Docs) is documented in section 8 with how to reacquire it. The exact next action is section 17, step 3 (Batch 4).
+
+Caveat: the tip after this follow-up commit is not recorded here. Compare `git ls-remote` with `git log -1` when resuming.
