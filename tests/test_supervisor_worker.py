@@ -183,6 +183,28 @@ class TestSupervisorCompilationPath:
         execution_runtime.invoke.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_rejected_precheck_plan_is_never_retried_even_with_retry_input_present(self):
+        """DEBT-046 (A7): the same no-retry invariant for the Compiler-side
+        REJECTED_PRECHECK route, which the DEBT-046 precheck now feeds more
+        often. The missing case in the existing REJECTED-only test."""
+        execution_runtime = AsyncMock(spec=ExecutionRuntime)
+        worker = SupervisorWorker(event_stream=FakeEventStream(),
+                                   execution_runtime=execution_runtime)
+        context = WorkerContext(
+            query="supervise",
+            parameters={
+                "compilation_result": _rejected_result(precheck=True),
+                "failed_worker_result": WorkerResult(success=False, error="boom"),
+                "retry_worker_type": "SomeWorker",
+            },
+        )
+        result = await worker.execute(context)
+
+        assert result.success is False
+        assert result.output["outcome"] == SupervisorOutcome.REJECTED
+        execution_runtime.invoke.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_escalated_plan_is_never_retried_even_with_retry_input_present(self):
         execution_runtime = AsyncMock(spec=ExecutionRuntime)
         worker = SupervisorWorker(event_stream=FakeEventStream(),
