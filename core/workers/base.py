@@ -207,6 +207,7 @@ class AbstractCognitiveWorker(ABC):
         self._events_emitted: int = 0
         self._total_executions: int = 0
         self._total_failures: int = 0
+        self._total_cancellations: int = 0   # C-c: native cancellations are NOT failures
 
     # ── Public API (non-overridable) ──────────────────────────────────────
 
@@ -226,6 +227,11 @@ class AbstractCognitiveWorker(ABC):
 
         Raises:
             GovernanceRejectionError: If governance rejects the action.
+            asyncio.CancelledError: A native cancellation is never converted
+                into a failed WorkerResult (C-c, issue #105). It propagates
+                after a bounded, best-effort ``worker.cancelled`` event and
+                lifecycle bookkeeping; it is not counted as a failure and is
+                never retried by the caller.
 
         Architecture:
             PI LAW 1 — "No autonomous capability may bypass governance."
@@ -286,15 +292,29 @@ class AbstractCognitiveWorker(ABC):
         # ── Step 2: Emit started event ────────────────────────────────────
         self._state = WorkerState.RUNNING
         self._cancelled = False
-        await self._emit_event("worker.started", context, {
-            "worker_type": self.worker_type,
-        })
+        try:
+            await self._emit_event("worker.started", context, {
+                "worker_type": self.worker_type,
+            })
+        except asyncio.CancelledError:
+            # C-c: cancelled while emitting the started event (the state was
+            # left RUNNING before). The cancellation propagates.
+            await self._on_native_cancellation(context, phase="event_emission",
+                                               work_completed=False)
+            raise
 
         # ── Step 3: Execute _run() (subclass implementation) ──────────────
+        # ``phase`` / ``work_completed`` describe where a native cancellation
+        # arrived: "run" (inside _run), or "post_run" (the work finished and
+        # only the completed event was in flight; the work is not undone).
+        phase = "run"
+        work_completed = False
         try:
             result = await self._run(context)
             result.events_emitted = self._events_emitted
             result.duration_ms = (time.time() - start_time) * 1000
+            work_completed = True
+            phase = "post_run"
 
             # ── Step 4a: Emit completed event ─────────────────────────────
             self._state = WorkerState.COMPLETED
@@ -305,14 +325,12 @@ class AbstractCognitiveWorker(ABC):
             return result
 
         except asyncio.CancelledError:
-            self._state = WorkerState.CANCELLED
-            self._total_failures += 1
-            await self._emit_event("worker.cancelled", context, {})
-            return WorkerResult(
-                success=False,
-                error="Worker cancelled",
-                duration_ms=(time.time() - start_time) * 1000,
-            )
+            # C-c (issue #105): a native cancellation is NOT a failed result.
+            # Bounded, best-effort bookkeeping, then the cancellation
+            # propagates to the caller unchanged.
+            await self._on_native_cancellation(context, phase=phase,
+                                               work_completed=work_completed)
+            raise
 
         except Exception as e:
             # ── Step 4b: Emit failed event ────────────────────────────────
@@ -328,6 +346,43 @@ class AbstractCognitiveWorker(ABC):
                 error=str(e),
                 duration_ms=(time.time() - start_time) * 1000,
             )
+
+    # Bound (seconds) on the best-effort ``worker.cancelled`` emission made while
+    # a cancellation is propagating: cancellation must stay prompt even if the
+    # event store is slow.
+    CANCEL_CLEANUP_TIMEOUT_S: float = 1.0
+
+    async def _on_native_cancellation(self, context: ExecutionContext, *,
+                                      phase: str, work_completed: bool) -> None:
+        """Bookkeeping while a native cancellation propagates through execute().
+
+        * State: CANCELLED, except when the work had already completed
+          (``phase == "post_run"``) -- then the work state COMPLETED is kept
+          and the event records that the work finished.
+        * Metrics: counted as a cancellation, never as a failure.
+        * One ``worker.cancelled`` event ``{phase, work_completed}``, bounded
+          by CANCEL_CLEANUP_TIMEOUT_S and best-effort (a slow or failing event
+          store never delays or replaces the cancellation).
+        * A SECOND cancellation delivered during this cleanup propagates at
+          once; no further await is made.
+        """
+        if not work_completed:
+            self._state = WorkerState.CANCELLED
+        self._cancelled = True
+        self._total_cancellations += 1
+        try:
+            await asyncio.wait_for(
+                self._emit_event("worker.cancelled", context, {
+                    "phase": phase,
+                    "work_completed": work_completed,
+                }),
+                timeout=self.CANCEL_CLEANUP_TIMEOUT_S,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # includes the bounded-timeout TimeoutError
+            logger.warning("[%s] worker.cancelled emission abandoned (%s): %r",
+                           self._id, phase, e)
 
     # ── Subclass contract ─────────────────────────────────────────────────
 
@@ -420,6 +475,7 @@ class AbstractCognitiveWorker(ABC):
             "state": self._state.value,
             "total_executions": self._total_executions,
             "total_failures": self._total_failures,
+            "total_cancellations": self._total_cancellations,
             "events_emitted": self._events_emitted,
         }
 
