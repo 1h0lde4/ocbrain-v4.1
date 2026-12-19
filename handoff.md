@@ -158,3 +158,11 @@ Sandbox with a read-only clone at `/home/claude/ocb` (recreate with `git clone h
 - **Still open:** independent review of criteria rev 5 and of freeze candidate `bad668f`; owner authorization to implement; A6 revalidation; the K4.2 §13 specification text correction (record accepted, edit not made).
 - **Credential:** a token in the user's preferences was used for pushes via a temporary askpass helper (not stored). It remains exposed in session history and preferences: rotate it.
 - **Transfer status:** TRANSFER READY once this addendum commit is verified on the remote (see the final verification in the chat).
+
+## 21. Addendum — implementation (2026-12-19), supersedes §20 where it conflicts
+- **Owner instruction:** "Implementation authorised" (2026-12-18). Later: "The token is still working, you can use to do the needed steps".
+- **Implementation:** branch `fix/debt-046-planner-compiler-handoff-dec2026`, head `a48db2f9d1eda0a6761b7b9aa605ce77a8b365a0`, cut from `main` `7a54763` (NOT stacked on #120/#121: recorded deviation). Draft PR **#153**. Evidence record: `docs/engineering/debt-046/DEBT046_IMPLEMENTATION_EVIDENCE.md` on that branch.
+- **Verified:** CI on `a48db2f` all green (tests, tests 3.11, tests 3.12, drift-and-ownership, token-acl-windows, workflow-claim-windows, CodeQL x4). Sandbox full suite: same 8 failed / 51 errors as pristine `main` (environment); mutation map executed, each mutation killed by its named test (A8 mutation and per-category A5 mutations not run).
+- **OPEN:** A8 (five DEBT-043 characterisation tests exist only on #120's head `be0d71b` and fail against #153 as predicted; migrate after #120 is on the base; #153 must not merge before #120). #120: head `be0d71b`, CI green, **not merged: its independent review is unmet and not waived**. #121: not started (reconcile on the `main` that results from #120). A6 PROVISIONAL (revalidate on the reviewed implementation base). Independent review of #153, criteria rev 5 and `bad668f`: none.
+- **Closure:** DEBT-046 remains OPEN.
+- **Credential:** a token from the user's preferences is used for pushes through a temporary askpass helper; it remains exposed in preferences and this session history: rotate it when finished.
