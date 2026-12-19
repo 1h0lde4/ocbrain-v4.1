@@ -139,7 +139,7 @@ VALUES ('delete', old.rowid, old.content, old.summary, old.tags);
 INSERT INTO knowledge_entries_fts(rowid, content, summary, tags)
 VALUES (new.rowid, new.content, new.summary, new.tags);
 ```
-`ke_ai` (INSERT) and `ke_ad` (DELETE) triggers were tested and confirmed *not* affected by this bug class — left untouched.
+`ke_ai` (INSERT) and `ke_ad` (DELETE) triggers were tested and confirmed *not* affected by this bug class — left untouched. **[Corrected Dec 3, 2026: the statement about `ke_ad` is contradicted by later evidence. The shipped `ke_ad` (`DELETE FROM knowledge_entries_fts WHERE rowid=old.rowid`) did not remove an external-content entry's postings and left stale full-text postings after deletes; it was fixed in PR #124 (G4, DEBT-047). The `ke_ai` statement is not re-examined here. The original text is kept as history.]**
 
 **Migration:** `SQLiteStorageBackend._init_sync()` now detects a pre-fix trigger definition (`SELECT sql FROM sqlite_master WHERE type='trigger' AND name='ke_au'`, checked for the `'delete'` marker) on every open and transparently replaces it via `DROP TRIGGER` + `CREATE TRIGGER` if needed — verified idempotent (safe to run on every startup) and verified against this repository's own `.data/memory/unified.db`, which had already accumulated the broken trigger from this session's own earlier test runs.
 

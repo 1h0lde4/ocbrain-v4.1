@@ -10,6 +10,8 @@
 
 **Status update — Nov 25, 2026:** the DEBT-042 and DEBT-043 rows and the PR #88 rows below are superseded as follows (the rest of this register remains the Nov 2 snapshot, not re-inventoried). PR #88 has merged. PR #116 (DEBT-042 `_fts_escape` fix, merge `fbe1ebd`) and PR #117 (DEBT-043 C-plus implementation, merge `0ef31d7`) are merged on the owner's instruction; both debts remain OPEN pending independent verification and the owner's authorization to close. The G4 rows are unchanged: D-1..D-11 remain OPEN, and D-11 (owner and sequence for overlapping `sqlite_storage.py` work) is not decided by this note. Evidence: `KNOWN_ISSUES.md` Nov 25 status bullet and the DEBT-042 / DEBT-043 rows.
 
+**Status update — Dec 3, 2026:** the G4 rows and the REV2/REV3 rows (PR #90) below are superseded as follows (the rest of this register remains the Nov 2 snapshot, not re-inventoried). G4 is closed on the owner-amended FTS/SQLite scope: PR #124 merged (`dcea09c`), registered as DEBT-047; the isolation requirements INV-01 to INV-22 are not part of the amended G4 and remain OPEN and unassigned; D-1 to D-11 are dispositioned in `docs/reports/g4-fts-correctness/G4_CLOSURE_RECORD_DEC2026.md` (D-8 leftovers and the OBS-LC-3 mapping need an owner decision). REV2 `docs/g4-fts-errata-handoff-oct2026` and REV3 PR #90 are preserved historical evidence, not continuation entry points; the instruction below to resume from REV2/Addendum 1 and keep D1-D11 OPEN no longer applies. DEBT-042 is a different defect and stays OPEN.
+
 ## 1. Ownership rules
 
 1. **Main is the only implementation baseline.** A branch, green CI run, PR description or local review report does not constitute merged product behavior.

@@ -1,17 +1,33 @@
 """Evidence-based progress reporting for execution graphs."""
 
+import logging
 import time
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from core.events.event_stream import EventStream, get_event_stream
+from core.events.fencing import FencedOutError, Fence
 from core.runtime.execution_graph import ExecutionGraph, ExecutionStatus
 
 
+logger = logging.getLogger("ocbrain.runtime.progress")
+
+
 class ProgressMonitor:
+    """Reports execution progress as events.
+
+    ``fence_provider`` (DEBT-028 / ADR-KERNEL-10) returns the fence of the claim this run
+    holds, or ``None`` when it holds none. Progress is OBSERVATIONAL telemetry, with one
+    exception: an event announcing a COMPLETED status is a success indication consumers can
+    mistake for committed progress, so it is published as a PROTECTED write and a holder that
+    has lost its claim cannot publish it. Running / failed / recovering reports stay unfenced.
+    """
+
     def __init__(self, graph: ExecutionGraph,
-                 event_stream: Optional[EventStream] = None) -> None:
+                 event_stream: Optional[EventStream] = None,
+                 fence_provider: Optional[Callable[[], Optional[Fence]]] = None) -> None:
         self.graph = graph
         self.event_stream = event_stream or get_event_stream()
+        self._fence_provider = fence_provider
 
     async def report_progress(self, node_id: str, *, summary: str = "",
                               current_action: str = "",
@@ -54,20 +70,36 @@ class ProgressMonitor:
 
     async def _emit(self, event_type: str, node: Any,
                     metadata: Optional[dict[str, Any]] = None) -> None:
-        await self.event_stream.append(
-            event_type=event_type,
-            source="ProgressMonitor",
-            payload={
-                "execution_id": self.graph.execution_id,
-                "node_id": node.node_id,
-                "parent_id": node.parent_id,
-                "status": node.status.value,
-                "summary": node.summary,
-                "current_action": node.current_action,
-                "progress": node.progress,
-                "progress_units": node.progress_units,
-                "updated_at": node.updated_at,
-                "last_progress_at": node.last_progress_at,
-                "metadata": metadata or {},
-            },
-        )
+        fence: Optional[Fence] = None
+        if self._fence_provider is not None and node.status is ExecutionStatus.COMPLETED:
+            try:
+                fence = self._fence_provider()
+            except FencedOutError as exc:  # the claim is already marked lost; publish nothing
+                logger.error("ProgressMonitor: '%s' for node '%s' NOT published: exclusivity "
+                             "was lost (%s)", event_type, node.node_id, exc.reason)
+                return
+        try:
+            await self.event_stream.append(
+                event_type=event_type,
+                source="ProgressMonitor",
+                payload=self._payload(node, metadata),
+                **({} if fence is None else {"fence": fence}),
+            )
+        except FencedOutError as exc:  # refused by the store; fence.reject() already told the holder
+            logger.error("ProgressMonitor: '%s' for node '%s' NOT published: exclusivity "
+                         "was lost (%s)", event_type, node.node_id, exc.reason)
+
+    def _payload(self, node: Any, metadata: Optional[dict[str, Any]]) -> dict[str, Any]:
+        return {
+            "execution_id": self.graph.execution_id,
+            "node_id": node.node_id,
+            "parent_id": node.parent_id,
+            "status": node.status.value,
+            "summary": node.summary,
+            "current_action": node.current_action,
+            "progress": node.progress,
+            "progress_units": node.progress_units,
+            "updated_at": node.updated_at,
+            "last_progress_at": node.last_progress_at,
+            "metadata": metadata or {},
+        }
