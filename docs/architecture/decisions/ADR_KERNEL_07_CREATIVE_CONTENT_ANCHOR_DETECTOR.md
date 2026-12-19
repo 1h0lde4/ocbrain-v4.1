@@ -364,14 +364,16 @@ response-path disposition. It is not the D-5 architectural decision, not an acce
   `0ef31d7`, Nov 25, 2026; outcome description corrected Nov 26, 2026 — the first version of this record overstated where
   the fixed text applies).** A request that reaches this path ends in exactly one of four outcomes. None is an unpaired
   detector question, and none executes a plan:
-  1. *Structural rejection inside `compile()`* (empty `steps`, empty `goal_id`, duplicate `step_id`; status
+  1. *Structural rejection inside `compile()`* (empty `steps`, empty or non-`str` `goal_id`, non-list `steps`, a member that is not a `PlanStep`, a non-`str`/blank/unhashable `step_id`, duplicate `step_id`; status
      `rejected_precheck`): the **pre-existing** generic compilation-failure response ("I'm sorry, I wasn't able to prepare your
      request for execution. Please try rephrasing or simplifying your request.") and `orchestrator.query_failed` with
      `error_type = CompilationRejected`. The C-plus renderer is not reached.
-  2. *Unexpected exception inside `compile()`* (observed for a missing/`None` plan and for a step object lacking `step_id`):
-     the **pre-existing** outer-handler response ("I'm sorry, something went wrong while processing your request. Please try
-     again.") and `orchestrator.query_failed` with `error_type` equal to the exception class name (currently `AttributeError`).
-     The renderer is not reached. This is a pre-existing compiler weakness (below), not a design requirement of C-plus.
+  2. *Outer-handler outcomes* (generic response "I'm sorry, something went wrong while processing your request. Please
+     try again."; the renderer is not reached): (a) **READY_FOR_COMPILATION without an `ExecutionPlan`** (e.g. `None`) is
+     a Planner contract violation caught by the Orchestrator guard before `compile()` (DEBT-046):
+     `orchestrator.query_failed` with `error_type = PlannerContractViolation`; (b) a genuinely unexpected exception
+     inside `compile()` is contained unchanged, with `error_type` equal to the exception class name. A step object that
+     is not a `PlanStep` is no longer an exception: since DEBT-046 it is a structural rejection (outcome 1).
   3. *The plan compiles and escalates for the content-anchor reason, but the pairing cannot be produced* — no usable intent,
      or no genuine step (blank or unusable descriptions; a single step equal to the request, or "unspecified", is the
      planner's degrade fallback and is not counted as a plan): the fixed text `SAFE_FAILURE_MESSAGE` in
@@ -384,10 +386,7 @@ response-path disposition. It is not the D-5 architectural decision, not an acce
   contract that is met is: no detector-specific question, no unhandled failure, no execution, and the existing outcome and
   event contracts preserved — **not** "the fixed text everywhere". On Nov 26, 2026 the decision was to document and test
   this rather than change product behaviour; all four outcomes are pinned by `TestFailureCategoryOutcomes` in
-  `tests/core/cognitive/test_debt043_clarification_response.py`. **Separate pre-existing defect (no DEBT id assigned):**
-  `core/cognitive/compiler.py::_validate_plan_structure` raises `AttributeError` for a `None` plan or a step lacking
-  `step_id` instead of returning a structured rejection; the outer handler contains it. It is characterised, not endorsed,
-  by `TestKnownPreExistingCompilerDefect`.
+  `tests/core/cognitive/test_debt043_clarification_response.py`. **Former pre-existing defect, resolved by DEBT-046:** `_validate_plan_structure` used to raise `AttributeError` for a `None` plan or a step lacking `step_id`; the Orchestrator guard and the total structural precheck now handle these (pinned by `TestFailureCategoryOutcomes` and `TestCompilerExceptionContainment`).
 - **Residual product risk (recorded honestly).** The repeated-run experiment observed generic and occasionally
   over-assumptive planning steps. C-plus reduces what is displayed; it does **not** establish that the remaining steps
   are semantically appropriate or that users benefit from seeing them. A genuine planner-generated step can still be
