@@ -1666,6 +1666,11 @@ class TestPlanHandoffPostcondition:
             result = await plan(request, registry, event_stream=AsyncMock())
         assert result.status == PlannerStatus.READY_FOR_COMPILATION
         assert isinstance(result.execution_plan, ExecutionPlan)
+        # review hardening: a real READY plan passes the Compiler's structural precheck
+        # with list steps (the plan() -> compile() hand-off holds on real output).
+        from core.cognitive.compiler import _validate_plan_structure
+        assert type(result.execution_plan.steps) is list
+        assert _validate_plan_structure(result.execution_plan) == []
 
     @pytest.mark.asyncio
     async def test_impasse_result_carries_no_execution_plan(self):

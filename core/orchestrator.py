@@ -457,6 +457,11 @@ class Orchestrator:
                     # serializes or inspects the object.
                     if not isinstance(planner_result.execution_plan,
                                       ExecutionPlan):
+                        logger.error(
+                            "[Orchestrator] PlannerContractViolation: status=%s "
+                            "execution_plan_type=%s",
+                            planner_result.status,
+                            type(planner_result.execution_plan).__name__)
                         await self._emit_event("orchestrator.query_failed", {
                             "interaction_id": interaction_id,
                             # Event payload only, never a returned string:

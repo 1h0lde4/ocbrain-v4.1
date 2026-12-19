@@ -73,7 +73,7 @@ CASES = [
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case_id,bad_plan,type_name", CASES, ids=[c[0] for c in CASES])
-async def test_ready_without_valid_plan_is_a_contract_violation(case_id, bad_plan, type_name):
+async def test_ready_without_valid_plan_is_a_contract_violation(case_id, bad_plan, type_name, caplog):
     orch, recorder, execution_runtime, workflow_runtime = _orchestrator()
     goal = Goal(resource_id="g1", structured_form={"description": "t", "raw_request": "t"})
     planner_result = (
@@ -96,6 +96,9 @@ async def test_ready_without_valid_plan_is_a_contract_violation(case_id, bad_pla
     assert PlannerStatus.READY_FOR_COMPILATION in payload["error"]
     assert type_name in payload["error"]
     assert response == GENERIC_RESPONSE
+    # observability: one structured error log line, type name only (no repr of the payload)
+    logged = [r for r in caplog.records if "PlannerContractViolation" in r.getMessage()]
+    assert len(logged) == 1 and type_name in logged[0].getMessage()
 
     compile_spy.assert_not_called()                              # Compiler never consulted
     execution_runtime.invoke.assert_not_called()                 # no Supervisor invocation
