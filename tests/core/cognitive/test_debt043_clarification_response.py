@@ -308,7 +308,7 @@ class TestMalformedSteps:
 
     @pytest.mark.asyncio
     async def test_real_path_step_without_a_description_yields_no_detector_question(self):
-        # Such a step is rejected by compile()'s pre-existing structural handling
+        # Such a step is rejected by compile()'s structural precheck
         # before the response is rendered; the property pinned is that nothing
         # unhandled escapes and no unpaired question is produced.
         plan = _plan(_steps("Write the story"))
@@ -319,9 +319,11 @@ class TestMalformedSteps:
         assert "surprise me" not in answer and "should the story be about" not in answer
         assert "orchestrator.clarification_requested" not in _types(orch)
         orch._workflow_runtime.execute.assert_not_called()
-        assert answer == GENERIC_OUTER_FAILURE             # actual outcome (see TestFailureCategoryOutcomes)
+        # DEBT-046 (A8): a non-PlanStep member is now a structural rejection by the
+        # early precheck, no longer an AttributeError contained by the outer handler.
+        assert answer == GENERIC_REJECTION
         (p,) = _payload(orch, "orchestrator.query_failed")
-        assert p["error_type"] not in ("CompilationRejected", "ClarificationPairingUnavailable")
+        assert (p["error_type"], p["error"]) == ("CompilationRejected", "rejected_precheck")
 
 
 # ── 5. absent, empty or unusable intent representation ──────────────────
@@ -776,10 +778,17 @@ _FAILURE_CATEGORIES = [
      GENERIC_REJECTION, "CompilationRejected", "rejected_precheck"),
     ("compile_rejects_duplicate_step_ids", _plan_duplicate_step_ids,
      GENERIC_REJECTION, "CompilationRejected", "rejected_precheck"),
-    ("compile_raises_for_missing_plan", lambda: None,
-     GENERIC_OUTER_FAILURE, _EXCEPTION, None),
-    ("compile_raises_for_step_without_step_id", _plan_step_without_step_id,
-     GENERIC_OUTER_FAILURE, _EXCEPTION, None),
+    # DEBT-046 (A8): READY without an ExecutionPlan is a Planner contract violation caught by
+    # the Orchestrator guard (generic response, never reaches compile()).
+    ("planner_contract_violation_none_plan", lambda: None,
+     GENERIC_OUTER_FAILURE, "PlannerContractViolation", "ExecutionPlan"),
+    ("planner_contract_violation_object_plan", lambda: object(),
+     GENERIC_OUTER_FAILURE, "PlannerContractViolation", "ExecutionPlan"),
+    ("planner_contract_violation_dict_plan", lambda: {},
+     GENERIC_OUTER_FAILURE, "PlannerContractViolation", "ExecutionPlan"),
+    # A step that is not a PlanStep is now a structural rejection inside compile().
+    ("compile_rejects_step_that_is_not_a_planstep", _plan_step_without_step_id,
+     GENERIC_REJECTION, "CompilationRejected", "rejected_precheck"),
     ("pairing_unavailable_none_description", _plan_none_description,
      SAFE_FAILURE_MESSAGE, "ClarificationPairingUnavailable", ca.FAILURE_NO_USABLE_PLAN),
     ("pairing_unavailable_blank_descriptions", lambda: _plan(_steps("  ", "\t")),
@@ -846,26 +855,21 @@ class TestFailureCategoryOutcomes:
         assert "orchestrator.clarification_requested" not in _types(orch)
 
 
-class TestKnownPreExistingCompilerDefect:
-    """CHARACTERISATION of a defect that exists independently of DEBT-043 -- NOT a design requirement.
-
-    core/cognitive/compiler.py::_validate_plan_structure raises AttributeError for a ``None`` plan
-    and for a step object lacking ``step_id``, instead of returning a structured rejection. The
-    Orchestrator's outer handler contains the exception (generic response, ``query_failed``), so
-    the user never sees a traceback and nothing executes. This test records today's behaviour so
-    that a deliberate compiler fix updates it knowingly; it must not be read as the intended
-    contract for malformed plans. No DEBT id has been assigned to the defect yet.
-    """
+class TestCompilerExceptionContainment:
+    """DEBT-046 (A8): the former AttributeError characterisation is gone -- a ``None`` plan is a
+    PlannerContractViolation and a non-PlanStep member is a structural rejection. What remains
+    pinned is that a GENUINELY UNRELATED exception raised inside compile() is still contained by
+    the Orchestrator's outer handler (generic response, ``query_failed`` with the exception class
+    name, nothing executes): the precheck must not turn every exception into REJECTED_PRECHECK."""
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("make_plan, needle", [
-        (lambda: None, "goal_id"),
-        (_plan_step_without_step_id, "step_id"),
-    ], ids=["none_plan", "step_without_step_id"])
-    async def test_attribute_error_is_raised_in_compile_and_contained(self, make_plan, needle):
+    async def test_unrelated_exception_in_compile_is_contained_unchanged(self):
         orch = _orch()
-        answer = await _handle(orch, make_plan())
+        with patch("core.cognitive.compiler.compile",
+                   new=AsyncMock(side_effect=RuntimeError("boom"))):
+            answer = await _handle(orch, _plan(_steps("Draft", "Revise")))
         assert answer == GENERIC_OUTER_FAILURE
         (payload,) = _payload(orch, "orchestrator.query_failed")
-        assert payload["error_type"] == "AttributeError" and needle in payload["error"]
+        assert payload["error_type"] == "RuntimeError" and "boom" in payload["error"]
+        assert payload["error_type"] not in ("CompilationRejected", "PlannerContractViolation")
         orch._workflow_runtime.execute.assert_not_called()
