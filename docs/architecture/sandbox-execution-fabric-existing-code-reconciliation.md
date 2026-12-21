@@ -1911,3 +1911,12 @@ A second model session read both production files in full, read-only, with no sh
 | - | Not confirmed: a cancelled `network create` finishing late; `flock` on NFS | Not confirmable here | Recorded as limits 7 and 8 |
 
 The review also reported that it saw no way for the cap of 29 to be exceeded by construction (names `00` to `28` only) and no lock-ordering cycle, both conditional on the atomic name claim above and neither a verification.
+
+### 25.9 Hosted CI, and what the IPv6 guard means on ordinary hosts
+
+The first hosted run of B11 (commit `f3e6739`, 2026-12-21) was red: 1 failed, 3022 passed, 31 skipped, 1 xfailed, 8 errors. Two causes, neither visible on the session host or in the VM:
+
+1. **The 8 errors are the IPv6 guard working.** GitHub's `ubuntu-latest` runner has `disable_ipv6` 0, so the B01 contract tests (TC-01 to TC-04), which use a plain `DockerBackend` and the host's real reading, were refused with `DockerBackendIPv6RefusedError`. The VM runs of §25.5 did not include those tests and had IPv6 forced off; the migrated tests that did pass in this run inject an "off" reading. **This is a change of behaviour that the owner should know about:** from B11 on, a networked sandbox is refused on any host with IPv6 on, which is the default on stock Linux distributions. It is what spec §9 requires until B14, and it was not true of the code before B11.
+2. **The 1 failure** was a new assertion message containing the word "wait", which the CI-configuration ratchet reads as a utility launched in the container. The message was reworded.
+
+For (1), the `tests` job now turns IPv6 off before running the suite (a separate commit, so that it can be accepted or dropped on its own). It changes the environment the tests run in, not any gate, manifest entry or product code. It is a `ci.yml` edit outside B11's file list and is **for the owner to confirm**. The alternatives were to inject an "off" reading into B01's tests (which would misdescribe the runner) or to let them skip (which drops the DEBT-039 and DEBT-040 tripwires).

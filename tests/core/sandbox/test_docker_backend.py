@@ -3638,7 +3638,7 @@ async def test_b11_a_cleanup_that_outlasts_the_wait_finishes_in_the_background(f
     started = time.monotonic()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert time.monotonic() - started < 0.9, "the caller waited for the whole cleanup although the wait is bounded"
+    assert time.monotonic() - started < 0.9, "the caller stayed for the whole cleanup although that time is bounded"
     assert len(backend._detached_unwinds) == 1, "the unfinished cleanup must be held, not dropped"
     await asyncio.gather(*backend._detached_unwinds)
     await asyncio.sleep(0)
@@ -3787,7 +3787,7 @@ async def test_b11_destroy_retains_the_handle_and_the_slot_until_the_network_rem
     assert backend._limiter is not None and backend._limiter.in_use == 1, "the slot was released early"
     assert fake.container_names() == set(), "the container is gone; only the network is left"
     assert os.path.exists(request.policy.workspace_dir), "the workspace is removed only after everything else is confirmed"
-    assert [p for p in stub_proxies if p.running] == [], "the listener does not wait on the daemon"
+    assert [p for p in stub_proxies if p.running] == [], "the listener does not depend on the daemon"
     fake.refuse_network_rm = False
     await backend.destroy(handle)
     _assert_baseline(fake, backend, stub_proxies)
