@@ -627,3 +627,61 @@ async def test_subscriber_still_receives_the_terminal_events_when_broadcast_work
 def test_stats_expose_a_separate_cancellation_counter(tmp_path):
     runtime, _ = _runtime(tmp_path, Quick)
     assert runtime.stats() == {"total_executions": 0, "total_failures": 0, "total_cancellations": 0}
+
+
+# ── T-E3a..c at the REAL HTTP subscriber: GET /executions/{id}/events ─────────────────────────
+#
+# httpx's ASGI transport runs the real FastAPI application and route (middleware included) and returns
+# only once the response stream has ENDED, so completing the request is itself the termination proof.
+
+
+async def _sse_get(exec_id):
+    httpx = pytest.importorskip("httpx")
+    api = pytest.importorskip("interface.api")
+    transport = httpx.ASGITransport(app=api.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+        return await client.get(f"/executions/{exec_id}/events", headers={"X-OCBrain-Local": "1"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["delivered", "never_persisted", "not_broadcast", "emitter_raises"])
+async def test_e3_http_subscriber_terminates_whatever_happens_to_the_terminal_event(tmp_path, monkeypatch, mode):
+    pytest.importorskip("interface.api")        # import cost paid before the timed section
+    runtime, spy = _runtime(tmp_path, Sleeper)
+    runtime.CANCEL_FINALIZE_TIMEOUT_S = 0.2
+    if mode == "never_persisted":
+        spy.hang_types.add("execution.cancelled")
+    elif mode == "emitter_raises":
+        spy.raise_types.update({"execution.cancelled", "workflow.completed"})
+    elif mode == "not_broadcast":
+        real_on_event = execution_registry._on_event
+
+        async def drop_terminal(event):
+            if event.event_type != "execution.cancelled":
+                await real_on_event(event)
+
+        execution_registry._stream = None       # force re-attach with the patched handler
+        monkeypatch.setattr(execution_registry, "_on_event", drop_terminal)
+
+    exec_id = f"x-http-{mode}"
+    task = _start(runtime, _chain(("a", "Sleeper")), exec_id)
+    await asyncio.wait_for(Sleeper.started.wait(), 5)
+    request = asyncio.ensure_future(_sse_get(exec_id))
+    await asyncio.sleep(0.2)
+    assert not request.done(), "the stream is open while the execution runs"
+    task.cancel()
+    await _settle(task)
+    response = await asyncio.wait_for(request, 10)
+
+    assert response.status_code == 200
+    assert ('"execution.cancelled"' in response.text) is (mode == "delivered")
+    if mode == "not_broadcast":
+        assert "execution.cancelled" in spy.delivered_types(), "the row was persisted"
+
+
+@pytest.mark.asyncio
+async def test_e3_http_subscriber_of_an_already_finished_execution_ends_immediately(tmp_path):
+    runtime, _ = _runtime(tmp_path, Quick)
+    await runtime.execute(_chain(("a", "Quick")), query="q", metadata={"execution_id": "x-http-late"})
+    response = await asyncio.wait_for(_sse_get("x-http-late"), 10)
+    assert response.status_code == 200
