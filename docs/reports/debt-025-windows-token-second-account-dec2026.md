@@ -132,7 +132,8 @@ recorded (Policy B): tightening the mode by hand does not restore the token.
 History: the owner chose Policy A first (a token is accepted whenever its file is currently private) and
 Policy B as the direction, then asked for B. Under A a hand fix, or a restart after one, accepted the same
 token again although it may have been copied while exposed. **Under B a token that was ever observed exposed
-stays refused until it is replaced**, after a hand fix and after a restart.
+stays refused until it is replaced**, after a hand fix and after a restart. **Policy B is now the policy of record;
+Policy A is superseded** (the owner's instruction to adopt B as the main policy, after a review of this change).
 
 **Design (a record of the choices, for review).** The durable state is a small private sidecar file,
 `<token file>.revoked`, in the token file's directory: JSON with a version and a list of
