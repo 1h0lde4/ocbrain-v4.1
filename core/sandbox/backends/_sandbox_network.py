@@ -6,14 +6,14 @@ docs/architecture/sandbox-network-isolation-master-specification.md,
 section 8 (capacity), section 9 (IPv6), invariants INV-7 and INV-8, test
 TC-14. Evidence record: reconciliation document section 22 (OD-6).
 
-STATUS: INERT. Nothing imports this module. ``DockerBackend.create()`` does
-not call it and neither does the admission path; a test pins that. It holds
-two guards that every per-sandbox-network design needs, built first and with
-no dependence on a firewall so that the wiring batch (B11, only after the
-user's decision DG-1) cannot silently reuse an assumption. Because it is not
-wired, INV-7 and INV-8 are NOT enforced by the product yet: what exists is
-two primitives with unit tests, not a security gate, and no ``SandboxCapability``
-changes because of it.
+STATUS: WIRED BY B11. ``DockerBackend.create()`` calls the guards for every
+networked sandbox (``allowed_hosts`` set), and ``DockerBackend`` uses the
+primitives added below for per-sandbox networks, the owner lease and the
+reaper. Up to B03 this module was inert and a test pinned that; B11 replaced
+the pin with wiring tests (reconciliation section 25). What that does NOT
+mean: INV-7 and INV-8 are claimed only with their evidence (batch B13), no
+``SandboxCapability`` changes because of this module, and the IPv6 reading
+below is still a precheck, not proof.
 
 What is here
 ------------
@@ -88,13 +88,52 @@ Design decisions the wiring batch must know
   that window; it is for the wiring batch to decide how an interrupt there is
   handled. While a failing log call is being unwound, a concurrent ``reserve``
   can also be refused for the moment the slot is still counted.
+
+B11 additions (the daemon is the arbiter; this module holds the pure parts)
+---------------------------------------------------------------------------
+* Slots are NAMED networks. A sandbox network is named ``slot_network_name(i)``
+  for an ``i`` below the limit, so creating it is an atomic claim on the
+  Docker daemon: a second claimant of the same name is refused by the daemon
+  itself. The count, the reservation and the creation are therefore one daemon
+  operation, shared by every process, container and remote ``DOCKER_HOST``
+  that talks to the same daemon (spec section 10, decision record DR-6). The
+  in-process ``NetworkSlotLimiter`` below stays as a local fast gate and as
+  the record of which handle holds which slot; it is not the source of truth.
+* ``reclaim_unowned`` closes the reservation window that B03 left open: a
+  slot whose owner (a handle id) is neither a live handle nor an in-flight
+  create is returned. Nothing can then keep a slot for good, whatever
+  interrupted ``reserve`` before the caller saw it.
+* ``validate_network_topology`` and ``read_bridge_ipv6_facts`` /
+  ``bridge_ipv6_problem`` are the pure halves of topology validation (TC-08)
+  and of the proposed IPv6 layer 3 (register Q34-3): they judge what
+  ``docker network inspect`` and the host's procfs and sysfs say, and never
+  touch the daemon themselves.
+* ``OwnerLease`` is how a peer process is shown to be dead. Every
+  ``DockerBackend`` instance holds an exclusive ``flock`` on a lease file
+  for as long as it lives; the kernel drops the lock when the process dies,
+  and a reaper that can take the lock has proof that the owner is gone. A
+  missing lease file, or one the reaper cannot see because it lives on
+  another host's filesystem, proves nothing and nothing is reaped. A process
+  id is deliberately not used (reuse, separate pid namespaces).
+* Residual limits stated here so they are not rediscovered: a ``fork`` child
+  that inherits the lease descriptor keeps the owner alive after the parent
+  dies (nothing of that owner is reaped while the child lives: the safe
+  direction); the lease directory must be on a filesystem shared by every
+  controller process that uses the same daemon (a controller on another host
+  is never reaped by this mechanism); the reaper cannot prove a container
+  that carries no owner label (made before B11) dead, so it leaves it.
 """
 from __future__ import annotations
 
+import fcntl
+import ipaddress
 import logging
 import os
+import re
+import stat
+import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Final, Protocol
@@ -102,22 +141,46 @@ from typing import Final, Protocol
 logger = logging.getLogger("ocbrain.sandbox.network")
 
 __all__ = [
+    "LABEL_HANDLE",
+    "LABEL_OWNER",
+    "LABEL_PROBE",
+    "LABEL_SANDBOX",
+    "LABEL_SANDBOX_VALUE",
     "MAX_CONCURRENT_SANDBOX_NETWORKS",
+    "PROBE_NAME_PREFIX",
+    "SANDBOX_BRIDGE_PREFIX",
+    "SLOT_NAME_PREFIX",
+    "STATE_DIR_ENV",
+    "BridgeIpv6Facts",
     "CapacityProbe",
     "Ipv6Decision",
     "Ipv6Sources",
     "Ipv6State",
     "NetworkSlot",
     "NetworkSlotLimiter",
+    "OwnerLease",
     "SandboxIPv6RefusedError",
     "SandboxNetworkCapacityError",
     "SandboxNetworkCapacityProbeError",
     "SandboxNetworkGuardError",
+    "SandboxNetworkLeaseError",
+    "SandboxNetworkTopologyError",
+    "bridge_ipv6_problem",
+    "bridge_name_for_handle",
+    "default_state_dir",
     "effective_limit",
+    "emit_network_event",
     "enforce_ipv6_guard",
     "evaluate_ipv6",
+    "lease_dir_for_daemon",
+    "list_lease_owner_ids",
+    "network_labels",
     "proc_ipv6_sources",
+    "read_bridge_ipv6_facts",
     "resolve_effective_limit",
+    "slot_network_name",
+    "try_take_dead_lease",
+    "validate_network_topology",
 ]
 
 #: The product ceiling for concurrent sandbox networks (ruling OD-5). Measured
@@ -129,6 +192,40 @@ MAX_CONCURRENT_SANDBOX_NETWORKS: Final[int] = 29
 
 _SYSCTL_NET: Final[str] = "/proc/sys/net"
 _IPV6_SCOPES: Final[tuple[str, str]] = ("all", "default")
+
+#: The interface-name prefix of every sandbox bridge. It is the SAME value as
+#: ``OCB_SANDBOX_BRIDGE_PREFIX`` in ``scripts/sandbox/provision_network_isolation.sh``
+#: (the host rules match ``ocbsbx+``); a test compares the two (spec S4, B10's TC-05).
+SANDBOX_BRIDGE_PREFIX: Final[str] = "ocbsbx"
+_LINUX_IFNAME_MAX: Final[int] = 15  # IFNAMSIZ - 1
+_BRIDGE_HEX_CHARS: Final[int] = 8
+
+#: Label on every sandbox network (spec section 4.1: ``ocbrain.sandbox=1``),
+#: and the labels that tie it to a handle and to the controller instance that
+#: made it. The probe's temporary networks carry ``LABEL_PROBE`` and NOT
+#: ``LABEL_SANDBOX``, so no other process counts them as sandbox networks.
+LABEL_SANDBOX: Final[str] = "ocbrain.sandbox"
+LABEL_SANDBOX_VALUE: Final[str] = "1"
+LABEL_HANDLE: Final[str] = "ocbrain.sandbox.handle"
+LABEL_OWNER: Final[str] = "ocbrain.sandbox.owner"
+LABEL_PROBE: Final[str] = "ocbrain.sandbox.probe"
+
+#: Slot networks are named ``ocbrain-sbxnet-NN`` (NN below the limit). The
+#: retired shared network ``ocbrain-sandbox-net`` has a different name and is
+#: never touched (DEC-4: the controller does not delete it without a ruling).
+SLOT_NAME_PREFIX: Final[str] = "ocbrain-sbxnet-"
+PROBE_NAME_PREFIX: Final[str] = "ocbrain-sbxprobe-"
+
+#: Directory that holds the owner leases (default: a private directory under
+#: the system temporary directory). It must be shared by every controller
+#: process that uses the same Docker daemon.
+STATE_DIR_ENV: Final[str] = "OCBRAIN_SANDBOX_STATE_DIR"
+# Patterns are plain strings used with ``re.fullmatch`` / ``re.sub`` (the ``re``
+# module caches them): this module compiles nothing, and a test pins that it
+# runs no generated code.
+_OWNER_ID_PATTERN: Final[str] = r"[0-9a-f]{32}"
+_HANDLE_ID_PATTERN: Final[str] = r"[a-z]+-([0-9a-f]{12})"
+_DAEMON_ID_UNSAFE_PATTERN: Final[str] = r"[^A-Za-z0-9_-]"
 
 
 def _emit(level: int, event: str, **fields: object) -> None:
@@ -142,6 +239,12 @@ def _emit(level: int, event: str, **fields: object) -> None:
         detail,
         extra={"sandbox_network_event": {"event": event, **fields}},
     )
+
+
+def emit_network_event(level: int, event: str, **fields: object) -> None:
+    """The backend's way to write the same structured record as the guards
+    (INV-9): one logger, one record shape, no second mechanism."""
+    _emit(level, event, **fields)
 
 
 def _describe_error(error: BaseException) -> str:
@@ -195,6 +298,26 @@ def _rebuild_capacity_error(
 class SandboxNetworkCapacityProbeError(SandboxNetworkGuardError):
     """The capacity probe raised, or returned something that is not a
     non-negative integer. Fail closed: the ceiling is not assumed instead."""
+
+
+class SandboxNetworkTopologyError(SandboxNetworkGuardError):
+    """A created network does not have the topology of spec section 4.1
+    (TC-08): the sandbox must not start on it. ``problems`` lists each
+    deviation."""
+
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__("sandbox network topology rejected: " + "; ".join(problems))
+        self.problems = list(problems)
+
+    def __reduce__(self) -> tuple[object, ...]:
+        return (type(self), (self.problems,), dict(vars(self)))
+
+
+class SandboxNetworkLeaseError(SandboxNetworkGuardError):
+    """The owner lease could not be established or its directory is not safe
+    to use. Networked sandboxes are refused without one: with no lease no peer
+    can ever prove this controller dead, so its networks could never be
+    reaped."""
 
 
 # --------------------------------------------------------------------
@@ -363,6 +486,41 @@ class NetworkSlotLimiter:
             in_use=in_use,
         )
         return released
+
+    def held_owners(self) -> frozenset[str]:
+        """The owners of the slots currently held (a snapshot)."""
+        with self._lock:
+            return frozenset(slot.owner for slot in self._held)
+
+    def reclaim_unowned(self, live_owners: Collection[str]) -> int:
+        """Return every held slot whose owner is not in ``live_owners``;
+        the number returned.
+
+        This closes B03's reservation window. The owner of a slot is the id
+        of the create that reserved it. A slot whose owner is neither a live
+        handle nor a create still in flight can only be one whose ``reserve``
+        was interrupted before the caller saw it (or one the caller lost
+        track of), so no one will ever release it: it is released here. The
+        caller passes the full set of live owners, taken in the same
+        synchronous step as this call, so an owner that is registered cannot
+        be reclaimed from under its create."""
+        live = frozenset(live_owners)
+        reclaimed: list[NetworkSlot] = []
+        with self._lock:
+            for slot in tuple(self._held):
+                if slot.owner not in live:
+                    self._held.discard(slot)
+                    reclaimed.append(slot)
+            in_use = len(self._held)
+        for slot in reclaimed:
+            _emit(
+                logging.WARNING,
+                "sandbox_network_slot_reclaimed",
+                owner=slot.owner,
+                limit=self._limit,
+                in_use=in_use,
+            )
+        return len(reclaimed)
 
 
 # --------------------------------------------------------------------
@@ -539,3 +697,401 @@ def enforce_ipv6_guard(sources: Ipv6Sources) -> Ipv6Decision:
         raise SandboxIPv6RefusedError(decision)
     _emit(logging.DEBUG, "sandbox_network_ipv6_ok", state=decision.state.value, reason=decision.reason)
     return decision
+
+
+# --------------------------------------------------------------------
+# Names, labels and topology (spec section 4.1, TC-08)
+# --------------------------------------------------------------------
+
+
+def slot_network_name(index: int) -> str:
+    """The Docker network name of slot ``index`` (``0`` to ``29 - 1``).
+    Creating a network under this name is the atomic claim on the slot."""
+    if isinstance(index, bool) or not isinstance(index, int):
+        raise TypeError(f"slot index must be an int, got {index!r}")
+    if not 0 <= index < MAX_CONCURRENT_SANDBOX_NETWORKS:
+        raise ValueError(
+            f"slot index must be between 0 and {MAX_CONCURRENT_SANDBOX_NETWORKS - 1}, got {index}"
+        )
+    return f"{SLOT_NAME_PREFIX}{index:02d}"
+
+
+def bridge_name_for_handle(handle_id: str) -> str:
+    """``ocbsbx`` plus the first 8 hex characters of the handle id (spec
+    section 4.1): 14 characters, inside the 15-character interface-name
+    limit. A handle id that does not carry a 12-digit hex part is refused."""
+    match = re.fullmatch(_HANDLE_ID_PATTERN, handle_id)
+    if match is None:
+        raise ValueError(f"handle id {handle_id!r} is not of the form '<name>-<12 hex digits>'")
+    name = SANDBOX_BRIDGE_PREFIX + match.group(1)[:_BRIDGE_HEX_CHARS]
+    if len(name) > _LINUX_IFNAME_MAX:  # pragma: no cover - constants above make this impossible
+        raise ValueError(f"bridge name {name!r} exceeds {_LINUX_IFNAME_MAX} characters")
+    return name
+
+
+def network_labels(*, handle_id: str, owner_id: str) -> dict[str, str]:
+    """The labels of a sandbox network (spec section 4.1 plus the owner
+    label of decision record DR-6)."""
+    return {
+        LABEL_SANDBOX: LABEL_SANDBOX_VALUE,
+        LABEL_HANDLE: handle_id,
+        LABEL_OWNER: owner_id,
+    }
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def validate_network_topology(
+    inspected: object,
+    *,
+    network_name: str,
+    bridge_name: str,
+    labels: Mapping[str, str],
+) -> str:
+    """Judge one element of ``docker network inspect`` against spec section
+    4.1 and return the network's IPv4 gateway address, or raise
+    ``SandboxNetworkTopologyError`` naming every deviation (TC-08, F21).
+
+    Required: bridge driver; ``Internal`` true; ``EnableIPv6`` false (a key
+    that is missing or of another type is a failure, never a pass); ICC off;
+    the explicit bridge name; the labels; an IPAM configuration made only of
+    IPv4 subnets, with a gateway inside one of them; and no container
+    attached yet. This is a judgement of what the daemon reports, so it is
+    evidence about the daemon's configuration, not about packet behavior."""
+    if not isinstance(inspected, dict):
+        raise SandboxNetworkTopologyError(["the inspect output is not a JSON object"])
+    problems: list[str] = []
+
+    if inspected.get("Name") != network_name:
+        problems.append(f"name is {inspected.get('Name')!r}, expected {network_name!r}")
+    if inspected.get("Driver") != "bridge":
+        problems.append(f"driver is {inspected.get('Driver')!r}, expected 'bridge'")
+    if inspected.get("Internal") is not True:
+        problems.append(f"Internal is {inspected.get('Internal')!r}, expected true")
+    if inspected.get("EnableIPv6") is not False:
+        problems.append(f"EnableIPv6 is {inspected.get('EnableIPv6')!r}, expected false")
+
+    options = inspected.get("Options")
+    if not isinstance(options, dict):
+        problems.append("Options is missing")
+        options = {}
+    if options.get("com.docker.network.bridge.enable_icc") != "false":
+        problems.append(
+            f"enable_icc is {options.get('com.docker.network.bridge.enable_icc')!r}, expected 'false'"
+        )
+    if options.get("com.docker.network.bridge.name") != bridge_name:
+        problems.append(
+            f"bridge name is {options.get('com.docker.network.bridge.name')!r}, expected {bridge_name!r}"
+        )
+
+    found_labels = inspected.get("Labels")
+    if not isinstance(found_labels, dict):
+        problems.append("Labels is missing")
+        found_labels = {}
+    for key, value in labels.items():
+        if found_labels.get(key) != value:
+            problems.append(f"label {key} is {found_labels.get(key)!r}, expected {value!r}")
+
+    containers = inspected.get("Containers")
+    if containers:
+        problems.append("the new network already has containers attached")
+
+    gateway = _ipv4_gateway(inspected.get("IPAM"), problems)
+    if problems:
+        raise SandboxNetworkTopologyError(problems)
+    assert gateway is not None  # no problems recorded means the gateway was found
+    return gateway
+
+
+def _ipv4_gateway(ipam: object, problems: list[str]) -> str | None:
+    if not isinstance(ipam, dict):
+        problems.append("IPAM is missing")
+        return None
+    config = ipam.get("Config")
+    if not isinstance(config, list) or not config:
+        problems.append("IPAM has no configuration")
+        return None
+    gateway: str | None = None
+    for entry in config:
+        subnet_text = _text(entry.get("Subnet")) if isinstance(entry, dict) else None
+        if subnet_text is None:
+            problems.append("an IPAM entry has no subnet")
+            continue
+        try:
+            subnet = ipaddress.ip_network(subnet_text, strict=False)
+        except ValueError:
+            problems.append(f"an IPAM subnet {subnet_text!r} is not an address range")
+            continue
+        if subnet.version != 4:
+            problems.append(f"IPAM carries a non-IPv4 subnet {subnet_text!r}")
+            continue
+        gateway_text = _text(entry.get("Gateway"))
+        if gateway_text is None:
+            continue
+        try:
+            candidate = ipaddress.ip_address(gateway_text)
+        except ValueError:
+            problems.append(f"an IPAM gateway {gateway_text!r} is not an address")
+            continue
+        if candidate not in subnet:
+            problems.append(f"gateway {gateway_text} is outside its subnet {subnet_text}")
+        elif gateway is None:
+            gateway = gateway_text
+    if gateway is None and not problems:
+        problems.append("IPAM has no IPv4 gateway")
+    return gateway
+
+
+# --------------------------------------------------------------------
+# The bridge's own IPv6 state (register Q34-3, layer 3)
+# --------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BridgeIpv6Facts:
+    """What the controller's own namespace says about one sandbox bridge.
+
+    ``visible``: the interface exists in this process's network namespace
+    (it must: the proxy binds the bridge's gateway address from here).
+    ``procfs_readable``: ``/proc/sys/net`` can be read at all.
+    ``ipv6_stack``: ``/proc/sys/net/ipv6`` exists. ``disable_ipv6``: the text
+    of ``conf/<bridge>/disable_ipv6``, or ``None`` when there is no IPv6
+    stack to read it from. ``error``: a read failure, which is a refusal."""
+
+    visible: bool
+    procfs_readable: bool
+    ipv6_stack: bool
+    disable_ipv6: str | None
+    error: str | None = None
+
+
+def read_bridge_ipv6_facts(
+    bridge_name: str,
+    *,
+    sys_class_net: str = "/sys/class/net",
+    sysctl_net: str = _SYSCTL_NET,
+) -> BridgeIpv6Facts:
+    """Synchronous reads of sysfs and procfs (use ``asyncio.to_thread`` from
+    async code). The two roots are parameters so tests can use a fake tree."""
+    visible = os.path.lexists(os.path.join(sys_class_net, bridge_name))
+    procfs_readable = os.path.isdir(sysctl_net)
+    ipv6_dir = os.path.join(sysctl_net, "ipv6")
+    ipv6_stack = procfs_readable and os.path.isdir(ipv6_dir)
+    disable: str | None = None
+    error: str | None = None
+    if visible and ipv6_stack:
+        try:
+            with open(os.path.join(ipv6_dir, "conf", bridge_name, "disable_ipv6"), encoding="ascii") as fh:
+                disable = fh.read().strip()
+        except OSError as exc:
+            error = _describe_error(exc)
+    return BridgeIpv6Facts(visible, procfs_readable, ipv6_stack, disable, error)
+
+
+def bridge_ipv6_problem(facts: BridgeIpv6Facts) -> str | None:
+    """The reason to refuse a sandbox bridge on IPv6 grounds, or ``None``.
+
+    Refused: a bridge this process cannot see (the controller is not in the
+    namespace the daemon builds bridges in, so neither the proxy nor any rule
+    can work); an unreadable procfs; a bridge whose own ``disable_ipv6`` is
+    not exactly ``1`` where the kernel has an IPv6 stack. Where there is no
+    IPv6 stack there is nothing to read and nothing to refuse. This is one
+    layer, not proof: it says what the host stack does with this bridge, not
+    that no IPv6 frame can reach a host service (register Q34-3)."""
+    if not facts.visible:
+        return "the bridge is not visible in the controller's network namespace"
+    if not facts.procfs_readable:
+        return "the net sysctl directory is not readable, so the bridge's IPv6 state is unknown"
+    if not facts.ipv6_stack:
+        return None
+    if facts.error is not None:
+        return f"the bridge's disable_ipv6 could not be read ({facts.error})"
+    if facts.disable_ipv6 != "1":
+        return f"the bridge's own disable_ipv6 is {facts.disable_ipv6!r}, expected '1'"
+    return None
+
+
+# --------------------------------------------------------------------
+# Owner lease (decision record DR-6, register Q34-4)
+# --------------------------------------------------------------------
+
+
+def default_state_dir() -> str:
+    """Where the owner leases live, in this order: ``$OCBRAIN_SANDBOX_STATE_DIR``;
+    ``$XDG_STATE_HOME/ocbrain/sandbox``; ``~/.local/state/ocbrain/sandbox``; and
+    only if the user has no usable home directory, a per-user directory under
+    the system temporary directory.
+
+    The temporary directory is the last resort, not the default, because of
+    what a lease is for. Docker keeps its networks across a host reboot, while
+    a temporary directory is typically emptied by it: the leases of every
+    controller that was running would be gone, the networks they owned would
+    have no owner on record, and the reaper never removes a network whose
+    owner it cannot show dead. Each such network would hold a capacity slot
+    for good. A lease file that survives the reboot, its lock long since
+    released by the kernel, is exactly the proof of death the reaper needs
+    (found by running the tests in a VM that had been killed mid-run, section
+    25.5 of the reconciliation document)."""
+    configured = os.environ.get(STATE_DIR_ENV)
+    if configured:
+        return configured
+    xdg = os.environ.get("XDG_STATE_HOME")
+    if xdg and os.path.isabs(xdg):
+        return os.path.join(xdg, "ocbrain", "sandbox")
+    home = os.path.expanduser("~")
+    if os.path.isabs(home) and os.path.isdir(home):
+        return os.path.join(home, ".local", "state", "ocbrain", "sandbox")
+    euid = getattr(os, "geteuid", lambda: 0)()
+    return os.path.join(tempfile.gettempdir(), f"ocbrain-sandbox-state-{euid}")
+
+
+def _ensure_private_dir(path: str) -> None:
+    """Create ``path`` (mode 0700) if needed and refuse it unless it is a real
+    directory, owned by this user, that nobody else can write to. A symlink
+    or a world-writable directory would let another local user plant or hold
+    a lease."""
+    try:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+        info = os.lstat(path)
+    except OSError as exc:
+        raise SandboxNetworkLeaseError(f"lease directory {path!r} is not usable ({_describe_error(exc)})") from exc
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        raise SandboxNetworkLeaseError(f"lease directory {path!r} is not a plain directory")
+    euid = getattr(os, "geteuid", lambda: info.st_uid)()
+    if info.st_uid != euid:
+        raise SandboxNetworkLeaseError(f"lease directory {path!r} is owned by uid {info.st_uid}, not by this user")
+    if info.st_mode & 0o022:
+        raise SandboxNetworkLeaseError(f"lease directory {path!r} is writable by others (mode {info.st_mode & 0o777:o})")
+
+
+def lease_dir_for_daemon(state_dir: str, daemon_id: str) -> str:
+    """The directory of one Docker daemon's leases, created if needed. The
+    lease namespace is keyed on the daemon's own id, so two daemons on one
+    host never share leases."""
+    safe = re.sub(_DAEMON_ID_UNSAFE_PATTERN, "_", daemon_id)[:64]
+    if not safe.strip("_"):
+        raise SandboxNetworkLeaseError(f"the Docker daemon id {daemon_id!r} cannot name a lease directory")
+    _ensure_private_dir(state_dir)
+    path = os.path.join(state_dir, safe)
+    _ensure_private_dir(path)
+    return path
+
+
+class OwnerLease:
+    """An exclusive ``flock`` on this owner's lease file, held until
+    ``release`` or the end of the process. Never copy or share the file
+    descriptor with a child process: while any holder lives, the owner counts
+    as alive."""
+
+    def __init__(self, path: str, fd: int, owner_id: str) -> None:
+        self.path = path
+        self.owner_id = owner_id
+        self._fd: int | None = fd
+        self._lock = threading.Lock()
+
+    @classmethod
+    def acquire(cls, *, lease_dir: str, owner_id: str) -> OwnerLease:
+        """Take the lock first, then publish the file already locked.
+
+        The lease is created under a private temporary name, locked, and only
+        then given its real name with ``link`` (which, like ``O_EXCL``, refuses
+        a lease that already exists). A peer's reaper lists real names only, so
+        it can never find a lease file that nobody holds yet: the window in
+        which a freshly created, still unlocked file looked like a dead owner's
+        (and could be removed under the owner, leaving it locking a file that
+        no longer has a name) does not exist."""
+        if re.fullmatch(_OWNER_ID_PATTERN, owner_id) is None:
+            raise SandboxNetworkLeaseError(f"owner id {owner_id!r} is not 32 lowercase hex digits")
+        path = os.path.join(lease_dir, owner_id + ".lease")
+        staging = os.path.join(lease_dir, f"{owner_id}.lease.{os.getpid()}.tmp")
+        try:
+            fd = os.open(staging, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        except OSError as exc:
+            raise SandboxNetworkLeaseError(f"cannot create the lease {path!r} ({_describe_error(exc)})") from exc
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                # Informational only: liveness is the lock, never this text.
+                os.write(fd, f"{owner_id} pid={os.getpid()}\n".encode("ascii"))
+                os.link(staging, path)
+            except FileExistsError as exc:
+                os.close(fd)
+                raise SandboxNetworkLeaseError(f"the lease {path!r} already exists") from exc
+            except OSError as exc:
+                os.close(fd)
+                raise SandboxNetworkLeaseError(f"cannot lock and publish the lease {path!r} ({_describe_error(exc)})") from exc
+        finally:
+            _unlink_quietly(staging)
+        return cls(path, fd, owner_id)
+
+    @property
+    def held(self) -> bool:
+        with self._lock:
+            return self._fd is not None
+
+    def release(self) -> None:
+        """Drop the lock and remove the file (idempotent). From this moment a
+        peer's reaper sees this owner as dead."""
+        with self._lock:
+            fd, self._fd = self._fd, None
+        if fd is None:
+            return
+        _unlink_quietly(self.path)
+        try:
+            os.close(fd)
+        except OSError:  # pragma: no cover - nothing left to do for a descriptor that will not close
+            pass
+
+    def __del__(self) -> None:
+        try:
+            fd = self._fd
+            if fd is not None:
+                self._fd = None
+                os.close(fd)
+        except Exception:  # noqa: BLE001 - never raise from a finaliser
+            pass
+
+
+def _unlink_quietly(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def list_lease_owner_ids(lease_dir: str) -> list[str]:
+    """The owner ids that have a lease file in ``lease_dir`` (sorted). Names
+    that are not ``<32 hex>.lease`` are ignored, so a lease still being
+    published under its temporary name is never listed. A directory that
+    cannot be listed is a ``SandboxNetworkLeaseError``, not an empty answer."""
+    try:
+        names = os.listdir(lease_dir)
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        raise SandboxNetworkLeaseError(f"cannot list the lease directory {lease_dir!r} ({_describe_error(exc)})") from exc
+    owners = [n[: -len(".lease")] for n in names if n.endswith(".lease")]
+    return sorted(o for o in owners if re.fullmatch(_OWNER_ID_PATTERN, o) is not None)
+
+
+def try_take_dead_lease(lease_dir: str, owner_id: str) -> int | None:
+    """Try to take the lock of ``owner_id``'s lease. A file descriptor means
+    the lock was free, so the owner is dead (the kernel releases a lock when
+    its holder dies): the caller reaps, then ``os.close``s the descriptor and
+    removes the file. ``None`` means the owner is alive, or the file is gone,
+    or anything else that does not prove it dead."""
+    if re.fullmatch(_OWNER_ID_PATTERN, owner_id) is None:
+        return None
+    path = os.path.join(lease_dir, owner_id + ".lease")
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd

@@ -45,20 +45,32 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import socket
 import tempfile
 import subprocess
 import threading
+import time
 import uuid
 
 import pytest
 
 from core.sandbox.admission import check_admission
+from core.sandbox.backends import docker_backend as _docker_backend_module
 from core.sandbox.backends._net_proxy import AllowlistProxy
+from core.sandbox.backends._sandbox_network import (
+    BridgeIpv6Facts,
+    Ipv6Sources,
+    OwnerLease,
+    lease_dir_for_daemon,
+    validate_network_topology,
+)
 from core.sandbox.backends.docker_backend import (
     _SANDBOX_NETWORK_NAME,
     DockerBackend,
+    DockerBackendCapacityError,
     DockerBackendError,
+    DockerBackendIPv6RefusedError,
     _build_container_env,
     _build_create_args,
 )
@@ -82,6 +94,55 @@ def _docker_available() -> bool:
 _needs_docker = pytest.mark.skipif(
     not _docker_available(), reason="requires a reachable Docker daemon"
 )
+
+
+# B11: every networked create() now runs the section 8-10 guards first
+# (IPv6, capacity, topology). The tests that need a networked sandbox for
+# some OTHER property (tunnel, isolation, cleanup...) build their backend
+# through `_networked_backend`, which injects an IPv6-off view of the host,
+# a fixed capacity and a private lease directory, so they do not depend on
+# the IPv6 configuration of whichever machine runs them and do not spend
+# minutes probing the daemon's address pools once per test. The guards
+# themselves are tested against the real procfs, the real probe and the real
+# daemon in the "B11" section at the end of this file, never through this
+# helper.
+_STATE_DIR_HOLDER: list[str] = []
+
+
+def _test_state_dir() -> str:
+    if not _STATE_DIR_HOLDER:
+        import atexit
+
+        path = tempfile.mkdtemp(prefix="ocbrain-test-sbxstate-")
+        atexit.register(shutil.rmtree, path, True)
+        _STATE_DIR_HOLDER.append(path)
+    return _STATE_DIR_HOLDER[0]
+
+
+_OFF_SOURCES = Ipv6Sources(
+    sysctl_net_present=lambda: True,
+    ipv6_dir_present=lambda: False,
+    read_disable_ipv6=lambda scope: "1",
+)
+
+
+def _no_ipv6_bridge_facts(bridge: str) -> BridgeIpv6Facts:
+    return BridgeIpv6Facts(visible=True, procfs_readable=True, ipv6_stack=False, disable_ipv6=None)
+
+
+async def _fixed_capacity() -> int:
+    return 16
+
+
+def _networked_backend(image_ref: str, **overrides: object) -> DockerBackend:
+    kwargs: dict[str, object] = dict(
+        ipv6_sources=_OFF_SOURCES,
+        capacity_probe=_fixed_capacity,
+        state_dir=_test_state_dir(),
+        bridge_facts=_no_ipv6_bridge_facts,
+    )
+    kwargs.update(overrides)
+    return DockerBackend(image_ref=image_ref, **kwargs)  # type: ignore[arg-type]
 
 _COMMON_ARGS = dict(
     container_name="t",
@@ -344,7 +405,7 @@ def test_a1_net_namespace_alone_is_fine():
 @pytest.fixture
 def backend():
     image = os.environ.get("OCBRAIN_SANDBOX_DOCKER_IMAGE", "alpine:3")
-    return DockerBackend(image_ref=image)
+    return _networked_backend(image)
 
 
 @_needs_docker
@@ -614,7 +675,9 @@ async def test_a2_uts_namespace_container_hostname_is_independent_of_host(backen
 # runs in a network namespace of its own, different from the host's and
 # from every other sandbox running at the same time. It is NOT evidence
 # that a sandbox is isolated from the host or from its siblings: sandboxes
-# with allowed_hosts share ONE bridge network, reach the host's gateway and
+# with allowed_hosts shared ONE bridge network when this gate was written
+# (B11 gave each its own; per-sandbox egress is still not demonstrated:
+# B12/B13), reach the host's gateway and
 # can use each other's proxies (DEBT-039, DEBT-040), and the B01 contract
 # suite (test_network_isolation_contract.py) stays red for exactly that.
 # Passing this gate re-earns NET_NAMESPACE alone; it does not resurrect
@@ -742,7 +805,7 @@ async def test_tc16_every_concurrent_sandbox_has_a_network_namespace_of_its_own(
     host = _host_netns_identities()
     assert host, "harness: no host network namespace identity is readable from this process"
     # Two sandboxes without network (`--network none`) and two with
-    # allowed_hosts (the shared bridge network): the claim must hold for both
+    # allowed_hosts (each on a network of its own since B11): the claim must hold for both
     # shapes, and among all four at once. The names never resolve and are
     # never dialed (hermetic); the proxy each networked sandbox starts only
     # listens on the gateway.
@@ -925,8 +988,9 @@ async def test_a9_af_vsock_socketcall_bypass_is_mitigated_by_the_container_deny_
 
 # ======================================================================
 # C2 — the network gate's real bypass paths, against the actual
-# isolated network _ensure_sandbox_network() builds (an --internal
-# Docker network, ICC disabled), not the "bridge" placeholder.
+# isolated network create() builds for each networked sandbox (B11: an
+# --internal Docker network of its own, ICC disabled), not the "bridge"
+# placeholder.
 #
 # Hermetic by design (ruling of October 8 2026; master specification,
 # "Hermeticity rule"): a test that needs an upstream starts a
@@ -942,7 +1006,7 @@ async def test_a9_af_vsock_socketcall_bypass_is_mitigated_by_the_container_deny_
 @pytest.fixture
 def net_backend():
     image = os.environ.get("OCBRAIN_SANDBOX_DOCKER_IMAGE", "alpine:3")
-    return DockerBackend(image_ref=image)
+    return _networked_backend(image)
 
 
 class _RecordingUpstream:
@@ -1121,16 +1185,17 @@ async def test_c2_docker_gateway_has_no_route_to_the_internet(net_backend, tmp_p
     # gateway (nothing listening there) fails the same way a real
     # internet destination would, not by falling through to some
     # forwarding path.
-    from core.sandbox.backends.docker_backend import _ensure_sandbox_network
-
-    gateway_ip = await _ensure_sandbox_network()
+    # The gateway is the host part of the sandbox's own HTTPS_PROXY (the
+    # proxy binds the gateway of THIS sandbox's network, B11), so the probe
+    # reads it from its environment instead of from a shared network.
     policy = SandboxPolicy(workspace_dir=str(tmp_path), allowed_hosts=("example.com",), timeout_sec=15)
-    request = SandboxRequest(command=("python3", "-c", f"""
-import socket
+    request = SandboxRequest(command=("python3", "-c", """
+import os, socket, urllib.parse
+gateway_ip = urllib.parse.urlsplit(os.environ['HTTPS_PROXY']).hostname
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 s.settimeout(3)
 try:
-    s.connect(('{gateway_ip}', 65432))
+    s.connect((gateway_ip, 65432))
     print('unexpected: connected')
 except OSError as e:
     print('correctly refused:', e)
@@ -1146,9 +1211,9 @@ except OSError as e:
 @_needs_docker
 @pytest.mark.asyncio
 async def test_c2_sibling_sandbox_container_is_unreachable(net_backend, tmp_path):
-    # "another reachable container acting as a bridge" -- two sandboxes
-    # on the shared internal network must not be able to reach each
-    # other directly (enable_icc=false on _ensure_sandbox_network()).
+    # "another reachable container acting as a bridge" -- two sandboxes,
+    # each on an internal network of its own (B11, enable_icc=false), must
+    # not be able to reach each other directly.
     policy_a = SandboxPolicy(workspace_dir=str(tmp_path / "a"), allowed_hosts=("example.com",), timeout_sec=15)
     policy_b = SandboxPolicy(workspace_dir=str(tmp_path / "b"), allowed_hosts=("example.com",), timeout_sec=15)
     listener_req = SandboxRequest(command=("python3", "-c", """
@@ -1176,7 +1241,7 @@ except socket.timeout:
     )
     listener_ip = insp.stdout.strip()
 
-    other_backend = DockerBackend(image_ref=net_backend._image_ref)
+    other_backend = _networked_backend(net_backend._image_ref)
     connector_req = SandboxRequest(command=("python3", "-c", f"""
 import socket
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -1434,12 +1499,10 @@ print(json.dumps(results))
 # evidence about daemon behavior. Every injecting test asserts the
 # injection actually fired (`.hits`), so it cannot pass vacuously.
 #
-# NOT asserted here: the lifecycle of the shared network OBJECT itself
-# (persist vs remove). The frozen documents are silent, and the
-# cross-sandbox finding in reconciliation §17 makes that a question for
-# the network-redesign workstream, not something to settle by test now.
-# What IS asserted: no sandbox ENDPOINT on that network outlives its
-# container.
+# B11 settled what this section used to leave open: a networked sandbox's
+# network is its own and is removed with it (spec section 10, DEC-4). What
+# is asserted here is that NO per-sandbox network (label ocbrain.sandbox=1)
+# and no container outlives a failed or finished sandbox.
 # ======================================================================
 
 
@@ -1515,13 +1578,14 @@ def _any_docker(argv):
     return bool(argv) and argv[0] == "docker"
 
 
-def _shared_network_endpoints() -> set:
+def _sandbox_network_names() -> set:
+    """Every per-sandbox network the daemon holds (B11: label
+    `ocbrain.sandbox=1`, which only sandbox networks carry)."""
     r = subprocess.run(
-        ["docker", "network", "inspect", _SANDBOX_NETWORK_NAME, "--format",
-         "{{range $id, $c := .Containers}}{{$id}} {{end}}"],
-        capture_output=True, text=True,
+        ["docker", "network", "ls", "--filter", "label=ocbrain.sandbox=1", "--format", "{{.Name}}"],
+        capture_output=True, text=True, check=True,
     )
-    return set(r.stdout.split()) if r.returncode == 0 else set()
+    return set(r.stdout.split())
 
 
 def _d10_snapshot() -> dict:
@@ -1531,7 +1595,7 @@ def _d10_snapshot() -> dict:
     )
     return {
         "containers": set(ps.stdout.split()),
-        "shared_network_endpoints": _shared_network_endpoints(),
+        "sandbox_networks": _sandbox_network_names(),
         "artifact_tmpdirs": set(glob.glob(os.path.join(tempfile.gettempdir(), "ocbrain-docker-artifacts-*"))),
     }
 
@@ -1545,7 +1609,7 @@ def _assert_nothing_leaked(before: dict) -> None:
 @pytest.fixture
 def d10_backend():
     image = os.environ.get("OCBRAIN_SANDBOX_DOCKER_IMAGE", "alpine:3")
-    return DockerBackend(image_ref=image)
+    return _networked_backend(image)
 
 
 @pytest.fixture
@@ -1665,8 +1729,8 @@ async def test_d10_pre_existing_workspace_is_not_deleted_by_a_failed_create(d10_
 async def test_d10_network_setup_failure_leaves_nothing(d10_backend, started_proxies, monkeypatch, tmp_path):
     before = _d10_snapshot()
     request = _d10_request(tmp_path, ("true",))
-    # Every `docker network ...` call fails, so this fails whether or not
-    # the shared network already exists.
+    # Every `docker network ...` call fails, so the sandbox's own network
+    # cannot be claimed and create() must unwind with nothing left.
     inj = _DockerFailureInjector(monkeypatch, _docker_cmd("network"), "nonzero_exit")
     with pytest.raises(DockerBackendError):
         await d10_backend.create(request)
@@ -1926,7 +1990,7 @@ async def test_a3_image_like_env_cannot_change_what_runs(tmp_path):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("networked", [False, True])
 async def test_a6_runtime_inspect_shows_no_privilege_or_host_sharing(tmp_path, networked):
-    backend = DockerBackend(image_ref=_closeout_image())
+    backend = _networked_backend(_closeout_image())
     policy = SandboxPolicy(workspace_dir=str(tmp_path / "ws"), allowed_hosts=("example.com",) if networked else ())
     handle = await backend.create(SandboxRequest(command=("true",), policy=policy))
     try:
@@ -2697,3 +2761,1770 @@ async def test_d11_a_destroy_that_fails_before_any_run_does_not_mislabel_a_later
         assert result.termination_reason == TerminationReason.COMPLETED
     finally:
         await conc_backend.destroy(handle)
+
+
+# ======================================================================
+# B11 -- per-sandbox network lifecycle (master specification sections 4.1,
+# 8, 9, 10 and 14; TC-08 to TC-11, TC-13, TC-14).
+#
+# Two tiers, as everywhere in this file.
+#
+#   (1) A FAKE DAEMON. `_FakeDaemon` replaces the docker CLI at the same
+#       boundary the D10 injector uses (`asyncio.create_subprocess_exec`)
+#       with an in-memory model of exactly the commands the backend sends:
+#       info, inspect (image digest), network ls/create/inspect/rm, create,
+#       ps, rm. It needs no Docker, so these tests run everywhere, in the
+#       hosted CI too. HONESTY NOTE, as for D10: a test on the fake proves
+#       THIS BACKEND'S LOGIC (the order of steps, what it gives back, what it
+#       retains, what the reaper may touch). It is no evidence about what a
+#       real daemon does; that is what tier 2 is for. The fake refuses what
+#       the real daemon refuses and that the backend relies on: a duplicate
+#       network name, a network with an attached container, an exhausted
+#       address pool.
+#
+#   (2) A REAL DAEMON (`@_needs_docker`): the topology the daemon really
+#       builds, the capacity probe against its real address pools, real
+#       concurrent create/destroy, a real controller process killed with
+#       SIGKILL and reaped by a peer, and TC-14 against the real procfs.
+#
+# The lease holder processes in the reaper tests are real processes killed
+# with a real SIGKILL: the proof of death the reaper uses is the kernel
+# releasing a lock, and a mock of that would test nothing.
+# ======================================================================
+
+import hashlib  # noqa: E402  (kept next to the harness that uses it)
+
+_REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
+_SBX_LABEL = "ocbrain.sandbox"
+_SLOT_PREFIX = "ocbrain-sbxnet-"
+
+
+class _FakeProc:
+    def __init__(self, code: int = 0, out: str = "", err: str = "") -> None:
+        self.returncode = code
+        self._out = out.encode()
+        self._err = err.encode()
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        return self._out, self._err
+
+    async def wait(self) -> int:
+        return self.returncode
+
+    def kill(self) -> None:
+        pass
+
+
+def _split_label(spec: str) -> tuple[str, str | None]:
+    key, sep, value = spec.partition("=")
+    return key, (value if sep else None)
+
+
+class _FakeDaemon:
+    """In-memory model of the docker CLI commands DockerBackend sends. Replaces
+    `asyncio.create_subprocess_exec` for every `docker ...` call (anything else
+    is passed through), and yields to the event loop on each call so concurrent
+    tasks really interleave."""
+
+    DIGEST = "example/image@sha256:" + "a" * 64
+
+    def __init__(self, monkeypatch, *, pool_limit: int | None = None, daemon_id: str = "FAKE:DAEMON:ID") -> None:
+        self.daemon_id = daemon_id
+        self.pool_limit = pool_limit  # None: unlimited; else the most networks the daemon will hold
+        self.networks: dict[str, dict] = {}
+        self.containers: dict[str, dict] = {}
+        self.calls: list[tuple[str, ...]] = []
+        self.refuse_network_rm = False
+        self.inspect_mutator = None  # callable(element) applied to `network inspect` output only
+        self.after_name_listing = None  # callable() run once after a bare `network ls --format {{.Name}}`
+        self.peak_sandbox_networks = 0
+        self._serial = 0
+        real_exec = asyncio.create_subprocess_exec
+
+        async def fake_exec(*argv, **kwargs):
+            if not argv or argv[0] != "docker":
+                return await real_exec(*argv, **kwargs)
+            await asyncio.sleep(0)
+            self.calls.append(tuple(argv[1:]))
+            return self._dispatch(list(argv[1:]))
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+
+    # -- model helpers ------------------------------------------------
+
+    def _next(self) -> int:
+        self._serial += 1
+        return self._serial
+
+    def _ident(self, kind: str, name: str, serial: int) -> str:
+        return hashlib.sha256(f"{kind}:{name}:{serial}".encode()).hexdigest()
+
+    def add_network(self, name: str, labels: dict[str, str] | None = None, options: dict[str, str] | None = None,
+                    internal: bool = True, ipv6: bool = False, driver: str = "bridge") -> str:
+        serial = self._next()
+        subnet = f"172.{20 + serial // 250}.{serial % 250}"
+        self.networks[name] = {
+            "Name": name,
+            "Id": self._ident("net", name, serial),
+            "Driver": driver,
+            "Internal": internal,
+            "EnableIPv6": ipv6,
+            "Options": dict(options or {}),
+            "Labels": dict(labels or {}),
+            "IPAM": {"Config": [{"Subnet": f"{subnet}.0/24", "Gateway": f"{subnet}.1"}]},
+            "Containers": {},
+        }
+        self.peak_sandbox_networks = max(self.peak_sandbox_networks, len(self.sandbox_networks()))
+        return name
+
+    def add_container(self, name: str, labels: dict[str, str] | None = None, network: str = "none") -> str:
+        serial = self._next()
+        cid = self._ident("ctr", name, serial)
+        self.containers[cid] = {"id": cid, "name": name, "labels": dict(labels or {}), "network": network}
+        return cid
+
+    def sandbox_networks(self) -> set[str]:
+        return {n for n, rec in self.networks.items() if rec["Labels"].get(_SBX_LABEL) == "1"}
+
+    def probe_networks(self) -> set[str]:
+        return {n for n, rec in self.networks.items() if "ocbrain.sandbox.probe" in rec["Labels"]}
+
+    def container_names(self) -> set[str]:
+        return {rec["name"] for rec in self.containers.values()}
+
+    def calls_matching(self, *prefix: str) -> list[tuple[str, ...]]:
+        return [c for c in self.calls if c[: len(prefix)] == prefix]
+
+    # -- the CLI ------------------------------------------------------
+
+    def _dispatch(self, argv: list[str]) -> _FakeProc:
+        head = argv[0] if argv else ""
+        if head == "info":
+            return _FakeProc(out=self.daemon_id + "\n")
+        if head == "inspect":
+            if "{{index .RepoDigests 0}}" in argv:
+                return _FakeProc(out=self.DIGEST + "\n")
+            return _FakeProc(1, "", "fake daemon: container inspect is not modelled")
+        if head == "network":
+            return self._network(argv[1:])
+        if head == "create":
+            return self._create_container(argv[1:])
+        if head == "ps":
+            return self._ps(argv[1:])
+        if head == "rm":
+            return self._rm_container(argv[1:])
+        return _FakeProc(1, "", f"fake daemon: unsupported command {argv!r}")
+
+    def _matches(self, labels: dict[str, str], filters: list[str]) -> bool:
+        for spec in filters:
+            key, value = _split_label(spec)
+            if key not in labels or (value is not None and labels[key] != value):
+                return False
+        return True
+
+    def _network(self, a: list[str]) -> _FakeProc:
+        verb = a[0] if a else ""
+        rest = a[1:]
+        if verb == "ls":
+            return self._network_ls(rest)
+        if verb == "create":
+            return self._network_create(rest)
+        if verb == "inspect":
+            rec = self.networks.get(rest[-1])
+            if rec is None:
+                return _FakeProc(1, "", f"Error response from daemon: network {rest[-1]} not found")
+            element = json.loads(json.dumps(rec))
+            if self.inspect_mutator is not None:
+                self.inspect_mutator(element)
+            return _FakeProc(out=json.dumps([element]))
+        if verb == "rm":
+            return self._network_rm(rest[-1])
+        return _FakeProc(1, "", f"fake daemon: unsupported network command {a!r}")
+
+    def _network_ls(self, a: list[str]) -> _FakeProc:
+        quiet = "-q" in a
+        filters: list[str] = []
+        fmt = None
+        i = 0
+        while i < len(a):
+            if a[i] == "--filter":
+                kind, _, spec = a[i + 1].partition("=")
+                assert kind == "label", a[i + 1]
+                filters.append(spec)
+                i += 2
+            elif a[i] == "--format":
+                fmt = a[i + 1]
+                i += 2
+            else:
+                i += 1
+        chosen = [rec for rec in self.networks.values() if self._matches(rec["Labels"], filters)]
+        if quiet:
+            return _FakeProc(out="".join(rec["Id"] + "\n" for rec in chosen))
+        if fmt == "{{.Name}}":
+            proc = _FakeProc(out="".join(rec["Name"] + "\n" for rec in chosen))
+            if not filters and self.after_name_listing is not None:
+                hook, self.after_name_listing = self.after_name_listing, None
+                hook()
+            return proc
+        if fmt is not None and fmt.startswith("{{.Name}} {{.Label"):
+            return _FakeProc(out="".join(f'{rec["Name"]} {rec["Labels"].get("ocbrain.sandbox.owner", "")}\n' for rec in chosen))
+        return _FakeProc(1, "", f"fake daemon: unsupported network ls {a!r}")
+
+    def _network_create(self, a: list[str]) -> _FakeProc:
+        driver, internal, ipv6 = "bridge", False, False
+        options: dict[str, str] = {}
+        labels: dict[str, str] = {}
+        name = None
+        i = 0
+        while i < len(a):
+            x = a[i]
+            if x == "--driver":
+                driver = a[i + 1]
+                i += 2
+            elif x == "--internal":
+                internal = True
+                i += 1
+            elif x == "--ipv6=false":
+                ipv6 = False
+                i += 1
+            elif x == "-o":
+                k, _, v = a[i + 1].partition("=")
+                options[k] = v
+                i += 2
+            elif x == "--label":
+                k, _, v = a[i + 1].partition("=")
+                labels[k] = v
+                i += 2
+            elif x.startswith("-"):
+                return _FakeProc(1, "", f"fake daemon: unsupported network create flag {x!r}")
+            else:
+                name = x
+                i += 1
+        if name is None:
+            return _FakeProc(1, "", "fake daemon: network create without a name")
+        if name in self.networks:
+            return _FakeProc(1, "", f"Error response from daemon: network with name {name} already exists")
+        if self.pool_limit is not None and len(self.networks) >= self.pool_limit:
+            return _FakeProc(
+                1, "", "Error response from daemon: all predefined address pools have been fully subnetted"
+            )
+        self.add_network(name, labels, options, internal, ipv6, driver)
+        return _FakeProc(out=self.networks[name]["Id"] + "\n")
+
+    def _network_rm(self, target: str) -> _FakeProc:
+        if self.refuse_network_rm:
+            return _FakeProc(1, "", "Error response from daemon: simulated: network removal refused")
+        name = next((n for n, rec in self.networks.items() if target in (n, rec["Id"])), None)
+        if name is None:
+            return _FakeProc(1, "", f"Error response from daemon: network {target} not found")
+        if any(c["network"] == name for c in self.containers.values()):
+            return _FakeProc(1, "", f"Error response from daemon: error while removing network: network {name} has active endpoints")
+        del self.networks[name]
+        return _FakeProc(out=target + "\n")
+
+    def _create_container(self, a: list[str]) -> _FakeProc:
+        with_arg = {"--name", "--label", "--network", "--memory", "--pids-limit", "--security-opt", "-v", "-w", "-e"}
+        name, network = None, "none"
+        labels: dict[str, str] = {}
+        i = 0
+        while i < len(a):
+            x = a[i]
+            if x in with_arg:
+                value = a[i + 1]
+                if x == "--name":
+                    name = value
+                elif x == "--network":
+                    network = value
+                elif x == "--label":
+                    k, _, v = value.partition("=")
+                    labels[k] = v
+                i += 2
+            elif x.startswith("-"):
+                i += 1
+            else:
+                break
+        if name is None:
+            return _FakeProc(1, "", "fake daemon: container create without a name")
+        if network != "none" and network not in self.networks:
+            return _FakeProc(1, "", f"Error response from daemon: network {network} not found")
+        if any(c["name"] == name for c in self.containers.values()):
+            return _FakeProc(1, "", f"Error response from daemon: Conflict. The container name {name} is already in use")
+        return _FakeProc(out=self.add_container(name, labels, network) + "\n")
+
+    def _ps(self, a: list[str]) -> _FakeProc:
+        filters = [a[i + 1].partition("=")[2] for i, x in enumerate(a) if x == "--filter"]
+        ids = [cid for cid, rec in self.containers.items() if self._matches(rec["labels"], filters)]
+        return _FakeProc(out="".join(i + "\n" for i in ids))
+
+    def _rm_container(self, a: list[str]) -> _FakeProc:
+        target = a[-1]
+        cid = next((i for i, rec in self.containers.items() if target in (i, rec["name"])), None)
+        if cid is None:
+            return _FakeProc(1, "", f"Error: No such container: {target}")
+        del self.containers[cid]
+        return _FakeProc(out=target + "\n")
+
+
+class _StubProxy:
+    """Stands in for AllowlistProxy where the bind address is a fake gateway
+    that no interface carries. Records what the backend asked for."""
+
+
+@pytest.fixture
+def stub_proxies(monkeypatch):
+    made: list = []
+
+    class Stub(_StubProxy):
+        def __init__(self, bind_ip, allowed_hosts):
+            self.bind_ip = bind_ip
+            self.allowed_hosts = allowed_hosts
+            self.running = False
+            made.append(self)
+
+        def start(self, port=0):
+            self.running = True
+            return 43128
+
+        def stop(self):
+            self.running = False
+
+    monkeypatch.setattr(_docker_backend_module, "AllowlistProxy", Stub)
+    return made
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    return _FakeDaemon(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def _no_removal_retry_sleep(monkeypatch):
+    # Bounded retries are tested for what they decide, not for how long they wait.
+    monkeypatch.setattr(_docker_backend_module, "_NETWORK_REMOVE_RETRY_SEC", 0.0)
+
+
+def _fake_backend(tmp_path, *, probe=8, state_name="state", **overrides) -> DockerBackend:
+    """A backend wired like production except for the injection points: IPv6
+    off, a fixed capacity (`probe=None` uses the real probe), a lease
+    directory under `tmp_path`."""
+
+    async def fixed() -> int:
+        return probe
+
+    kwargs: dict[str, object] = dict(
+        ipv6_sources=_OFF_SOURCES,
+        capacity_probe=fixed if probe is not None else None,
+        state_dir=str(tmp_path / state_name),
+        bridge_facts=_no_ipv6_bridge_facts,
+    )
+    kwargs.update(overrides)
+    return DockerBackend(image_ref="example/image:tag", **kwargs)  # type: ignore[arg-type]
+
+
+def _b11_request(tmp_path, name="ws", *, networked=True, command=("true",)) -> SandboxRequest:
+    return SandboxRequest(
+        command=command,
+        policy=SandboxPolicy(
+            workspace_dir=str(tmp_path / name),
+            allowed_hosts=("example.com",) if networked else (),
+            timeout_sec=20,
+        ),
+    )
+
+
+def _assert_baseline(fake: _FakeDaemon, backend: DockerBackend, proxies: list) -> None:
+    """Nothing of any sandbox is left: no network, no container, no handle, no
+    slot, no running proxy, nothing in flight."""
+    assert fake.sandbox_networks() == set()
+    assert fake.container_names() == set()
+    assert backend._handles == {}
+    assert backend._creating == set()
+    assert backend._stranded == {}
+    if backend._limiter is not None:
+        assert backend._limiter.in_use == 0
+    assert [p.bind_ip for p in proxies if p.running] == []
+
+
+def _lease_dir_of(tmp_path, fake: _FakeDaemon, state_name="state") -> str:
+    return lease_dir_for_daemon(str(tmp_path / state_name), fake.daemon_id)
+
+
+_HOLDER_SCRIPT = (
+    "import sys, time\n"
+    "from core.sandbox.backends._sandbox_network import OwnerLease\n"
+    "lease = OwnerLease.acquire(lease_dir=sys.argv[1], owner_id=sys.argv[2])  # referenced: a dropped lease is released\n"
+    "print('held', flush=True)\n"
+    "time.sleep(300)\n"
+)
+
+
+def _spawn_lease_holder(lease_dir: str, owner: str) -> subprocess.Popen:
+    proc = subprocess.Popen(
+        [sys.executable, "-c", _HOLDER_SCRIPT, lease_dir, owner],
+        stdout=subprocess.PIPE,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(_REPO_ROOT)},
+        cwd=str(_REPO_ROOT),
+    )
+    assert proc.stdout is not None and proc.stdout.readline().strip() == "held"
+    return proc
+
+
+def _kill(proc: subprocess.Popen) -> None:
+    if proc.poll() is None:
+        proc.send_signal(signal.SIGKILL)
+    proc.wait(timeout=30)
+    if proc.stdout is not None:
+        proc.stdout.close()
+
+
+def _owner_labels(owner: str, handle: str = "docker-000000000001") -> dict[str, str]:
+    return {_SBX_LABEL: "1", "ocbrain.sandbox.handle": handle, "ocbrain.sandbox.owner": owner}
+
+
+from core.sandbox.backends import _sandbox_network as _sn  # noqa: E402
+
+
+# ---- the lifecycle of one networked sandbox (spec sections 4.1 and 10) ----
+
+
+@pytest.mark.asyncio
+async def test_b11_a_networked_sandbox_gets_a_network_of_its_own_and_gives_it_back(fake, stub_proxies, tmp_path):
+    backend = _fake_backend(tmp_path)
+    request = _b11_request(tmp_path)
+    handle = await backend.create(request)
+    state = backend._handles[handle.handle_id]
+    name = state.network_name
+    assert name == _SLOT_PREFIX + "00"
+    record = fake.networks[name]
+    # The network is the one section 4.1 describes, as judged by the same
+    # validator the backend uses (an independent call, on the daemon's record).
+    bridge = _sn.bridge_name_for_handle(handle.handle_id)
+    labels = _sn.network_labels(handle_id=handle.handle_id, owner_id=backend._owner_id)
+    gateway = _sn.validate_network_topology(
+        json.loads(json.dumps(record)), network_name=name, bridge_name=bridge, labels=labels
+    )
+    assert record["Options"]["com.docker.network.bridge.name"] == bridge and bridge.startswith("ocbsbx")
+    # The container is attached to it and to nothing else, and carries the owner.
+    (container,) = fake.containers.values()
+    assert container["network"] == name
+    assert container["labels"]["ocbrain.owner"] == backend._owner_id
+    # The proxy listens on THIS network's gateway, and nowhere else.
+    (proxy,) = stub_proxies
+    assert proxy.bind_ip == gateway and proxy.running
+    assert backend._limiter is not None and backend._limiter.in_use == 1
+    # The retired shared network was neither created nor touched.
+    assert _SANDBOX_NETWORK_NAME not in fake.networks
+    assert not any(_SANDBOX_NETWORK_NAME in " ".join(c) for c in fake.calls)
+
+    await backend.destroy(handle)
+    _assert_baseline(fake, backend, stub_proxies)
+    rm_container = next(i for i, c in enumerate(fake.calls) if c[:2] == ("rm", "-f") and c[2] == state.container_name)
+    rm_network = next(i for i, c in enumerate(fake.calls) if c[:2] == ("network", "rm"))
+    assert rm_container < rm_network, "the network was removed before the container that is attached to it"
+    assert not os.path.exists(request.policy.workspace_dir)
+
+
+@pytest.mark.asyncio
+async def test_b11_each_concurrent_sandbox_has_a_different_network_bridge_and_gateway(fake, stub_proxies, tmp_path):
+    backend = _fake_backend(tmp_path)
+    handles = [await backend.create(_b11_request(tmp_path, f"w{i}")) for i in range(3)]
+    states = [backend._handles[h.handle_id] for h in handles]
+    names = [s.network_name for s in states]
+    bridges = [fake.networks[n]["Options"]["com.docker.network.bridge.name"] for n in names]
+    gateways = [p.bind_ip for p in stub_proxies]
+    for values in (names, bridges, gateways):
+        assert len(set(values)) == 3, values
+    for h in handles:
+        await backend.destroy(h)
+    _assert_baseline(fake, backend, stub_proxies)
+
+
+@pytest.mark.asyncio
+async def test_b11_a_sandbox_without_allowed_hosts_touches_no_network_and_takes_no_lease(fake, stub_proxies, tmp_path):
+    backend = _fake_backend(tmp_path)
+    handle = await backend.create(_b11_request(tmp_path, networked=False))
+    (container,) = fake.containers.values()
+    assert container["network"] == "none"
+    assert not any(c[0] in ("network", "info") for c in fake.calls), fake.calls
+    assert backend._lease is None and backend._limiter is None and stub_proxies == []
+    assert not (tmp_path / "state").exists(), "a sandbox without a network must not create lease state"
+    await backend.destroy(handle)
+    assert fake.container_names() == set()
+
+
+# ---- TC-08: nothing starts on a network that is not the one in section 4.1 ----
+
+
+def _icc_on(e):
+    e["Options"]["com.docker.network.bridge.enable_icc"] = "true"
+
+
+def _other_bridge(e):
+    e["Options"]["com.docker.network.bridge.name"] = "docker0"
+
+
+_TC08_MUTATIONS = {
+    "not-internal": lambda e: e.__setitem__("Internal", False),
+    "ipv6-enabled": lambda e: e.__setitem__("EnableIPv6", True),
+    "ipv6-flag-missing": lambda e: e.pop("EnableIPv6"),
+    "wrong-driver": lambda e: e.__setitem__("Driver", "macvlan"),
+    "icc-on": _icc_on,
+    "other-bridge-name": _other_bridge,
+    "labels-stripped": lambda e: e.__setitem__("Labels", {}),
+    "ipv6-subnet-added": lambda e: e["IPAM"]["Config"].append({"Subnet": "fd00::/64", "Gateway": "fd00::1"}),
+    "containers-attached": lambda e: e.__setitem__("Containers", {"abc": {"Name": "intruder"}}),
+    "ipam-missing": lambda e: e.pop("IPAM"),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("which", sorted(_TC08_MUTATIONS))
+async def test_tc08_a_network_that_does_not_match_the_topology_is_refused_and_removed(fake, stub_proxies, tmp_path, which):
+    backend = _fake_backend(tmp_path)
+    fake.inspect_mutator = _TC08_MUTATIONS[which]
+    request = _b11_request(tmp_path)
+    with pytest.raises(DockerBackendError, match="topology|rejected|not match|expected"):
+        await backend.create(request)
+    assert fake.calls_matching("network", "inspect"), "vacuous: the network was never inspected"
+    assert stub_proxies == [], "a proxy was started on a network that failed validation"
+    assert fake.containers == {}, "a container was created on a network that failed validation"
+    _assert_baseline(fake, backend, stub_proxies)
+    assert not os.path.exists(request.policy.workspace_dir)
+
+
+@pytest.mark.asyncio
+async def test_tc08_a_daemon_that_returns_unreadable_inspect_output_is_refused(fake, stub_proxies, tmp_path, monkeypatch):
+    backend = _fake_backend(tmp_path)
+    real_dispatch = fake._dispatch
+
+    def garbled(argv):
+        if argv[:2] == ["network", "inspect"]:
+            return _FakeProc(out="this is not json")
+        return real_dispatch(argv)
+
+    monkeypatch.setattr(fake, "_dispatch", garbled)
+    with pytest.raises(DockerBackendError, match="unreadable"):
+        await backend.create(_b11_request(tmp_path))
+    _assert_baseline(fake, backend, stub_proxies)
+
+
+# ---- the IPv6 guard through the backend (spec section 9, TC-14) ----
+
+
+def _sources(disable_all: str, disable_default: str, *, ipv6_dir=True) -> Ipv6Sources:
+    values = {"all": disable_all, "default": disable_default}
+    return Ipv6Sources(lambda: True, lambda: ipv6_dir, lambda scope: values[scope])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "sources",
+    [
+        pytest.param(_sources("0", "0"), id="on"),
+        pytest.param(_sources("1", "0"), id="default-on"),
+        pytest.param(_sources("0", "1"), id="all-on"),
+        pytest.param(_sources("", ""), id="unrecognised"),
+        pytest.param(Ipv6Sources(lambda: False, lambda: False, lambda s: "1"), id="procfs-unreadable"),
+    ],
+)
+async def test_tc14_a_host_with_ipv6_on_or_unknown_refuses_a_networked_sandbox_before_creating_anything(
+    fake, stub_proxies, tmp_path, sources
+):
+    backend = _fake_backend(tmp_path, ipv6_sources=sources)
+    with pytest.raises(DockerBackendIPv6RefusedError) as excinfo:
+        await backend.create(_b11_request(tmp_path))
+    assert isinstance(excinfo.value, DockerBackendError)
+    assert not any(c[0] in ("network", "info", "create") for c in fake.calls), fake.calls
+    assert stub_proxies == [] and fake.containers == {} and fake.networks == {}
+    _assert_baseline(fake, backend, stub_proxies)
+    # A sandbox with no network is not affected by IPv6 at all.
+    handle = await backend.create(_b11_request(tmp_path, "plain", networked=False))
+    await backend.destroy(handle)
+
+
+@pytest.mark.asyncio
+async def test_tc14_a_guard_that_itself_fails_refuses_the_sandbox(fake, stub_proxies, tmp_path):
+    def broken() -> bool:
+        raise RuntimeError("procfs exploded")
+
+    backend = _fake_backend(tmp_path, ipv6_sources=Ipv6Sources(broken, lambda: False, lambda s: "1"))
+    with pytest.raises(DockerBackendError):
+        await backend.create(_b11_request(tmp_path))
+    assert fake.networks == {} and stub_proxies == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "facts, error_type",
+    [
+        pytest.param(BridgeIpv6Facts(True, True, True, "0", None), DockerBackendIPv6RefusedError, id="bridge-ipv6-on"),
+        pytest.param(BridgeIpv6Facts(True, True, True, None, "PermissionError: denied"), DockerBackendIPv6RefusedError, id="bridge-unreadable"),
+        pytest.param(BridgeIpv6Facts(False, True, False, None), DockerBackendError, id="bridge-not-visible"),
+        pytest.param(BridgeIpv6Facts(True, False, False, None), DockerBackendError, id="procfs-unreadable"),
+    ],
+)
+async def test_tc14_a_bridge_whose_own_ipv6_state_is_not_off_is_refused_and_removed(
+    fake, stub_proxies, tmp_path, facts, error_type
+):
+    backend = _fake_backend(tmp_path, bridge_facts=lambda bridge: facts)
+    with pytest.raises(error_type):
+        await backend.create(_b11_request(tmp_path))
+    assert fake.calls_matching("network", "create"), "vacuous: the network was never created"
+    assert stub_proxies == []
+    _assert_baseline(fake, backend, stub_proxies)
+
+
+@pytest.mark.asyncio
+async def test_tc14_the_bridge_facts_reader_is_asked_for_the_sandbox_bridge_name(fake, stub_proxies, tmp_path):
+    asked: list[str] = []
+
+    def reader(bridge: str) -> BridgeIpv6Facts:
+        asked.append(bridge)
+        return _no_ipv6_bridge_facts(bridge)
+
+    backend = _fake_backend(tmp_path, bridge_facts=reader)
+    handle = await backend.create(_b11_request(tmp_path))
+    assert asked == [_sn.bridge_name_for_handle(handle.handle_id)]
+    await backend.destroy(handle)
+
+
+@pytest.mark.asyncio
+async def test_tc14_without_injection_the_backend_reads_the_real_procfs(tmp_path):
+    """No daemon needed: the guard alone, with the real sources. The expected
+    answer is computed here, independently, from the same files."""
+    backend = DockerBackend(image_ref="example/image:tag", state_dir=str(tmp_path / "state"))
+    net, ipv6 = "/proc/sys/net", "/proc/sys/net/ipv6"
+    if not os.path.isdir(net):
+        expect_refused = True
+    elif not os.path.isdir(ipv6):
+        expect_refused = False
+    else:
+        values = []
+        for scope in ("all", "default"):
+            try:
+                with open(f"{ipv6}/conf/{scope}/disable_ipv6", encoding="ascii") as fh:
+                    values.append(fh.read().strip())
+            except OSError:
+                values.append("unreadable")
+        expect_refused = values != ["1", "1"]
+    if expect_refused:
+        with pytest.raises(DockerBackendIPv6RefusedError):
+            await backend._enforce_ipv6_guard("docker-000000000000")
+    else:
+        await backend._enforce_ipv6_guard("docker-000000000000")
+
+
+# ---- TC-13: capacity (spec section 8) ----
+
+
+@pytest.mark.asyncio
+async def test_tc13_the_limit_is_the_probe_result_and_a_full_host_refuses_without_creating_anything(fake, stub_proxies, tmp_path):
+    backend = _fake_backend(tmp_path, probe=3)
+    handles = [await backend.create(_b11_request(tmp_path, f"w{i}")) for i in range(3)]
+    assert backend._limiter is not None and backend._limiter.limit == 3
+    before = set(fake.networks)
+    refused = _b11_request(tmp_path, "w3")
+    with pytest.raises(DockerBackendCapacityError) as excinfo:
+        await backend.create(refused)
+    assert isinstance(excinfo.value, DockerBackendError)
+    assert set(fake.networks) == before and len(fake.containers) == 3
+    assert not os.path.exists(refused.policy.workspace_dir)
+    assert backend._creating == set()
+    # Freeing one sandbox frees exactly one slot, and its name is reused.
+    freed = backend._handles[handles[1].handle_id].network_name
+    await backend.destroy(handles[1])
+    again = await backend.create(_b11_request(tmp_path, "w4"))
+    assert backend._handles[again.handle_id].network_name == freed
+    for h in (handles[0], handles[2], again):
+        await backend.destroy(h)
+    _assert_baseline(fake, backend, stub_proxies)
+
+
+@pytest.mark.asyncio
+async def test_tc13_a_host_that_can_hold_no_sandbox_network_refuses_every_networked_sandbox(fake, stub_proxies, tmp_path):
+    backend = _fake_backend(tmp_path, probe=0)
+    with pytest.raises(DockerBackendCapacityError):
+        await backend.create(_b11_request(tmp_path))
+    assert fake.networks == {} and stub_proxies == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", ["many", None, -1, True, 2.5])
+async def test_tc13_a_probe_that_returns_nonsense_is_an_error_never_the_ceiling(fake, stub_proxies, tmp_path, bad):
+    async def probe():
+        return bad
+
+    backend = _fake_backend(tmp_path, capacity_probe=probe)
+    with pytest.raises(DockerBackendError, match="refused"):
+        await backend.create(_b11_request(tmp_path))
+    assert backend._limiter is None and fake.networks == {}
+
+
+@pytest.mark.asyncio
+async def test_tc13_a_probe_that_raises_refuses_and_is_tried_again_by_the_next_create(fake, stub_proxies, tmp_path):
+    attempts = []
+
+    async def probe():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise _sn.SandboxNetworkCapacityProbeError("simulated: the daemon did not answer")
+        return 4
+
+    backend = _fake_backend(tmp_path, capacity_probe=probe)
+    with pytest.raises(DockerBackendError):
+        await backend.create(_b11_request(tmp_path))
+    handle = await backend.create(_b11_request(tmp_path, "second"))  # a failed measurement is not cached
+    assert len(attempts) == 2 and backend._limiter is not None and backend._limiter.limit == 4
+    await backend.destroy(handle)
+
+
+@pytest.mark.asyncio
+async def test_tc13_the_probe_runs_once_per_backend_not_once_per_sandbox(fake, stub_proxies, tmp_path):
+    attempts = []
+
+    async def probe():
+        attempts.append(1)
+        return 4
+
+    backend = _fake_backend(tmp_path, capacity_probe=probe)
+    handles = await asyncio.gather(*(backend.create(_b11_request(tmp_path, f"w{i}")) for i in range(3)))
+    assert len(attempts) == 1
+    for h in handles:
+        await backend.destroy(h)
+
+
+@pytest.mark.asyncio
+async def test_tc13_the_real_probe_measures_the_address_pool_and_leaves_no_trace(fake, stub_proxies, tmp_path):
+    # A daemon whose pool holds 6 networks, one of which is somebody else's.
+    fake.pool_limit = 6
+    fake.add_network("user-network", {}, internal=False)
+    backend = _fake_backend(tmp_path, probe=None)
+    handle = await backend.create(_b11_request(tmp_path))
+    assert backend._limiter is not None and backend._limiter.limit == 5  # 6 minus the user's, none of ours yet
+    assert fake.probe_networks() == set(), "the probe left networks behind"
+    assert "user-network" in fake.networks
+    await backend.destroy(handle)
+
+
+@pytest.mark.asyncio
+async def test_tc13_the_real_probe_is_capped_at_the_ceiling_and_counts_existing_sandbox_networks(fake, stub_proxies, tmp_path):
+    first = _fake_backend(tmp_path, probe=29, state_name="state")
+    held = [await first.create(_b11_request(tmp_path, f"a{i}")) for i in range(2)]
+    second = _fake_backend(tmp_path, probe=None, state_name="state")
+    handle = await second.create(_b11_request(tmp_path, "b0"))
+    # 2 sandbox networks exist, the daemon would create 27 more probes: 29, the ceiling.
+    assert second._limiter is not None and second._limiter.limit == _sn.MAX_CONCURRENT_SANDBOX_NETWORKS == 29
+    assert fake.probe_networks() == set()
+    for h in held:
+        await first.destroy(h)
+    await second.destroy(handle)
+    _assert_baseline(fake, first, stub_proxies)
+    _assert_baseline(fake, second, stub_proxies)
+
+
+@pytest.mark.asyncio
+async def test_tc13_a_probe_that_fails_for_any_reason_but_a_full_pool_is_an_error(fake, stub_proxies, tmp_path, monkeypatch):
+    backend = _fake_backend(tmp_path, probe=None)
+    inj = _DockerFailureInjector(monkeypatch, lambda argv: argv[1:3] == ("network", "create") and any("sbxprobe" in a for a in argv), "nonzero_exit")
+    with pytest.raises(DockerBackendError, match="probe"):
+        await backend.create(_b11_request(tmp_path))
+    assert inj.hits >= 1 and backend._limiter is None
+    assert fake.probe_networks() == set() and fake.sandbox_networks() == set()
+
+
+@pytest.mark.asyncio
+async def test_tc13_probe_networks_that_cannot_be_confirmed_removed_refuse_the_sandbox(fake, stub_proxies, tmp_path):
+    backend = _fake_backend(tmp_path, probe=None)
+    fake.pool_limit = 3
+    fake.refuse_network_rm = True
+    with pytest.raises(DockerBackendError, match="confirmed removed"):
+        await backend.create(_b11_request(tmp_path))
+    assert fake.probe_networks(), "premise: the probe networks are still there"
+    assert fake.sandbox_networks() == set(), "probe networks must never carry the sandbox label (they would be counted as capacity)"
+    assert backend._limiter is None
+
+
+@pytest.mark.asyncio
+async def test_tc13_the_daemons_own_refusal_for_lack_of_address_space_is_a_capacity_refusal(fake, stub_proxies, tmp_path):
+    # The local count says there is room; the daemon has none left.
+    backend = _fake_backend(tmp_path, probe=5)
+    fake.pool_limit = 0
+    with pytest.raises(DockerBackendCapacityError):
+        await backend.create(_b11_request(tmp_path))
+    _assert_baseline(fake, backend, stub_proxies)
+
+
+# ---- the reservation window (B03's open edge, closed here) ----
+
+
+def test_b11_a_slot_reserved_and_never_received_is_reclaimed_once_before_refusing(tmp_path):
+    backend = _fake_backend(tmp_path)
+    limiter = _sn.NetworkSlotLimiter(1)
+    limiter.reserve("docker-ghost")  # reserved by a create that was cancelled before it received the slot
+    slot = backend._reserve_slot(limiter, "docker-new")
+    assert limiter.held_owners() == {"docker-new"} and slot.owner == "docker-new"
+
+
+def test_b11_a_slot_whose_create_is_still_in_flight_is_never_reclaimed(tmp_path):
+    backend = _fake_backend(tmp_path)
+    limiter = _sn.NetworkSlotLimiter(1)
+    limiter.reserve("docker-busy")
+    backend._creating.add("docker-busy")
+    with pytest.raises(DockerBackendCapacityError):
+        backend._reserve_slot(limiter, "docker-new")
+    assert limiter.held_owners() == {"docker-busy"}
+
+
+@pytest.mark.asyncio
+async def test_b11_a_cancelled_create_leaves_no_slot_behind(fake, stub_proxies, tmp_path, monkeypatch):
+    backend = _fake_backend(tmp_path, probe=1)
+    # Hold create() at the inspection of its network, which exists by then.
+    inj = _DockerFailureInjector(monkeypatch, _docker_cmd("network", "inspect"), "slow", delay=30.0)
+    task = asyncio.ensure_future(backend.create(_b11_request(tmp_path)))
+    for _ in range(5000):
+        await asyncio.sleep(0.001)
+        if inj.hits:
+            break
+    assert inj.hits and fake.sandbox_networks(), "vacuous: create() was not held with its network in place"
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    _assert_baseline(fake, backend, stub_proxies)
+    inj.active = False
+    handle = await backend.create(_b11_request(tmp_path, "after"))  # the single slot is usable again
+    await backend.destroy(handle)
+
+
+async def _hold_create_then_cancel_twice(fake, backend, stub_proxies, tmp_path, monkeypatch, *, rm_delay):
+    """create() is held at the inspection of its network (which exists by then),
+    cancelled once, and cancelled AGAIN while its own cleanup is in the middle
+    of removing that network (`docker network rm` held for `rm_delay`)."""
+    inspect_hold = _DockerFailureInjector(monkeypatch, _docker_cmd("network", "inspect"), "slow", delay=30.0)
+    rm_hold = _DockerFailureInjector(monkeypatch, _docker_cmd("network", "rm"), "slow", delay=rm_delay)
+    task = asyncio.ensure_future(backend.create(_b11_request(tmp_path)))
+    for _ in range(5000):
+        await asyncio.sleep(0.001)
+        if inspect_hold.hits:
+            break
+    assert inspect_hold.hits and fake.sandbox_networks(), "vacuous: create() was not held with its network in place"
+    task.cancel()
+    for _ in range(5000):
+        await asyncio.sleep(0.001)
+        if rm_hold.hits:
+            break
+    assert rm_hold.hits and fake.sandbox_networks(), "vacuous: the cleanup was not in the middle of removing the network"
+    task.cancel()
+    return task
+
+
+@pytest.mark.asyncio
+async def test_b11_a_second_cancel_during_the_cleanup_cannot_leave_the_network_behind(fake, stub_proxies, tmp_path, monkeypatch):
+    backend = _fake_backend(tmp_path, probe=1)
+    task = await _hold_create_then_cancel_twice(fake, backend, stub_proxies, tmp_path, monkeypatch, rm_delay=0.3)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    _assert_baseline(fake, backend, stub_proxies)  # the cleanup ran to the end although it was cancelled again
+    assert backend._detached_unwinds == set()
+    handle = await backend.create(_b11_request(tmp_path, "after"))  # the one slot is free again
+    await backend.destroy(handle)
+
+
+@pytest.mark.asyncio
+async def test_b11_a_cleanup_that_outlasts_the_wait_finishes_in_the_background(fake, stub_proxies, tmp_path, monkeypatch):
+    monkeypatch.setattr(_docker_backend_module, "_UNWIND_WAIT_SEC", 0.2)
+    backend = _fake_backend(tmp_path, probe=1)
+    task = await _hold_create_then_cancel_twice(fake, backend, stub_proxies, tmp_path, monkeypatch, rm_delay=1.0)
+    started = time.monotonic()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert time.monotonic() - started < 0.9, "the caller waited for the whole cleanup although the wait is bounded"
+    assert len(backend._detached_unwinds) == 1, "the unfinished cleanup must be held, not dropped"
+    await asyncio.gather(*backend._detached_unwinds)
+    await asyncio.sleep(0)
+    assert backend._detached_unwinds == set()
+    _assert_baseline(fake, backend, stub_proxies)
+
+
+@pytest.mark.asyncio
+async def test_b11_two_callers_of_the_lease_take_it_once(fake, tmp_path):
+    backend = _fake_backend(tmp_path)
+    first, second = await asyncio.gather(backend._ensure_lease(), backend._ensure_lease())
+    assert first == second and backend._lease is not None and backend._lease.held
+    assert len([n for n in os.listdir(first) if n.endswith(".lease")]) == 1
+
+
+@pytest.mark.asyncio
+async def test_b11_the_reaper_and_the_first_networked_create_do_not_race_for_the_lease(fake, stub_proxies, tmp_path):
+    backend = _fake_backend(tmp_path)
+    report, handle = await asyncio.gather(backend.reap_orphans(), backend.create(_b11_request(tmp_path)))
+    assert report.failures == []
+    await backend.destroy(handle)
+    _assert_baseline(fake, backend, stub_proxies)
+
+
+@pytest.mark.asyncio
+async def test_b11_a_capacity_probe_that_raises_refuses_with_a_backend_error_and_caches_nothing(fake, stub_proxies, tmp_path):
+    async def broken() -> int:
+        raise ValueError("the probe is broken")
+
+    backend = _fake_backend(tmp_path, capacity_probe=broken)
+    with pytest.raises(DockerBackendError, match="capacity probe failed.*ValueError"):
+        await backend.create(_b11_request(tmp_path))
+    assert backend._limiter is None, "a failed measurement must not be cached"
+    _assert_baseline(fake, backend, stub_proxies)
+
+
+@pytest.mark.asyncio
+async def test_b11_a_lease_directory_that_cannot_be_listed_is_a_backend_error(fake, tmp_path, monkeypatch):
+    backend = _fake_backend(tmp_path)
+
+    def unreadable(_directory: str) -> list[str]:
+        raise _sn.SandboxNetworkLeaseError("cannot list the lease directory: PermissionError")
+
+    monkeypatch.setattr(_docker_backend_module, "list_lease_owner_ids", unreadable)
+    with pytest.raises(DockerBackendError, match="could not list the leases"):
+        await backend.reap_orphans()
+
+
+# ---- TC-09: a failure at each step restores the baseline ----
+
+_TC09_STEPS = {
+    "daemon-id": lambda argv: argv[1:2] == ("info",),
+    "list-networks": lambda argv: argv[1:3] == ("network", "ls") and "{{.Name}}" in argv,
+    "network-create": lambda argv: argv[1:3] == ("network", "create"),
+    "network-inspect": lambda argv: argv[1:3] == ("network", "inspect"),
+    "container-create": lambda argv: argv[1:2] == ("create",),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["nonzero_exit", "spawn_error"])
+@pytest.mark.parametrize("step", sorted(_TC09_STEPS))
+async def test_tc09_a_failure_at_any_step_of_create_restores_the_baseline(fake, stub_proxies, tmp_path, monkeypatch, step, mode):
+    backend = _fake_backend(tmp_path)
+    request = _b11_request(tmp_path)
+    inj = _DockerFailureInjector(monkeypatch, _TC09_STEPS[step], mode)
+    with pytest.raises((DockerBackendError, OSError)):
+        await backend.create(request)
+    assert inj.hits >= 1, "vacuous: the injected step never ran"
+    _assert_baseline(fake, backend, stub_proxies)
+    assert not os.path.exists(request.policy.workspace_dir)
+    inj.active = False
+    handle = await backend.create(_b11_request(tmp_path, "after"))  # and the backend is still usable
+    await backend.destroy(handle)
+    _assert_baseline(fake, backend, stub_proxies)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exc_type", [RuntimeError, asyncio.CancelledError])
+@pytest.mark.parametrize("step", ["network-create", "container-create"])
+async def test_tc09_a_failure_after_the_daemon_really_did_the_work_is_still_unwound(
+    fake, stub_proxies, tmp_path, monkeypatch, step, exc_type
+):
+    backend = _fake_backend(tmp_path)
+    request = _b11_request(tmp_path)
+    inj = _DockerFailureInjector(monkeypatch, _TC09_STEPS[step], "fail_after_success", exc_type)
+    with pytest.raises(exc_type):
+        await backend.create(request)
+    assert inj.hits >= 1
+    if step == "network-create":
+        assert fake.calls_matching("network", "create"), "vacuous"
+    _assert_baseline(fake, backend, stub_proxies)
+    assert not os.path.exists(request.policy.workspace_dir)
+
+
+@pytest.mark.asyncio
+async def test_tc09_a_proxy_that_cannot_start_leaves_no_network_behind(fake, stub_proxies, tmp_path, monkeypatch):
+    backend = _fake_backend(tmp_path)
+
+    def cannot_bind(self, port=0):
+        raise OSError(99, "Cannot assign requested address")
+
+    monkeypatch.setattr(_docker_backend_module.AllowlistProxy, "start", cannot_bind)
+    with pytest.raises(OSError):
+        await backend.create(_b11_request(tmp_path))
+    assert fake.containers == {}
+    _assert_baseline(fake, backend, stub_proxies)
+
+
+@pytest.mark.asyncio
+async def test_tc09_a_network_that_cannot_be_confirmed_removed_after_a_failed_create_keeps_its_slot_and_is_retried(
+    fake, stub_proxies, tmp_path, monkeypatch
+):
+    backend = _fake_backend(tmp_path, probe=2)
+    fake.refuse_network_rm = True
+    inj = _DockerFailureInjector(monkeypatch, _TC09_STEPS["container-create"], "nonzero_exit")
+    with pytest.raises(DockerBackendError):
+        await backend.create(_b11_request(tmp_path))
+    assert inj.hits >= 1
+    assert len(fake.sandbox_networks()) == 1, "premise: the network could not be removed"
+    assert len(backend._stranded) == 1, "an unconfirmed removal must be recorded, not forgotten"
+    assert backend._limiter is not None and backend._limiter.in_use == 1, "its slot must stay held"
+    assert [p for p in stub_proxies if p.running] == [] and fake.containers == {}
+    # The failure clears; the next networked create removes it before it takes a slot of its own.
+    inj.active = False
+    fake.refuse_network_rm = False
+    handle = await backend.create(_b11_request(tmp_path, "next"))
+    assert backend._stranded == {}
+    assert len(fake.sandbox_networks()) == 1 and backend._limiter.in_use == 1
+    await backend.destroy(handle)
+    _assert_baseline(fake, backend, stub_proxies)
+
+
+# ---- destroy() (spec section 10, teardown order) ----
+
+
+@pytest.mark.asyncio
+async def test_b11_destroy_retains_the_handle_and_the_slot_until_the_network_removal_is_confirmed(fake, stub_proxies, tmp_path):
+    backend = _fake_backend(tmp_path, probe=2)
+    request = _b11_request(tmp_path)
+    handle = await backend.create(request)
+    fake.refuse_network_rm = True
+    with pytest.raises(DockerBackendError, match="network"):
+        await backend.destroy(handle)
+    assert handle.handle_id in backend._handles, "the handle was dropped before the network was confirmed gone"
+    assert backend._limiter is not None and backend._limiter.in_use == 1, "the slot was released early"
+    assert fake.container_names() == set(), "the container is gone; only the network is left"
+    assert os.path.exists(request.policy.workspace_dir), "the workspace is removed only after everything else is confirmed"
+    assert [p for p in stub_proxies if p.running] == [], "the listener does not wait on the daemon"
+    fake.refuse_network_rm = False
+    await backend.destroy(handle)
+    _assert_baseline(fake, backend, stub_proxies)
+    assert not os.path.exists(request.policy.workspace_dir)
+
+
+@pytest.mark.asyncio
+async def test_tc10_a_double_destroy_removes_once_and_returns_the_slot_once(fake, stub_proxies, tmp_path):
+    backend = _fake_backend(tmp_path, probe=2)
+    handle = await backend.create(_b11_request(tmp_path))
+    await asyncio.gather(backend.destroy(handle), backend.destroy(handle), backend.destroy(handle))
+    await backend.destroy(handle)  # and once more, sequentially
+    _assert_baseline(fake, backend, stub_proxies)
+    assert len(fake.calls_matching("network", "rm")) == 1
+    assert len([c for c in fake.calls if c[:2] == ("rm", "-f")]) == 1
+    # The limit did not open up: it is still 2.
+    held = [await backend.create(_b11_request(tmp_path, f"w{i}")) for i in range(2)]
+    with pytest.raises(DockerBackendCapacityError):
+        await backend.create(_b11_request(tmp_path, "w2"))
+    for h in held:
+        await backend.destroy(h)
+
+
+# ---- TC-10: concurrency ----
+
+
+@pytest.mark.asyncio
+async def test_tc10_ten_concurrent_create_destroy_cycles_leave_nothing(fake, stub_proxies, tmp_path):
+    backend = _fake_backend(tmp_path, probe=16)
+
+    async def cycle(i: int) -> str:
+        handle = await backend.create(_b11_request(tmp_path, f"w{i}"))
+        name = backend._handles[handle.handle_id].network_name
+        await asyncio.sleep(0)
+        await backend.destroy(handle)
+        return name
+
+    for _ in range(3):
+        names = await asyncio.gather(*(cycle(i) for i in range(10)))
+        assert fake.peak_sandbox_networks <= 10
+        assert len(names) == 10
+        _assert_baseline(fake, backend, stub_proxies)
+    assert len(set(p.bind_ip for p in stub_proxies)) >= 10
+
+
+@pytest.mark.asyncio
+async def test_tc10_concurrent_creates_beyond_the_limit_get_exactly_the_limit(fake, stub_proxies, tmp_path):
+    backend = _fake_backend(tmp_path, probe=5)
+    results = await asyncio.gather(
+        *(backend.create(_b11_request(tmp_path, f"w{i}")) for i in range(12)), return_exceptions=True
+    )
+    handles = [r for r in results if isinstance(r, SandboxHandle)]
+    errors = [r for r in results if isinstance(r, BaseException)]
+    assert len(handles) == 5, results
+    assert all(isinstance(e, DockerBackendCapacityError) for e in errors) and len(errors) == 7, errors
+    assert fake.peak_sandbox_networks <= 5
+    assert len(fake.sandbox_networks()) == 5 == backend._limiter.in_use
+    names = {backend._handles[h.handle_id].network_name for h in handles}
+    assert names == {_SLOT_PREFIX + f"{i:02d}" for i in range(5)}
+    await asyncio.gather(*(backend.destroy(h) for h in handles))
+    _assert_baseline(fake, backend, stub_proxies)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("round_", range(6))
+async def test_tc10_destroy_racing_create_at_the_limit_never_overshoots_and_never_leaks(fake, stub_proxies, tmp_path, round_):
+    backend = _fake_backend(tmp_path, probe=2)
+    a = await backend.create(_b11_request(tmp_path, "a"))
+    b = await backend.create(_b11_request(tmp_path, "b"))
+    for _ in range(round_):  # a different alignment of the two tasks each round
+        await asyncio.sleep(0)
+    results = await asyncio.gather(backend.create(_b11_request(tmp_path, "c")), backend.destroy(a), return_exceptions=True)
+    created, destroyed = results
+    assert destroyed is None
+    assert fake.peak_sandbox_networks <= 2
+    assert isinstance(created, (SandboxHandle, DockerBackendCapacityError)), created
+    assert len(fake.sandbox_networks()) == len(backend._handles) == backend._limiter.in_use
+    survivors = [h for h in (b, created) if isinstance(h, SandboxHandle)]
+    for h in survivors:
+        await backend.destroy(h)
+    _assert_baseline(fake, backend, stub_proxies)
+
+
+@pytest.mark.asyncio
+async def test_tc10_two_controllers_on_one_daemon_never_hold_more_than_the_limit_between_them(fake, stub_proxies, tmp_path):
+    a = _fake_backend(tmp_path, probe=3)
+    b = _fake_backend(tmp_path, probe=3)
+    results = await asyncio.gather(
+        *(be.create(_b11_request(tmp_path, f"w{i}")) for i, be in enumerate([a, b] * 3)), return_exceptions=True
+    )
+    handles = [r for r in results if isinstance(r, SandboxHandle)]
+    errors = [r for r in results if isinstance(r, BaseException)]
+    assert len(handles) == 3 and len(errors) == 3, results
+    assert all(isinstance(e, DockerBackendCapacityError) for e in errors), errors
+    assert fake.peak_sandbox_networks == 3
+    assert len(fake.sandbox_networks()) == 3
+    assert a._limiter.in_use == len(a._handles) and b._limiter.in_use == len(b._handles)
+    for be in (a, b):
+        for hid in list(be._handles):
+            await be.destroy(SandboxHandle(handle_id=hid, request_id="r", backend_name="docker", state=SandboxState.PROVISIONING))
+    _assert_baseline(fake, a, stub_proxies)
+    _assert_baseline(fake, b, stub_proxies)
+
+
+@pytest.mark.asyncio
+async def test_tc10_a_slot_a_peer_claims_an_instant_earlier_is_skipped_not_stolen(fake, stub_proxies, tmp_path):
+    backend = _fake_backend(tmp_path)
+    peer = uuid.uuid4().hex
+    fake.after_name_listing = lambda: fake.add_network(_SLOT_PREFIX + "00", _owner_labels(peer, "docker-00000000beef"))
+    handle = await backend.create(_b11_request(tmp_path))
+    assert backend._handles[handle.handle_id].network_name == _SLOT_PREFIX + "01"
+    created = [c[-1] for c in fake.calls_matching("network", "create")]
+    assert created == [_SLOT_PREFIX + "00", _SLOT_PREFIX + "01"]
+    assert fake.networks[_SLOT_PREFIX + "00"]["Labels"]["ocbrain.sandbox.owner"] == peer, "the peer's network was touched"
+    await backend.destroy(handle)
+    assert _SLOT_PREFIX + "00" in fake.networks
+
+
+# ---- the owner lease fails closed (register Q34-4, decision record DR-6) ----
+
+
+@pytest.mark.asyncio
+async def test_b11_a_lease_directory_that_cannot_be_used_refuses_networked_sandboxes_and_only_those(fake, stub_proxies, tmp_path):
+    not_a_directory = tmp_path / "state-is-a-file"
+    not_a_directory.write_text("x")
+    backend = _fake_backend(tmp_path, state_dir=str(not_a_directory))
+    with pytest.raises(DockerBackendError, match="networked sandboxes refused"):
+        await backend.create(_b11_request(tmp_path))
+    assert fake.networks == {} and fake.containers == {} and stub_proxies == []
+    handle = await backend.create(_b11_request(tmp_path, "plain", networked=False))  # no network, no lease needed
+    await backend.destroy(handle)
+
+
+@pytest.mark.asyncio
+async def test_b11_the_owner_lease_is_held_for_the_life_of_the_backend_and_names_its_daemon(fake, stub_proxies, tmp_path):
+    backend = _fake_backend(tmp_path)
+    handle = await backend.create(_b11_request(tmp_path))
+    lease_dir = _lease_dir_of(tmp_path, fake)
+    assert _sn.list_lease_owner_ids(lease_dir) == [backend._owner_id]
+    assert _sn.try_take_dead_lease(lease_dir, backend._owner_id) is None, "a live owner's lease must not be takeable"
+    await backend.destroy(handle)
+    assert _sn.list_lease_owner_ids(lease_dir) == [backend._owner_id], "the lease outlives individual sandboxes"
+
+
+# ---- TC-11: the reaper (spec section 10) ----
+
+
+def _populate(fake: _FakeDaemon, owner: str, slot: str, handle: str) -> str:
+    network = _SLOT_PREFIX + slot
+    fake.add_network(network, _owner_labels(owner, handle))
+    fake.add_container(f"ocbrain-sandbox-{handle}", {"ocbrain.sandbox": "true", "ocbrain.owner": owner}, network=network)
+    return network
+
+
+@pytest.mark.asyncio
+async def test_tc11_the_reaper_removes_exactly_what_a_dead_controller_left_and_nothing_else(fake, stub_proxies, tmp_path):
+    lease_dir = _lease_dir_of(tmp_path, fake)
+    dead, live, unknown = uuid.uuid4().hex, uuid.uuid4().hex, uuid.uuid4().hex
+    dead_proc = _spawn_lease_holder(lease_dir, dead)
+    live_proc = _spawn_lease_holder(lease_dir, live)
+    try:
+        _kill(dead_proc)  # SIGKILL: no cleanup code ran, the lease FILE remains, its lock is free
+        assert os.path.exists(os.path.join(lease_dir, dead + ".lease"))
+        dead_net = _populate(fake, dead, "05", "docker-00000000dead")
+        fake.add_network(f"ocbrain-sbxprobe-{dead[:8]}-00", {"ocbrain.sandbox.probe": dead})
+        live_net = _populate(fake, live, "06", "docker-00000000live")
+        unknown_net = _populate(fake, unknown, "07", "docker-0000000000nk")
+        fake.add_network(_SANDBOX_NETWORK_NAME, {}, internal=True)  # the retired shared network: unlabeled
+        fake.add_network("some-user-net", {}, internal=False)
+        fake.add_container("user-database", {"com.example.team": "data"})
+
+        backend = _fake_backend(tmp_path)
+        report = await backend.reap_orphans()
+
+        assert report.reaped_owners == [dead]
+        assert (report.removed_containers, report.removed_networks) == (1, 2)
+        assert report.alive_owners == 1 and report.failures == []
+        assert report.unknown_owner_networks == [unknown_net], "an owner with no lease is reported, not reaped"
+        assert set(fake.networks) == {live_net, unknown_net, _SANDBOX_NETWORK_NAME, "some-user-net"}
+        assert fake.container_names() == {"ocbrain-sandbox-docker-00000000live", "ocbrain-sandbox-docker-0000000000nk", "user-database"}
+        assert not os.path.exists(os.path.join(lease_dir, dead + ".lease")), "a reaped owner's lease file is removed"
+        assert os.path.exists(os.path.join(lease_dir, live + ".lease"))
+        # The container went before its network: the fake refuses a network with an endpoint.
+        assert dead_net not in fake.networks
+
+        # The live peer dies; the next pass takes it and still nothing else.
+        _kill(live_proc)
+        second = await backend.reap_orphans()
+        assert second.reaped_owners == [live] and second.alive_owners == 0
+        assert set(fake.networks) == {unknown_net, _SANDBOX_NETWORK_NAME, "some-user-net"}
+        assert fake.container_names() == {"ocbrain-sandbox-docker-0000000000nk", "user-database"}
+    finally:
+        _kill(dead_proc)
+        _kill(live_proc)
+
+
+@pytest.mark.asyncio
+async def test_tc11_the_reaper_runs_before_the_first_networked_sandbox_gets_its_network(fake, stub_proxies, tmp_path):
+    lease_dir = _lease_dir_of(tmp_path, fake)
+    dead = uuid.uuid4().hex
+    _kill(_spawn_lease_holder(lease_dir, dead))
+    leftover = _populate(fake, dead, "00", "docker-00000000dead")
+    backend = _fake_backend(tmp_path)
+    handle = await backend.create(_b11_request(tmp_path))
+    assert backend._handles[handle.handle_id].network_name == leftover, "the dead owner's slot was freed and reused"
+    assert "ocbrain-sandbox-docker-00000000dead" not in fake.container_names()
+    reap = next(i for i, c in enumerate(fake.calls) if c[:2] == ("network", "rm"))
+    claim = next(i for i, c in enumerate(fake.calls) if c[:2] == ("network", "create"))
+    assert reap < claim
+    await backend.destroy(handle)
+
+
+@pytest.mark.asyncio
+async def test_tc11_a_controller_killed_with_a_sandbox_in_flight_is_reaped_by_its_peer(fake, stub_proxies, tmp_path):
+    """The kill, in this process: the dying controller's lock is released the way
+    the kernel releases it (its descriptor closes) and nothing else is cleaned up."""
+    victim = _fake_backend(tmp_path)
+    await victim.create(_b11_request(tmp_path, "v"))
+    victim_net = next(iter(fake.sandbox_networks()))
+    survivor = _fake_backend(tmp_path)
+    mine = await survivor.create(_b11_request(tmp_path, "s"))
+    my_net = survivor._handles[mine.handle_id].network_name
+    assert my_net != victim_net
+
+    assert victim._lease is not None and victim._lease._fd is not None
+    os.close(victim._lease._fd)
+    victim._lease._fd = None
+
+    report = await survivor.reap_orphans()
+    assert report.reaped_owners == [victim._owner_id]
+    assert (report.removed_containers, report.removed_networks) == (1, 1)
+    assert fake.sandbox_networks() == {my_net}
+    assert len(fake.containers) == 1 and next(iter(fake.containers.values()))["labels"]["ocbrain.owner"] == survivor._owner_id
+    again = await survivor.reap_orphans()
+    assert again.reaped_owners == [] and (again.removed_containers, again.removed_networks) == (0, 0)
+    await survivor.destroy(mine)
+
+
+@pytest.mark.asyncio
+async def test_tc11_a_full_host_reaps_a_peer_that_died_after_this_controller_started_and_then_succeeds(fake, stub_proxies, tmp_path):
+    victim = _fake_backend(tmp_path, probe=2)
+    await victim.create(_b11_request(tmp_path, "v"))          # slot 00
+    survivor = _fake_backend(tmp_path, probe=2)
+    kept = await survivor.create(_b11_request(tmp_path, "s1"))  # slot 01: the host is now full
+    assert fake.sandbox_networks() == {_SLOT_PREFIX + "00", _SLOT_PREFIX + "01"}
+    assert victim._lease is not None and victim._lease._fd is not None
+    os.close(victim._lease._fd)
+    victim._lease._fd = None
+    fresh = await survivor.create(_b11_request(tmp_path, "s2"))  # no free name: reap once, then claim
+    assert survivor._handles[fresh.handle_id].network_name == _SLOT_PREFIX + "00"
+    assert not any(rec["labels"].get("ocbrain.owner") == victim._owner_id for rec in fake.containers.values())
+    for h in (kept, fresh):
+        await survivor.destroy(h)
+
+
+@pytest.mark.asyncio
+async def test_tc11_a_host_that_stays_full_after_reaping_is_a_capacity_refusal_that_creates_nothing(fake, stub_proxies, tmp_path):
+    other = _fake_backend(tmp_path, probe=1)
+    await other.create(_b11_request(tmp_path, "o"))
+    mine = _fake_backend(tmp_path, probe=1)
+    with pytest.raises(DockerBackendCapacityError):
+        await mine.create(_b11_request(tmp_path, "m"))
+    assert len(fake.sandbox_networks()) == 1 and len(fake.containers) == 1
+    assert mine._limiter is not None and mine._limiter.in_use == 0 and mine._creating == set()
+
+
+@pytest.mark.asyncio
+async def test_tc11_networks_with_no_lease_are_never_reaped_but_a_refusal_names_them(fake, stub_proxies, tmp_path):
+    """What a host reboot used to do to a temporary lease directory (section
+    25.5): networks of an owner that left no lease hold their slots for good.
+    They must survive the reaper, and the refusal must say why the host that
+    runs nothing is full, so an operator can act."""
+    orphans = [_populate(fake, uuid.uuid4().hex, f"{i:02d}", f"docker-00000000000{i}") for i in range(2)]
+    backend = _fake_backend(tmp_path, probe=2)
+    with pytest.raises(DockerBackendCapacityError) as excinfo:
+        await backend.create(_b11_request(tmp_path))
+    message = str(excinfo.value)
+    assert all(name in message for name in orphans), message
+    assert "docker network rm" in message and "left no lease" in message, message
+    assert set(fake.networks) == set(orphans), "a network whose owner cannot be shown dead was removed"
+    assert len(fake.containers) == 2
+    _assert_baseline_of_own(backend)
+
+
+def _assert_baseline_of_own(backend: DockerBackend) -> None:
+    assert backend._handles == {} and backend._creating == set() and backend._stranded == {}
+    assert backend._limiter is not None and backend._limiter.in_use == 0
+
+
+@pytest.mark.asyncio
+async def test_tc11_a_removal_that_fails_is_reported_keeps_the_lease_and_is_retried_by_the_next_pass(fake, stub_proxies, tmp_path):
+    lease_dir = _lease_dir_of(tmp_path, fake)
+    dead = uuid.uuid4().hex
+    _kill(_spawn_lease_holder(lease_dir, dead))
+    _populate(fake, dead, "03", "docker-00000000dead")
+    backend = _fake_backend(tmp_path)
+    fake.refuse_network_rm = True
+    report = await backend.reap_orphans()  # must not raise
+    assert report.reaped_owners == [] and report.failures and "networks" in report.failures[0]
+    assert os.path.exists(os.path.join(lease_dir, dead + ".lease")), "the proof of death must survive a failed pass"
+    fake.refuse_network_rm = False
+    retry = await backend.reap_orphans()
+    assert retry.reaped_owners == [dead] and retry.failures == []
+    assert fake.networks == {} and fake.containers == {}
+
+
+@pytest.mark.asyncio
+async def test_tc11_a_daemon_that_cannot_be_listed_is_a_failed_pass_not_a_clean_one(fake, stub_proxies, tmp_path, monkeypatch):
+    lease_dir = _lease_dir_of(tmp_path, fake)
+    dead = uuid.uuid4().hex
+    _kill(_spawn_lease_holder(lease_dir, dead))
+    _populate(fake, dead, "03", "docker-00000000dead")
+    backend = _fake_backend(tmp_path)
+    inj = _DockerFailureInjector(monkeypatch, _docker_cmd("ps"), "nonzero_exit")
+    report = await backend.reap_orphans()
+    assert inj.hits >= 1 and report.reaped_owners == [] and report.failures
+    assert fake.container_names() and fake.networks, "nothing may be removed on the strength of a failed listing"
+    assert os.path.exists(os.path.join(lease_dir, dead + ".lease"))
+
+
+@pytest.mark.asyncio
+async def test_tc11_the_reaper_never_touches_this_controllers_own_sandboxes(fake, stub_proxies, tmp_path):
+    backend = _fake_backend(tmp_path)
+    handle = await backend.create(_b11_request(tmp_path))
+    network = backend._handles[handle.handle_id].network_name
+    report = await backend.reap_orphans()
+    assert report.reaped_owners == [] and (report.removed_containers, report.removed_networks) == (0, 0)
+    assert report.alive_owners == 0, "the reaper looked at its own lease as if it were a peer's"
+    assert network in fake.networks and len(fake.containers) == 1
+    await backend.destroy(handle)
+
+
+@pytest.mark.asyncio
+async def test_tc11_a_peer_that_holds_its_lease_is_alive_however_many_networks_it_holds(fake, stub_proxies, tmp_path):
+    lease_dir = _lease_dir_of(tmp_path, fake)
+    peer = uuid.uuid4().hex
+    proc = _spawn_lease_holder(lease_dir, peer)
+    try:
+        for i in range(4):
+            _populate(fake, peer, f"{i:02d}", f"docker-0000000000p{i}")
+        backend = _fake_backend(tmp_path)
+        report = await backend.reap_orphans()
+        assert report.reaped_owners == [] and report.alive_owners == 1
+        assert len(fake.sandbox_networks()) == 4 and len(fake.containers) == 4
+    finally:
+        _kill(proc)
+
+
+# ---- observability (INV-9) ----
+
+
+@pytest.mark.asyncio
+async def test_b11_every_network_decision_leaves_a_structured_record(fake, stub_proxies, tmp_path, caplog):
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    backend = _fake_backend(tmp_path)
+    handle = await backend.create(_b11_request(tmp_path))
+    fake.inspect_mutator = _TC08_MUTATIONS["icc-on"]
+    with pytest.raises(DockerBackendError):
+        await backend.create(_b11_request(tmp_path, "bad"))
+    await backend.destroy(handle)
+    events = [r.sandbox_network_event for r in caplog.records if hasattr(r, "sandbox_network_event")]
+    names = [e["event"] for e in events]
+    for expected in (
+        "sandbox_network_lease_held",
+        "sandbox_network_reaper_pass",
+        "sandbox_network_limiter_ready",
+        "sandbox_network_created",
+        "sandbox_network_topology_ok",
+        "sandbox_network_topology_rejected",
+    ):
+        assert expected in names, (expected, names)
+    created = next(e for e in events if e["event"] == "sandbox_network_created")
+    assert created["handle"] == handle.handle_id and created["owner"] == backend._owner_id
+    assert created["bridge"] == _sn.bridge_name_for_handle(handle.handle_id)
+    rejected = next(e for e in events if e["event"] == "sandbox_network_topology_rejected")
+    assert any("enable_icc" in p for p in rejected["problems"])
+
+
+# ======================================================================
+# B11, tier 2 -- the real daemon.
+# ======================================================================
+
+
+def _docker_json(*args: str):
+    return json.loads(subprocess.run(["docker", *args], capture_output=True, text=True, check=True).stdout)
+
+
+def _network_exists(name: str) -> bool:
+    return subprocess.run(["docker", "network", "inspect", name], capture_output=True).returncode == 0
+
+
+def _networked_request(tmp_path, name="ws", command=("sleep", "30")) -> SandboxRequest:
+    return SandboxRequest(
+        command=command,
+        policy=SandboxPolicy(workspace_dir=str(tmp_path / name), allowed_hosts=("example.com",), timeout_sec=30),
+    )
+
+
+@_needs_docker
+@pytest.mark.asyncio
+async def test_b11_real_a_networked_sandbox_gets_the_network_the_specification_describes(net_backend, tmp_path):
+    retired_before = _network_exists(_SANDBOX_NETWORK_NAME)
+    before = _d10_snapshot()
+    handle = await net_backend.create(_networked_request(tmp_path))
+    try:
+        state = net_backend._handles[handle.handle_id]
+        (element,) = _docker_json("network", "inspect", state.network_name)
+        bridge = _sn.bridge_name_for_handle(handle.handle_id)
+        gateway = validate_network_topology(
+            element,
+            network_name=state.network_name,
+            bridge_name=bridge,
+            labels=_sn.network_labels(handle_id=handle.handle_id, owner_id=net_backend._owner_id),
+        )
+        assert state.network_name.startswith(_SLOT_PREFIX)
+        assert element["Internal"] is True and element["EnableIPv6"] is False
+        assert os.path.lexists(f"/sys/class/net/{bridge}"), "the bridge must be visible to the controller (the proxy binds its gateway)"
+        info = _inspect_container(state.container_id)
+        assert set(info["NetworkSettings"]["Networks"]) == {state.network_name}
+        assert info["HostConfig"]["NetworkMode"] == state.network_name
+        assert info["Config"]["Labels"]["ocbrain.owner"] == net_backend._owner_id
+        assert state.proxy is not None and state.proxy._bind_ip == gateway
+        assert f"HTTPS_PROXY=http://{gateway}:" in " ".join(info["Config"]["Env"])
+    finally:
+        await net_backend.destroy(handle)
+    _assert_nothing_leaked(before)
+    assert _network_exists(_SANDBOX_NETWORK_NAME) == retired_before, "the retired shared network was created or removed"
+
+
+@_needs_docker
+@pytest.mark.asyncio
+async def test_b11_real_two_networked_sandboxes_have_two_networks_and_two_bridges(net_backend, tmp_path):
+    before = _d10_snapshot()
+    handles = [await net_backend.create(_networked_request(tmp_path, f"w{i}")) for i in range(2)]
+    try:
+        states = [net_backend._handles[h.handle_id] for h in handles]
+        assert states[0].network_name != states[1].network_name
+        bridges = [
+            _docker_json("network", "inspect", s.network_name)[0]["Options"]["com.docker.network.bridge.name"] for s in states
+        ]
+        assert bridges[0] != bridges[1]
+        gateways = [s.proxy._bind_ip for s in states]
+        assert gateways[0] != gateways[1]
+    finally:
+        for h in handles:
+            await net_backend.destroy(h)
+    _assert_nothing_leaked(before)
+
+
+@_needs_docker
+@pytest.mark.asyncio
+async def test_tc13_real_the_probe_result_is_what_the_daemon_really_creates(tmp_path):
+    backend = _networked_backend(_closeout_image(), capacity_probe=None)
+    existing = len(_sandbox_network_names())
+    result = await backend._probe_capacity()
+    assert existing <= result <= _sn.MAX_CONCURRENT_SANDBOX_NETWORKS
+    leftover = subprocess.run(
+        ["docker", "network", "ls", "-q", "--filter", "label=ocbrain.sandbox.probe"], capture_output=True, text=True, check=True
+    ).stdout.split()
+    assert leftover == [], f"the probe left networks behind: {leftover}"
+    # The daemon will really create that many more internal networks, all at once ...
+    tag = uuid.uuid4().hex[:10]
+    made: list[str] = []
+    try:
+        for i in range(result - existing):
+            name = f"ocbrain-test-capacity-{tag}-{i:02d}"
+            created = subprocess.run(
+                ["docker", "network", "create", "--internal", "--label", f"ocbrain.test.capacity={tag}", name],
+                capture_output=True, text=True,
+            )
+            assert created.returncode == 0, f"network {i + 1} of {result - existing} was refused: {created.stderr.strip()}"
+            made.append(name)
+    finally:
+        for name in made:
+            subprocess.run(["docker", "network", "rm", name], capture_output=True)
+    left = subprocess.run(
+        ["docker", "network", "ls", "-q", "--filter", f"label=ocbrain.test.capacity={tag}"], capture_output=True, text=True, check=True
+    ).stdout.split()
+    assert left == [], "harness: this test left networks behind"
+    assert len(_sandbox_network_names()) == existing
+
+
+@_needs_docker
+def test_b11_real_the_daemon_refuses_all_but_one_of_many_concurrent_creates_of_one_network_name():
+    """The claim by name (DR-6) rests on this: when many CLI processes create the
+    same network name at once, the daemon makes exactly one and refuses the rest
+    with the message `_is_name_conflict` recognises. A fake daemon cannot show
+    that; only a real one can."""
+    tag = uuid.uuid4().hex[:10]
+    name = f"ocbrain-test-namerace-{tag}"
+    label = f"ocbrain.test.namerace={tag}"
+    attempts = 12
+    barrier = threading.Barrier(attempts)
+    results: list[subprocess.CompletedProcess] = []
+
+    def attempt() -> None:
+        barrier.wait(timeout=60)
+        results.append(
+            subprocess.run(["docker", "network", "create", "--internal", "--label", label, name], capture_output=True, text=True)
+        )
+
+    threads = [threading.Thread(target=attempt) for _ in range(attempts)]
+    try:
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=180)
+        assert len(results) == attempts, "harness: not every attempt finished"
+        made = [r for r in results if r.returncode == 0]
+        refused = [r for r in results if r.returncode != 0]
+        assert len(made) == 1, f"{len(made)} of {attempts} concurrent creates of one name succeeded"
+        assert all(_docker_backend_module._is_name_conflict(r.stderr) for r in refused), [r.stderr.strip() for r in refused]
+        named = subprocess.run(
+            ["docker", "network", "ls", "-q", "--filter", f"label={label}"], capture_output=True, text=True, check=True
+        ).stdout.split()
+        assert len(named) == 1, f"the daemon holds {len(named)} networks named {name}"
+    finally:
+        ids = subprocess.run(
+            ["docker", "network", "ls", "-q", "--filter", f"label={label}"], capture_output=True, text=True
+        ).stdout.split()
+        for network_id in ids:
+            subprocess.run(["docker", "network", "rm", network_id], capture_output=True)
+
+
+@_needs_docker
+@pytest.mark.asyncio
+async def test_tc10_real_two_controllers_racing_for_the_last_slot_never_exceed_it(started_proxies, tmp_path):
+    """Two backends (two owners, one daemon, one lease directory) each believe
+    one slot is free and create at the same moment: exactly one gets it, the
+    other is refused with a capacity error, and the daemon never holds more
+    sandbox networks than the limit."""
+
+    async def one() -> int:
+        return 1
+
+    first = _networked_backend(_closeout_image(), capacity_probe=one)
+    second = _networked_backend(_closeout_image(), capacity_probe=one)
+    before = _d10_snapshot()
+    handles: list[tuple[DockerBackend, object]] = []
+    outcomes = await asyncio.gather(
+        first.create(_d10_request(tmp_path / "a", ("true",))),
+        second.create(_d10_request(tmp_path / "b", ("true",))),
+        return_exceptions=True,
+    )
+    try:
+        for backend, outcome in zip((first, second), outcomes):
+            if not isinstance(outcome, BaseException):
+                handles.append((backend, outcome))
+        refused = [o for o in outcomes if isinstance(o, DockerBackendCapacityError)]
+        unexpected = [o for o in outcomes if isinstance(o, BaseException) and not isinstance(o, DockerBackendCapacityError)]
+        assert unexpected == [], unexpected
+        assert len(handles) == 1 and len(refused) == 1, f"{len(handles)} created, {len(refused)} refused"
+        assert len(_sandbox_network_names() - before["sandbox_networks"]) == 1
+    finally:
+        for backend, handle in handles:
+            await backend.destroy(handle)  # type: ignore[arg-type]
+    _assert_nothing_leaked(before)
+
+
+@_needs_docker
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exc_type", [RuntimeError, asyncio.CancelledError])
+async def test_b11_real_a_failure_after_the_network_really_exists_removes_it(d10_backend, started_proxies, monkeypatch, tmp_path, exc_type):
+    before = _d10_snapshot()
+    request = _d10_request(tmp_path, ("true",))
+    inj = _DockerFailureInjector(monkeypatch, _docker_cmd("network", "create"), "fail_after_success", exc_type)
+    with pytest.raises(exc_type):
+        await d10_backend.create(request)
+    assert inj.hits >= 1
+    assert d10_backend._handles == {} and d10_backend._stranded == {}
+    assert not os.path.exists(request.policy.workspace_dir)
+    _assert_nothing_leaked(before)  # includes sandbox_networks: the really-created network is gone
+
+
+@_needs_docker
+@pytest.mark.asyncio
+async def test_b11_real_a_failure_to_inspect_the_new_network_removes_it(d10_backend, started_proxies, monkeypatch, tmp_path):
+    before = _d10_snapshot()
+    request = _d10_request(tmp_path, ("true",))
+    inj = _DockerFailureInjector(monkeypatch, _docker_cmd("network", "inspect"), "nonzero_exit")
+    with pytest.raises(DockerBackendError):
+        await d10_backend.create(request)
+    assert inj.hits >= 1 and started_proxies == []
+    _assert_nothing_leaked(before)
+
+
+@_needs_docker
+@pytest.mark.asyncio
+async def test_tc10_real_eight_concurrent_create_destroy_cycles_leave_nothing(net_backend, tmp_path):
+    before = _d10_snapshot()
+
+    async def cycle(i: int) -> tuple[str, str]:
+        handle = await net_backend.create(_networked_request(tmp_path, f"w{i}"))
+        state = net_backend._handles[handle.handle_id]
+        seen = (state.network_name, state.proxy._bind_ip)
+        await net_backend.destroy(handle)
+        return seen
+
+    for _ in range(2):
+        seen = await asyncio.gather(*(cycle(i) for i in range(8)))
+        assert len(seen) == 8
+        _assert_nothing_leaked(before)
+        assert net_backend._handles == {} and net_backend._limiter.in_use == 0
+
+
+@_needs_docker
+@pytest.mark.asyncio
+async def test_tc10_real_a_double_destroy_and_a_destroy_racing_a_create(tmp_path):
+    async def two():
+        return 2
+
+    backend = _networked_backend(_closeout_image(), capacity_probe=two)
+    before = _d10_snapshot()
+    a = await backend.create(_networked_request(tmp_path, "a"))
+    await asyncio.gather(backend.destroy(a), backend.destroy(a))
+    await backend.destroy(a)
+    assert backend._limiter.in_use == 0
+    held = [await backend.create(_networked_request(tmp_path, f"h{i}")) for i in range(2)]
+    results = await asyncio.gather(
+        backend.create(_networked_request(tmp_path, "c")), backend.destroy(held[0]), return_exceptions=True
+    )
+    created = results[0]
+    assert isinstance(created, (SandboxHandle, DockerBackendCapacityError)), created
+    assert len(_sandbox_network_names() - before["sandbox_networks"]) == len(backend._handles) == backend._limiter.in_use
+    for h in [held[1], created]:
+        if isinstance(h, SandboxHandle):
+            await backend.destroy(h)
+    _assert_nothing_leaked(before)
+
+
+_CRASHING_CONTROLLER = """
+import asyncio, sys
+from core.sandbox.backends._sandbox_network import BridgeIpv6Facts, Ipv6Sources
+from core.sandbox.backends.docker_backend import DockerBackend
+from core.sandbox.contracts import SandboxPolicy, SandboxRequest
+
+async def probe():
+    return 16
+
+async def main():
+    backend = DockerBackend(
+        image_ref=sys.argv[1],
+        ipv6_sources=Ipv6Sources(lambda: True, lambda: False, lambda scope: "1"),
+        capacity_probe=probe,
+        state_dir=sys.argv[2],
+        bridge_facts=lambda bridge: BridgeIpv6Facts(True, True, False, None),
+    )
+    request = SandboxRequest(
+        command=("sleep", "300"),
+        policy=SandboxPolicy(workspace_dir=sys.argv[3], allowed_hosts=("example.com",)),
+    )
+    handle = await backend.create(request)
+    print("READY", backend._owner_id, handle.handle_id, flush=True)
+    await asyncio.sleep(300)
+
+asyncio.run(main())
+"""
+
+
+@_needs_docker
+@pytest.mark.asyncio
+async def test_tc11_real_a_controller_killed_with_a_sandbox_in_place_is_reaped_by_its_peer(tmp_path):
+    peer = _networked_backend(_closeout_image())
+    before = _d10_snapshot()
+    mine = await peer.create(_networked_request(tmp_path, "mine"))  # the survivor's own sandbox must survive the reaping
+    child = subprocess.Popen(
+        [sys.executable, "-c", _CRASHING_CONTROLLER, _closeout_image(), _test_state_dir(), str(tmp_path / "child-ws")],
+        stdout=subprocess.PIPE, text=True, env={**os.environ, "PYTHONPATH": str(_REPO_ROOT)}, cwd=str(_REPO_ROOT),
+    )
+    try:
+        assert child.stdout is not None
+        line = await asyncio.get_running_loop().run_in_executor(None, child.stdout.readline)
+        parts = line.split()
+        assert parts[:1] == ["READY"], f"the child controller did not come up: {line!r}"
+        child_owner = parts[1]
+        listed = subprocess.run(
+            ["docker", "network", "ls", "--filter", f"label=ocbrain.sandbox.owner={child_owner}", "--format", "{{.Name}}"],
+            capture_output=True, text=True, check=True,
+        ).stdout.split()
+        containers = subprocess.run(
+            ["docker", "ps", "-aq", "--no-trunc", "--filter", f"label=ocbrain.owner={child_owner}"], capture_output=True, text=True, check=True
+        ).stdout.split()
+        assert len(listed) == 1 and len(containers) == 1, "premise: the child holds one network and one container"
+        assert (await peer.reap_orphans()).reaped_owners == [], "the child is alive: nothing may be reaped"
+        child.send_signal(signal.SIGKILL)
+        child.wait(timeout=30)
+        report = await peer.reap_orphans()
+        assert report.reaped_owners == [child_owner]
+        assert (report.removed_containers, report.removed_networks) == (1, 1)
+        assert not _network_exists(listed[0])
+        gone = subprocess.run(
+            ["docker", "ps", "-aq", "--no-trunc", "--filter", f"label=ocbrain.owner={child_owner}"], capture_output=True, text=True, check=True
+        ).stdout.split()
+        assert gone == []
+        assert peer._handles[mine.handle_id].network_name in _sandbox_network_names(), "the survivor's own network was reaped"
+    finally:
+        if child.poll() is None:
+            child.send_signal(signal.SIGKILL)
+        child.wait(timeout=30)
+        if child.stdout is not None:
+            child.stdout.close()
+        await peer.destroy(mine)
+        shutil.rmtree(tmp_path / "child-ws", ignore_errors=True)
+    _assert_nothing_leaked(before)
+
+
+@_needs_docker
+@pytest.mark.asyncio
+async def test_tc14_real_the_backends_own_guards_agree_with_the_hosts_real_ipv6_state(tmp_path):
+    """No IPv6 injection: the real procfs, the real daemon, the real bridge. The
+    expected verdict is computed here, independently, from the host's files; on
+    a host where IPv6 is on the sandbox must be refused, where it is off it must
+    be created and then validated, bridge included."""
+    backend = DockerBackend(
+        image_ref=_closeout_image(), state_dir=_test_state_dir(), capacity_probe=_fixed_capacity
+    )
+    before = _d10_snapshot()
+    ipv6 = "/proc/sys/net/ipv6"
+    if not os.path.isdir("/proc/sys/net"):
+        expect_off = False
+    elif not os.path.isdir(ipv6):
+        expect_off = True
+    else:
+        expect_off = all(
+            pathlib.Path(f"{ipv6}/conf/{s}/disable_ipv6").read_text(encoding="ascii").strip() == "1" for s in ("all", "default")
+        )
+    request = _networked_request(tmp_path)
+    if not expect_off:
+        with pytest.raises(DockerBackendIPv6RefusedError):
+            await backend.create(request)
+    else:
+        handle = await backend.create(request)
+        try:
+            bridge = _sn.bridge_name_for_handle(handle.handle_id)
+            assert _sn.bridge_ipv6_problem(_sn.read_bridge_ipv6_facts(bridge)) is None
+        finally:
+            await backend.destroy(handle)
+    _assert_nothing_leaked(before)

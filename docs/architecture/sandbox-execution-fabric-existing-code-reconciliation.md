@@ -1315,7 +1315,7 @@ The rule text carries no destination, host name or allowlist input (S1) and is k
 - **TC-20 real layer, root only (5 cases):** the same script against the real `nf_tables` `iptables` and `ip6tables` inside a throwaway `unshare --net` namespace. Install twice leaves exactly one pair with the literal lines above; removal restores the `iptables-save` baseline with foreign rules intact; `verify` gives 2 when the rules are absent, 0 when present, 2 with the ACCEPT deleted, 2 with a foreign rule in front and 2 after removal, and `install` on that drifted layout gives 4 and changes nothing; the preflight reports the kernel and tool variant; and the IPv6 rule's install, verify, drift detection and removal against the real `ip6tables`.
 - **Meta (2 cases):** the script is executable POSIX `sh` at the ruled path (and `dash -n` parses it), and the skip reason names every prerequisite of the real layer.
 
-**Deliberate pin.** `test_the_backend_defines_neither_shared_constant_yet` asserts that no module under `core/` mentions `ocbsbx` or `3128`. Spec S4 and TC-05 require the script's constants to equal the backend's, and the backend has none yet. B11, which adds them, makes this test fail and must replace it with the equality assertion; it is not to be deleted.
+**Deliberate pin.** `test_the_backend_defines_neither_shared_constant_yet` asserts that no module under `core/` mentions `ocbsbx` or `3128`. Spec S4 and TC-05 require the script's constants to equal the backend's, and the backend has none yet. B11, which adds them, makes this test fail and must replace it with the equality assertion; it is not to be deleted. *Update, 2026-12-20: B11 did so (§25.3 item 2). The `ocbsbx` half is now the equality test `test_s4_the_backends_bridge_prefix_equals_the_scripts`; the `3128` half remains as `test_the_backend_does_not_define_the_proxy_port_yet` until B12.*
 
 ### 24.2 What this evidence does and does not show
 
@@ -1745,3 +1745,169 @@ def main():
     return 0 if all(x[1] for x in e.RESULTS) else 1
 sys.exit(main())
 ```
+
+## 25. B11: the per-sandbox network lifecycle in `DockerBackend` (December 20 to 21 2026)
+
+Status words follow the project vocabulary. **VERIFIED** means a command was run and its output is recorded in §25.5; **OBSERVED** means seen once, in one environment; **INFERRED** means read from code or derived, not run; **NOT TESTED** means the batch did not look. Authority: the owner's instruction of 2026-12-17 21:34 UTC, "Try install a vm and do the rest", read (as in §24.8) as authorizing the later batches in spec order, each with its own file list, and nothing merged. DR-1 (T-FW) and DG-1(a) are the governing decisions; both are ACCEPTED, neither VERIFIED end to end (that needs B12 and B13). The design choice recorded in §25.2 (**DR-6**) is the implementing session's choice inside B11's scope. It is **PROPOSED** for the owner to confirm; it is not a ruling.
+
+### 25.1 What B11 delivers
+
+Spec §4.1 item 1, §8, §9 and §10, in `DockerBackend`. A networked sandbox (one with `allowed_hosts`) no longer joins the shared `ocbrain-sandbox-net`; it gets a network of its own, which it hands back when it goes. A sandbox without `allowed_hosts` is unchanged (`--network none`, no lease, no daemon call about networks).
+
+**Order of acquisition in `create()`, as built** (the reverse unwinds; each step that fails restores the baseline, TC-09):
+
+| # | Step | Failure result |
+|---|---|---|
+| 1 | Image digest resolved (as before) | as before |
+| 2 | IPv6 guard: host reading must be "off" (spec §9), read through injectable sources | `DockerBackendIPv6RefusedError`, nothing exists |
+| 3 | First networked create of this backend only: owner lease taken; start-up reaper pass; capacity probe, whose result sets the limit | Lease or probe failure: `DockerBackendError`, nothing exists, **a failed measurement is not cached** |
+| 4 | Retry of any stranded network from an earlier failure | a failed retry leaves it stranded, slot held |
+| 5 | Slot reserved in the in-process `NetworkSlotLimiter` (B03); one reclaim of slots whose owner is neither in flight nor registered | `DockerBackendCapacityError`, nothing exists |
+| 6 | **Network claimed under a slot name** `ocbrain-sbxnet-NN` (NN below the limit): `network create --driver bridge --internal --ipv6=false -o com.docker.network.bridge.enable_icc=false -o com.docker.network.bridge.name=ocbsbx<8 hex of the handle> --label …`. The daemon refuses a duplicate name; a refusal is "a peer took it an instant earlier", so the next free name is tried. No free name: one reaper pass, one more scan, then `DockerBackendCapacityError` | `DockerBackendCapacityError`, or `DockerBackendError` for any other daemon error; a network that may exist is removed and the removal confirmed |
+| 7 | `network inspect` and topology validation (TC-08): bridge driver, internal, IPv6 off, ICC off, expected bridge name and labels, IPv4-only IPAM with the gateway inside its subnet, no attached container; then the bridge's own layer-3 IPv6 state read in the controller's namespace (register Q34-3, layer 3) | the network is removed; `DockerBackendError` (or `…IPv6RefusedError`) |
+| 8 | `AllowlistProxy(bind_ip=<this network's gateway>)` started (port as before; B12 fixes it) | network removed, slot released |
+| 9 | Container created with `--network <slot name>` and the label `ocbrain.owner=<owner>` | proxy stopped, network removed, slot released |
+
+**Cleanup cannot be cut short by a second cancel.** The unwind of a failed or cancelled `create()` runs as its own task that the caller waits for (`_run_unwind`): a cancel that arrives while it runs is remembered and raised after the cleanup has finished. The wait is bounded (`_UNWIND_WAIT_SEC`, 60 s); if the daemon hangs, the caller stops waiting, the cleanup carries on in the background and is held in `_detached_unwinds`, and a `sandbox_create_unwind_detached` event is logged. This was found by the independent review of §25.8 (a second cancel during the network's removal used to leave the network, and its name slot, behind).
+
+`destroy()`: container removed and confirmed, proxy stopped, **network removed and confirmed**, workspace removed, handle forgotten, slot released, in that order. If the network's removal cannot be confirmed the handle and the slot are **retained** and `DockerBackendError` is raised; the next `destroy()` of that handle retries. A failed `create()` whose network cannot be confirmed removed is recorded in `_stranded` with its slot held and retried by the next networked `create()`.
+
+`_ensure_sandbox_network()` is gone. The constant `_SANDBOX_NETWORK_NAME` is kept as the retired name: nothing creates, inspects, changes or removes that network (a test pre-creates one and checks that no call names it), which is the "does not delete a pre-existing instance without a ruling" of spec §4.1.
+
+New public surface: `DockerBackendCapacityError` and `DockerBackendIPv6RefusedError` (both `DockerBackendError`), `DockerBackend.reap_orphans() -> ReapReport`, and four constructor keywords (`ipv6_sources`, `capacity_probe`, `state_dir`, `bridge_facts`) that exist so that tests can inject what the host would supply. `_sandbox_network.py` gains the naming and label helpers, `validate_network_topology`, the bridge IPv6 reader, `OwnerLease` and the lease-directory helpers, and `NetworkSlotLimiter.reclaim_unowned`; it stays stdlib-only and issues no docker command.
+
+### 25.2 DR-6 (PROPOSED): how capacity and ownership are shared across controller processes
+
+Spec §8 asks for "a counting limiter"; spec §10 asks for a reaper that removes labeled resources "that no live handle owns". Both are stated as if one process owned the daemon. A host can run several controller processes against one Docker daemon, and B03's limiter is an in-process counter. A counter per process cannot hold the host to 29, and a process cannot know which labeled networks belong to a handle in a peer process. B11 therefore needed a rule that works across processes. Two decisions:
+
+| Question | Chosen | Alternatives and why not |
+|---|---|---|
+| What makes "at most N networks" true across processes? | **The daemon's own refusal of a duplicate name.** A sandbox network is created under one of N fixed names; the first creator wins, atomically, in the daemon. The in-process limiter stays as a fast local gate and as the record of which slot a handle holds, but it is not the source of truth | *Count labeled networks, then create:* check-then-act, two processes both see room. *A host-wide lock file around create:* serialises every create and needs its own stale-lock rule. *Probe on every create:* correct but costs up to 29 network creations per sandbox |
+| What makes "dead owner" provable? | **An exclusive `flock` on a per-owner lease file**, taken when the backend makes its first networked sandbox and held for the life of the process. The kernel releases it when the process dies by any means, SIGKILL included. The reaper takes the lock of another owner's lease: lock free ⇒ provably dead; lock held ⇒ alive; no file ⇒ unknown | *Pid in a label:* pid reuse, and a pid means nothing across pid namespaces. *Heartbeat timestamp:* needs a clock policy and cannot tell a stalled controller from a dead one. *Treat everything unowned as orphaned:* removes a live peer's sandbox |
+
+Residual limits of this rule, all **INFERRED** from the design unless §25.5 says otherwise:
+
+1. A descriptor inherited by a forked child keeps the lock, so a dead owner whose child survives looks alive. This errs on the side of not reaping. (The descriptor is close-on-exec, so a `docker` child started by `subprocess` does not inherit it; a test checks that.)
+2. Controllers must share the lease directory to see each other. The default is per user and persistent (`$OCBRAIN_SANDBOX_STATE_DIR`, then `$XDG_STATE_HOME/ocbrain/sandbox`, then `~/.local/state/ocbrain/sandbox`); controllers of different users on one daemon do not see each other's leases, so each sees the other's networks as "owner unknown" (below). **The default used to be a temporary directory; the VM run of §25.5 showed why that is wrong** (networks outlive a reboot, the leases did not, and the orphaned networks then held capacity slots for good), and it was changed in this batch.
+3. An owner with no lease file is unknown, not dead, and its resources are never removed. They hold their slot names until an operator removes them; the capacity refusal says so and names them (§25.5, test `test_tc11_networks_with_no_lease_are_never_reaped_but_a_refusal_names_them`).
+4. A controller that has only ever created sandboxes without `allowed_hosts` never takes a lease, so the containers it leaves behind after a crash are not reaped. This is unchanged from before B11 (no reaper existed) and is not claimed solved. Containers without the owner label, and networks without the sandbox labels, are never touched.
+5. A rootless or remote daemon whose bridge is not visible in the controller's network namespace fails closed: the bridge read in step 7 finds no interface and the sandbox is refused.
+6. **The capacity probe is not coordinated across processes.** It creates up to `29 - existing` temporary networks, which uses up the daemon's address pool for a moment. Two controllers that start at the same time can each measure roughly half, and each keeps that lower limit until it restarts; a peer that claims a slot during the window gets "no address range left" and is refused. Every one of these errors is on the side of fewer sandboxes, never more (the name claim still holds the cap), so it fails closed; it is not fixed. A cross-process lock around the probe would fix the first half; it is not built because it adds a second coordination primitive to B11 for a start-up race.
+7. **A cancelled `docker network create` may still finish on the daemon** after the cleanup has listed the networks and found none. The network then appears labeled with this live controller's owner and handle, holds its name slot, and is removed only when this controller dies (the reaper then takes it) or by an operator. The local slot is released, so local accounting does not show it; the name claim still does. Not observed, **INFERRED**.
+8. **The lease directory must be on a local filesystem.** `flock` on NFS is emulated per process on some clients, which could make an in-process sibling backend look dead. Not tested. The lease calls (`open`, `flock`, `link`, `unlink`, `listdir`) are synchronous and short; they are not moved to a thread, because a cancelled await in a thread could leave a lease taken and unrecorded.
+9. **Lease publication.** The lease file is created under a staging name, locked, written, and only then linked to its real name, so a peer's reaper never lists a lease that nobody holds yet (a window in which the reaper could remove a brand-new lease from under its owner, leaving the owner locking an unlinked file, was found by the review of §25.8 and closed). A process killed between the link and the removal of the staging name leaves a `*.lease.<pid>.tmp` file, which nothing reads or removes.
+
+Reopen DR-6 if: the owner prefers a single-process rule (then the limiter alone suffices and the lease, the reaper's owner logic and the name claim can go, at the price of a capacity guarantee per process only); a ruling fixes another coordination mechanism; or evidence shows `flock` unavailable on a supported lease directory (NFS home directories are the likely case).
+
+### 25.3 Deviations from the specification's text, and a file-list extension, to confirm
+
+1. **Step order: IPv6 guard before the capacity slot.** Spec §10 lists the slot first. Both refuse before any resource exists, so the outcome is the same; the reason for the swap is that the capacity probe creates and removes temporary networks, and there is no point doing that on a host that will refuse for IPv6 anyway. Reversible by moving one call.
+2. **Two test files outside B11's list were changed.** B11's list is `docker_backend.py`, `_sandbox_network.py`, `test_docker_backend.py`. Two earlier batches left deliberate pins that name B11 as the batch that must replace them: B03's `test_the_guard_module_is_inert…` (the module may not be imported by any backend until the wiring batch) in `test_sandbox_network_guards.py`, and B10's `test_the_backend_defines_neither_shared_constant_yet` in `test_provision_network_isolation.py`. They had to change for B11 to land. The B03 pin became "only `DockerBackend` imports the guard module, and it uses every guard"; the B10 pin became an equality test between the script's `OCB_SANDBOX_BRIDGE_PREFIX` and the backend's `SANDBOX_BRIDGE_PREFIX` (and that only `_sandbox_network.py` carries the literal). The proxy-port half of B10's pin is **kept**: no module under `core/` mentions `3128` yet, and B12 must replace it with the equality test for the port, as B10 said of B11 for the prefix. The same two files also took the B11 unit tests of the pure primitives (`test_sandbox_network_guards.py`).
+3. **Probe networks carry their own label** (`ocbrain.sandbox.probe=<owner>`), never `ocbrain.sandbox=1`, so a leftover probe network is never counted as a sandbox network and is reaped as its owner's.
+4. **The reaper's "no live handle owns it" is read as "no live controller owns it"** (§25.2): a live peer's handles are not this process's.
+5. **Acceptance counts.** Spec B11 says "the existing 88 `DockerBackend` tests". The file collected 97 test items at B10's head; all 97 are still collected, none removed or renamed (the sorted node-id lists were compared), and 102 were added.
+
+### 25.4 Review against B11's acceptance criteria
+
+| Criterion (spec B11) | Where | Status |
+|---|---|---|
+| Network creation with the options of §4.1, labels, naming | step 6; `test_b11_a_networked_sandbox_gets_a_network_of_its_own…`, `test_b11_real_a_networked_sandbox_gets_the_network_the_specification_describes` | IMPLEMENTED; VERIFIED on a fake daemon and, §25.5, on Docker 29.10.1 |
+| Topology validation (TC-08) | step 7; 10 parametrised tampering cases plus unreadable output | VERIFIED on the fake daemon; the validator also accepts the real daemon's output (real-daemon test) |
+| Unwind and `destroy()` extended (TC-09, network steps) | 5 failure points × 2 failure modes, 2 "daemon did the work, then the call failed" cases × 2 steps, proxy-bind failure, unconfirmed removal after a failed create, `destroy` with unconfirmed removal | VERIFIED on the fake daemon; two of them also on the real daemon |
+| Start-up reaper (TC-11) | 9 tests, real `SIGKILL` of a real lease holder; in-process kill; capacity-triggered reap; failure handling; never-touch cases | VERIFIED (fake daemon, real processes); one test with a real controller process and a real daemon, §25.5 |
+| Capacity limiter wired in (TC-13) | 12 tests on the fake daemon; probe against the real daemon, §25.5 | see §25.5 |
+| IPv6 guard wired in (TC-14 integration) | 5 host readings, guard failure, 4 bridge readings, real procfs without injection, real daemon without injection | VERIFIED; the "IPv6 on" and "IPv6 off" branches both observed on a real IPv6-capable kernel, §25.5 |
+| Concurrency (TC-10) | 10 concurrent cycles ×3; 12 creates against limit 5; destroy racing create ×6 alignments; two controllers on one daemon; a peer claiming a slot name between listing and create; 8 concurrent cycles on the real daemon | VERIFIED |
+| Section 10's order and failure table | step table in §25.1 | IMPLEMENTED; the canary rows belong to B12 |
+| "Existing tests still pass; every injecting test still asserts its injection fired" | §25.5; the D10 tests were not changed except for what they measure (per-sandbox networks instead of the shared network's endpoints) | see §25.5 |
+| Mutation checks of the new unwind steps | §25.6 | VERIFIED |
+| Invariants INV-6, INV-7, INV-8 | above | INV-6 and INV-7 VERIFIED to the extent of the tests above; INV-8 VERIFIED for both branches. None of the three is a claim about enforcement (INV-1) |
+
+**Deadlock review** (spec B11 "Risks"): the limiter's lock is a `threading.Lock` held only around O(1) code that calls nothing. The claim scan takes no lock. The backend's `_net_init_lock` is held only across the one-time lease, reaper and probe, and nothing run under it takes a handle lock; `_reaper_lock` is taken only inside it or on its own. The per-handle lock is taken only in `destroy()`, and nothing under it takes either of the other two. There is no cycle. This is an argument from the code (**INFERRED**); the concurrency tests of §25.4 exercise it but cannot prove its absence.
+
+### 25.5 Verification record (OD-6)
+
+All results below are on the code as committed, unless a line says otherwise.
+
+**Session host** (Linux 6.18 guest, uid 0, IPv6 disabled at boot, no Docker daemon):
+
+| Check | Result |
+|---|---|
+| `pytest tests/core/sandbox` with the one A9 vsock infrastructure test deselected | 558 passed, 97 skipped, 4 xfailed, 0 failed |
+| `mypy --strict` on `_sandbox_network.py`, `docker_backend.py`, `test_sandbox_network_guards.py` | no issues |
+| `python3 scripts/check_drift.py` | exit 0 |
+| Test node ids against B10's head | `test_docker_backend.py` 97 → 199 (none removed); `test_sandbox_network_guards.py` 224 → 318 and `test_provision_network_isolation.py` 45 → 46 (one deliberate pin replaced in each, §25.3) |
+
+**Disposable VM** (QEMU TCG, Ubuntu kernel 6.8.0-155, Docker 29.10.1, IPv6 stack present, `python:3.12-slim` stand-in image, IPv6 forced off with `disable_ipv6=1` for the runs below; harness as in §24.9 plus `run-chunks-list.sh`, `job.sh`, `stage_pool.py`). Every stage ended with 0 containers, 0 sandbox networks and 0 probe networks.
+
+| Stage | Selection | Result |
+|---|---|---|
+| a | the B11 real-daemon tests (`b11_real`, `tc10_real`, `tc11_real`, `tc14_real`) | 11 passed |
+| b | TC-13 real probe test | 1 passed |
+| c | the migrated C2, TC-16 and A6 tests | 11 passed |
+| d | the D10 failure and leak tests | 15 passed |
+| n | many concurrent creates of one network name; two controllers racing for the last slot (also inside stage a) | 2 passed |
+| q | the real capacity probe on default address pools | 29 (the ceiling); 3 of 3 checks |
+| p | dockerd with `--default-address-pool base=10.99.0.0/22,size=24` | 11 of 11 checks |
+
+Stage p, in detail: the default bridge takes one of the four `/24`s, so three remain. The daemon's refusal text is `Error response from daemon: all predefined address pools have been fully subnetted`; `_is_pool_exhausted` recognises it, the probe measured 3, three networked sandboxes were created, the fourth was refused with `DockerBackendCapacityError`, and the baseline was restored. The first run of this stage reported 6 failed checks because the harness expected four free subnets and had forgotten the default bridge. The product behaved the same in both runs; only the harness expectation was corrected.
+
+`tc14_real` also passed once with `disable_ipv6` left at 0 (the refusal branch), before the review fixes; the IPv6 guard code has not changed since.
+
+**A finding from the first VM run, fixed here.** A killed VM run left two sandbox networks behind, and their lease directory (under a temporary directory) was gone. The next run saw them as "owner unknown", never reaped them, and they held both of a two-slot limit. The same would happen on a real host after a reboot with the lease directory in `/tmp`, because Docker networks persist and the files would not. `default_state_dir()` is now persistent (§25.2 limit 2), and the capacity refusal names the unknown-owner networks holding slots.
+
+**NOT TESTED:** the hosted CI run of these tests (recorded on the pull request once it exists), a rootless or remote daemon, a lease directory on NFS, the reaper after a real host reboot, and every enforcement property (§25.7).
+
+### 25.6 Checks that the tests can fail
+
+Each mutation was applied to a working copy of `docker_backend.py`, the B11 tests (fake daemon tier) were run, and the file was restored byte-identical (`cmp`). "Killed" means at least one test failed; the table does not claim the failing test is the only one that should fail.
+
+| # | Mutation | Result |
+|---|---|---|
+| M1 | `destroy()` drops the handle although the network removal was not confirmed | killed |
+| M2 | A failed `create()` does not remove its network | killed |
+| M3 | No reaper pass at the first networked create | killed |
+| M4 | The reaper reaps a live peer's resources | killed |
+| M5 | No reclaim of unowned slots (the reservation window stays open) | killed |
+| M6 | Topology never validated | killed |
+| M7 | IPv6 guard not enforced | killed |
+| M8 | A name conflict treated as a failure instead of "try the next slot name" | killed |
+| M9 | The capacity probe leaves its networks behind | killed |
+| M10 | The reaper removes networks before containers | **not a valid mutation**: the mutated code still removed the networks after the containers, so behaviour did not change and the suite passed. Replaced by M10b |
+| M10b | The reaper never removes containers | killed |
+| M11 | A stranded network is forgotten instead of retried | killed |
+| M12 | `destroy()` removes the network before the container | killed |
+| M13 | The reaper treats its own lease as a peer's | **survived at first**; the own-sandboxes reaper test did not check that no owner was reported alive. `assert report.alive_owners == 0` was added and the mutation was killed on re-run |
+| M14 | The lease object is dropped (the lock is released at once) | killed |
+
+M10 and M13 are recorded because a mutation that does not change behaviour, and a mutation the suite first missed, are both information about the table. The M10b and M13 re-runs are the ones counted. The table was run before the persistent-state-directory change (§25.5) and the review fixes (§25.8) and was not repeated in full; the review fixes have their own mutations, N1 to N5, all killed.
+
+### 25.7 What B11 did not do
+
+- **No rule was installed anywhere except inside the disposable VM**, and none of B11's code depends on one. B11's tests make no isolation claim: they check what is created, validated, removed and refused. Whether a sandbox on one of these networks can reach the host, a neighbour, or the Internet is TC-01 to TC-04 and the canary (B12, B13), and is **NOT TESTED** for B11. `scripts/sandbox/provision_network_isolation.sh` was not edited; its header still says "NOT YET RUN" for a Docker host, which understates §24.8 but overclaims nothing.
+- **No proxy port is fixed** (B12) and the proxy still binds an ephemeral port, now on the per-sandbox gateway. **No canary** (B12). **No capability claims** (B21). `NETWORK_ALLOWLIST` stays withdrawn.
+- **No jail, capability or seccomp review.** The sandbox's own filesystem jail and syscall filter are outside B11 and are **NOT TESTED** here, and no escape probe was written or run.
+- **Containers of a controller that never made a networked sandbox are not reaped** (limit 4 of §25.2). **Networks whose owner left no lease are never removed** (limit 3); they hold their slot until an operator removes them, and the refusal message says which.
+- **The retired `ocbrain-sandbox-net` is not removed.** A deployment that still has it keeps it; removing it is a separate act that needs a ruling.
+- **The IPv6 firewall layer is not adopted** (DR-5, owner's decision). B11's IPv6 handling is the guard of spec §9 and the bridge reading, which refuse; they do not enforce.
+- **Nothing was merged.** The branch is stacked on B10's (PR #151), which is itself unmerged.
+
+### 25.8 Independent review of the diff (2026-12-21)
+
+A second model session read both production files in full, read-only, with no shell (it could not run the tests, mypy or `git diff`, and could not tell new lines from old). It was given the specification pointer and the design choices to check, not my conclusions. Its report is evidence for what a reader finds, not evidence that the code is right. Each finding was checked against the code before anything was changed:
+
+| # | Finding | Checked | Disposition |
+|---|---|---|---|
+| 1 | The cleanup of a failed `create()` is a plain await; a second cancel during the network's removal leaves the network and its name slot | Confirmed in `create()` / `_abort_create` | **Fixed** (`_run_unwind`, §25.1); tests `test_b11_a_second_cancel_during_the_cleanup_cannot_leave_the_network_behind` and `…_a_cleanup_that_outlasts_the_wait_finishes_in_the_background`; mutation N1 killed |
+| 2 | The probe interferes across processes and can cache a low limit | Confirmed by reading | **Not fixed**; recorded as limit 6 of §25.2; fails closed |
+| 3 | `_ensure_lease` is check-then-await: the reaper and the first networked create can both reach `OwnerLease.acquire`, and the second is refused | Confirmed | **Fixed** (`_lease_lock`, a leaf lock, with a re-check under it); tests `…_two_callers_of_the_lease_take_it_once` and `…_the_reaper_and_the_first_networked_create_do_not_race_for_the_lease`; mutation N2 killed |
+| 4 | A lease file exists unlocked for a moment; a peer's reaper can remove it, leaving the owner locking an unlinked file | Confirmed by reading (window of microseconds) | **Fixed** (staging name, lock, then `link`; §25.2 limit 9); tests `test_a_lease_is_never_listed_until_it_is_locked`, `test_acquiring_leaves_no_staging_file_behind`, `test_a_failure_to_publish_closes_and_removes_what_it_made`; mutation N4 killed |
+| 5 | Non-networked containers carry an owner label that can never be reaped | Intended; already limit 4 of §25.2 | Recorded, unchanged |
+| 6 | The stranded-network docstring said the reaper retries it; it does not | Confirmed | **Fixed** (the docstring; every networked create retries stranded networks before taking a slot, which is the behaviour tested) |
+| 7a | A probe raising a non-guard exception escaped `create()` as a raw exception | Confirmed | **Fixed** (wrapped as `DockerBackendError`, cause chained); test `…_a_capacity_probe_that_raises_refuses_with_a_backend_error_and_caches_nothing`; mutation N3 killed |
+| 7b | `os.listdir` of the lease directory raising `PermissionError` escaped | Confirmed | **Fixed** (`SandboxNetworkLeaseError`, then `DockerBackendError` in the reaper); tests `…_a_lease_directory_that_cannot_be_listed_is_…`; mutation N5 killed |
+| 7c | Lease filesystem calls run on the event loop | Confirmed | **Not changed**, reason in §25.2 limit 8 |
+| - | Not confirmed by the reviewer: the daemon's refusal of a duplicate name is atomic under concurrent creates | Not confirmable by reading | **Tested against a real daemon**: `test_b11_real_the_daemon_refuses_all_but_one_of_many_concurrent_creates_of_one_network_name` and `test_tc10_real_two_controllers_racing_for_the_last_slot_never_exceed_it`; results in §25.5 |
+| - | Not confirmed: a cancelled `network create` finishing late; `flock` on NFS | Not confirmable here | Recorded as limits 7 and 8 |
+
+The review also reported that it saw no way for the cap of 29 to be exceeded by construction (names `00` to `28` only) and no lock-ordering cycle, both conditional on the atomic name claim above and neither a verification.
