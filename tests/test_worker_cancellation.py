@@ -153,7 +153,7 @@ async def test_w3_w6_cancel_after_run_keeps_the_work_state_and_says_the_work_com
 
 
 @pytest.mark.asyncio
-async def test_w4_second_cancel_during_the_cancelled_emission_propagates_at_once(tmp_path):
+async def test_w4_second_cancel_during_the_cancelled_emission_propagates_at_once(tmp_path, caplog):
     worker, spy = _worker(Sleeper, tmp_path, hang_on={"worker.cancelled"})
     task = asyncio.ensure_future(worker.execute(_ctx()))
     await _cancel_when(task, Sleeper.started)
@@ -165,6 +165,10 @@ async def test_w4_second_cancel_during_the_cancelled_emission_propagates_at_once
     assert task.cancelled()
     assert len(spy.calls) == n_calls, "no further await/event after the second cancellation"
     assert worker.stats()["total_cancellations"] == 1, "counted once"
+    # The second cancellation must take the CancelledError branch: it is not an "abandoned emission"
+    # (that branch is for ordinary failures and the bound) and must not be swallowed and logged.
+    assert not [r for r in caplog.records if "emission abandoned" in r.getMessage()], \
+        "a second cancellation must propagate, not be swallowed as an abandoned emission"
 
 
 # ── T-W5: bounded cleanup ──────────────────────────────────────────────────────────────────────
