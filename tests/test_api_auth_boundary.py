@@ -12,6 +12,7 @@ What is proven here, and what is not:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -470,6 +471,147 @@ class TestTokenProvisioning:
         monkeypatch.setattr(auth, "_enforce_private_mode", real)
         assert auth.get_settings().token == TOKEN.encode()
 
+    # ---- Policy B: a token that was ever observed exposed stays refused until it is replaced
+    @staticmethod
+    def _ledger(path):
+        return path.with_name(path.name + ".revoked")
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_policy_b_an_exposed_token_stays_refused_after_a_hand_fix_and_a_restart(self, tmp_path):
+        path = self._token_file(tmp_path, 0o644)
+        with pytest.raises(auth.AuthConfigError, match="other users"):
+            auth.load_or_create_token()
+        ledger = self._ledger(path)
+        assert ledger.exists() and stat.S_IMODE(ledger.stat().st_mode) == 0o600
+        raw = ledger.read_text()
+        assert TOKEN not in raw                                          # a fingerprint, never the token
+        assert hashlib.sha256(TOKEN.encode()).hexdigest() in raw
+        os.chmod(path, 0o600)                                            # tightened by hand
+        for _ in range(2):                                               # and restarted, twice
+            auth.reset_cache_for_tests()
+            with pytest.raises(auth.AuthConfigError, match="exposed") as exc:
+                auth.load_or_create_token()
+            assert "ocbrain token --rotate" in str(exc.value)
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600 and path.read_text().strip() == TOKEN   # file untouched
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_policy_b_rotation_ends_it_and_the_old_value_stays_revoked(self, tmp_path):
+        path = self._token_file(tmp_path, 0o644)
+        with pytest.raises(auth.AuthConfigError):
+            auth.load_or_create_token()
+        os.chmod(path, 0o600)
+        new, _ = auth.rotate_token()
+        auth.reset_cache_for_tests()
+        assert auth.load_or_create_token() == new                        # the replacement is accepted
+        path.write_text(TOKEN + "\n")                                    # the old value put back by hand
+        os.chmod(path, 0o600)
+        auth.reset_cache_for_tests()
+        with pytest.raises(auth.AuthConfigError, match="exposed"):
+            auth.load_or_create_token()
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_policy_b_a_running_server_records_the_exposure_and_stays_refused_after_a_hand_fix(self, tmp_path):
+        path = self._token_file(tmp_path, 0o600)
+        assert auth.get_settings().token == TOKEN.encode()
+        os.chmod(path, 0o644)                                            # exposed while running
+        with pytest.raises(auth.AuthConfigError, match="other users"):
+            auth.get_settings()
+        assert self._ledger(path).exists()
+        os.chmod(path, 0o600)                                            # fixed by hand, no restart
+        with pytest.raises(auth.AuthConfigError, match="exposed"):
+            auth.get_settings()
+        auth.reset_cache_for_tests()                                     # and after a restart
+        with pytest.raises(auth.AuthConfigError, match="exposed"):
+            auth.get_settings()
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_policy_b_a_failed_verification_is_not_an_exposure(self, tmp_path, monkeypatch):
+        path = self._token_file(tmp_path, 0o600)
+        assert auth.get_settings().token == TOKEN.encode()
+        real = auth._enforce_private_mode
+        monkeypatch.setattr(auth, "_enforce_private_mode", lambda p: (_ for _ in ()).throw(RuntimeError("boom")))
+        with pytest.raises(auth.AuthConfigError, match="could not verify"):
+            auth.get_settings()
+        assert not self._ledger(path).exists()                           # no evidence of exposure: nothing recorded
+        monkeypatch.setattr(auth, "_enforce_private_mode", real)
+        assert auth.get_settings().token == TOKEN.encode()               # so it recovers
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_policy_b_an_unreadable_record_refuses_and_a_rotation_repairs_it(self, tmp_path):
+        path = self._token_file(tmp_path, 0o600)
+        self._ledger(path).write_text("{ this is not json")
+        os.chmod(self._ledger(path), 0o600)
+        with pytest.raises(auth.AuthConfigError, match="record of exposed tokens"):
+            auth.load_or_create_token()
+        new, _ = auth.rotate_token()
+        auth.reset_cache_for_tests()
+        assert auth.load_or_create_token() == new
+        assert json.loads(self._ledger(path).read_text())["revoked"] == []
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_policy_b_the_record_is_bounded_and_keeps_the_newest(self, tmp_path):
+        path = self._token_file(tmp_path, 0o600)
+        for i in range(auth.REVOKED_MAX + 5):
+            auth._record_exposure(path, f"token-number-{i:04d}-" + "x" * 40, "test")
+        entries = json.loads(self._ledger(path).read_text())["revoked"]
+        assert len(entries) == auth.REVOKED_MAX
+        newest = hashlib.sha256((f"token-number-{auth.REVOKED_MAX + 4:04d}-" + "x" * 40).encode()).hexdigest()
+        assert entries[-1]["sha256"] == newest
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_policy_b_every_read_and_write_of_the_record_happens_under_the_lock(self, tmp_path, monkeypatch):
+        # on Windows os.replace fails while a reader has the file open: within one process a read must not overlap a write
+        path = self._token_file(tmp_path, 0o600)
+        held = []
+        real = auth._read_ledger
+        monkeypatch.setattr(auth, "_read_ledger", lambda p: held.append(auth._ledger_lock.locked()) or real(p))
+        auth._load_revoked(path)                                         # the resolve path
+        auth._record_exposure(path, "locked-token-" + "x" * 40, "test")  # the writer's own read
+        auth.rotate_token()                                              # the rotation's repair of the record
+        assert held and all(held), held
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_policy_b_the_record_is_flushed_to_disk_before_it_replaces_the_old_one(self, tmp_path, monkeypatch):
+        path = self._token_file(tmp_path, 0o600)
+        synced = []
+        monkeypatch.setattr(auth.os, "fsync", lambda fd: synced.append(fd))
+        auth._record_exposure(path, "durable-token-" + "x" * 40, "test")
+        assert synced and self._ledger(path).exists()
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_policy_b_an_unreadable_record_says_how_to_get_out_when_rotation_cannot_fix_it(self, tmp_path):
+        path = self._token_file(tmp_path, 0o600)
+        self._ledger(path).mkdir()                                       # not a regular file: rotation cannot replace it
+        with pytest.raises(auth.AuthConfigError, match="cannot be read") as exc:
+            auth.load_or_create_token()
+        assert "delete it only if it is not a regular file" in str(exc.value)
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_policy_b_exposure_seen_while_the_token_is_created_is_recorded_too(self, tmp_path, monkeypatch):
+        path = tmp_path / "data" / "api_token"
+        real = auth._enforce_private_mode
+        def exposed(p):
+            raise auth.TokenExposedError("exposed at creation", "mode 0o777")
+        monkeypatch.setattr(auth, "_enforce_private_mode", exposed)
+        with pytest.raises(auth.TokenExposedError):
+            auth.load_or_create_token()
+        generated = path.read_text().strip()
+        monkeypatch.setattr(auth, "_enforce_private_mode", real)
+        assert hashlib.sha256(generated.encode()).hexdigest() in self._ledger(path).read_text()
+        auth.reset_cache_for_tests()
+        with pytest.raises(auth.AuthConfigError, match="exposed"):       # and refused once the file looks private
+            auth.load_or_create_token()
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_policy_b_if_the_record_cannot_be_written_the_token_is_still_refused_in_process(self, tmp_path, monkeypatch):
+        path = self._token_file(tmp_path, 0o644)
+        monkeypatch.setattr(auth, "_write_ledger", lambda p, e: (_ for _ in ()).throw(OSError("disk full")))
+        with pytest.raises(auth.AuthConfigError, match="other users"):    # the refusal itself must not become a crash
+            auth.load_or_create_token()
+        os.chmod(path, 0o600)
+        with pytest.raises(auth.AuthConfigError, match="exposed"):        # remembered for the life of the process
+            auth.load_or_create_token()
+
     @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
     def test_an_unchanged_private_file_is_still_read_once_not_per_request(self, tmp_path, monkeypatch):
         self._token_file(tmp_path, 0o600)
@@ -644,6 +786,23 @@ class TestClients:
         with pytest.raises(SystemExit) as exc:
             cli._check(httpx.Response(401, request=httpx.Request("GET", "http://x/")))
         assert exc.value.code == 1
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_cli_warns_on_stderr_when_the_token_is_recorded_as_exposed(self, monkeypatch, tmp_path, capsys):
+        from interface import token_cli
+        monkeypatch.delenv(auth.ENV_TOKEN, raising=False)
+        path = tmp_path / "api_token"
+        path.write_text(TOKEN + "\n")
+        os.chmod(path, 0o600)
+        monkeypatch.setenv(auth.ENV_TOKEN_FILE, str(path))
+        assert token_cli.run(show=True) == 0
+        clean = capsys.readouterr()
+        assert clean.out.strip() == TOKEN and "recorded as exposed" not in clean.err
+        auth._record_exposure(path, TOKEN, "mode 0o644")
+        assert token_cli.run(show=True) == 0
+        warned = capsys.readouterr()
+        assert warned.out.strip() == TOKEN                                  # stdout is still the token alone
+        assert "recorded as exposed" in warned.err and "ocbrain token --rotate" in warned.err and TOKEN not in warned.err
 
     def test_tray_url_never_carries_the_token(self, monkeypatch):
         # The URL goes to the browser launcher's command line, readable by every local user.
@@ -1176,9 +1335,10 @@ class TestWindowsAclLogic:
             with pytest.raises(auth.AuthConfigError, match="other principals"):
                 auth.get_settings()
         assert state["acl_reads"] == reads
-        state["exposed"] = None                                          # tightened by hand: accepted again at the next check
+        state["exposed"] = None                                          # tightened by hand: Policy B, STILL refused
         now[0] += auth.RECHECK_WINDOWS_S
-        assert auth.get_settings().token.decode() == token
+        with pytest.raises(auth.AuthConfigError, match="exposed"):
+            auth.get_settings()
         assert not [c for c in calls if c[0] == "icacls"]                # never repaired
 
     # ---- a failed inspection must never leave the cached token usable (review of #145)
@@ -1326,6 +1486,40 @@ class TestWindowsAclLogic:
         assert auth._recheck["refusal"] is not None                          # refused until a verification completes
         state["inspect_error"] = None
         assert auth.get_settings().token.decode() == token                   # and it re-inspects, it does not stay stuck
+
+    def test_policy_b_a_windows_exposure_is_recorded_and_survives_a_hand_fix_and_a_restart(self, win):
+        calls, state = win
+        token = auth.load_or_create_token()
+        ledger = auth.token_path().with_name(auth.token_path().name + ".revoked")
+        state["exposed"] = (token, "D:PAI(A;;FA;;;{sid})(A;;FR;;;BU)")
+        auth.reset_cache_for_tests()
+        with pytest.raises(auth.AuthConfigError, match="other principals"):
+            auth.load_or_create_token()
+        assert ledger.exists() and token not in ledger.read_text()
+        assert hashlib.sha256(token.encode()).hexdigest() in ledger.read_text()
+        state["exposed"] = None                                          # the ACL is tightened by hand
+        auth.reset_cache_for_tests()                                     # and the server restarts
+        with pytest.raises(auth.AuthConfigError, match="exposed"):
+            auth.load_or_create_token()
+        new, _ = auth.rotate_token()
+        auth.reset_cache_for_tests()
+        assert auth.load_or_create_token() == new
+        assert not [c for c in calls if c[0] == "icacls"]
+
+    def test_policy_b_a_failed_windows_inspection_is_not_an_exposure(self, win, monkeypatch):
+        calls, state = win
+        now = [1000.0]
+        monkeypatch.setattr(auth, "_clock", lambda: now[0])
+        token = auth.get_settings().token.decode()
+        ledger = auth.token_path().with_name(auth.token_path().name + ".revoked")
+        state["inspect_error"] = subprocess.TimeoutExpired("icacls", 20)
+        now[0] += auth.RECHECK_WINDOWS_S + 1.0
+        with pytest.raises(auth.AuthConfigError, match="could not verify"):
+            auth.get_settings()
+        assert not ledger.exists()                                       # a timeout is not evidence of exposure
+        state["inspect_error"] = None
+        now[0] += auth.RECHECK_WINDOWS_S + 1.0
+        assert auth.get_settings().token.decode() == token
 
     def test_an_entry_the_parser_cannot_read_fails_closed(self, win):
         # a conditional entry nests parentheses; everything after it used to be dropped silently
