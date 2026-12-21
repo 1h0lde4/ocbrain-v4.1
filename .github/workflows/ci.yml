@@ -182,6 +182,15 @@ jobs:
           path: /tmp/docker-preflight.json
           if-no-files-found: error
 
+      - name: Turn IPv6 off for the networked-sandbox tests
+        # Specification section 9 (ruling D5): a networked sandbox is refused while
+        # IPv6 is on, because IPv6 isolation is unverified. GitHub's runners boot
+        # with it on, so without this step every Docker test that creates a
+        # networked sandbox with the host's real reading is refused. This puts the
+        # runner in the one configuration v1 supports; it says nothing about IPv6
+        # (batch B14). The refusal itself is tested with injected readings.
+        run: sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1 net.ipv6.conf.default.disable_ipv6=1
+
       - name: Run test suite
         # This step records pytest's REAL exit code and never fails by itself;
         # the gate step below decides. It must not discard the exit code (the
