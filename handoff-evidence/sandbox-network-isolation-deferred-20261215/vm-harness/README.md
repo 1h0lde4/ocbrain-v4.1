@@ -31,3 +31,7 @@ with the `cgroupfs` driver, waits for the server and `docker import`s `stdimg.ta
 - The guest kernel is Ubuntu 6.8.0-155, not necessarily the hosted runner's kernel; Docker is the host's 29.10.1, not CI's pinned 29.8.2.
 - The 9p export of `/` warns about multiple devices (file-id collisions are possible in principle; none were observed).
 - Only the first-use paths of `run-vm.sh` and these notes were exercised; a rebuild from scratch was not rehearsed.
+
+## B11 additions (2026-12-21)
+
+`docker-up.sh` (honours `DOCKERD_EXTRA`), `job.sh` (copied to the shared output directory; reads the stage letter from `/out/chunk`), `run-chunks-list.sh a b c d n q p` (resumable driver on the host) and `stage_pool.py` (guest directory; stages `q` default pools, `p` a /22 pool). Results are in reconciliation section 25.5.
