@@ -25,6 +25,18 @@ class ExecutionStatus(str, Enum):
     BLOCKED = "blocked"
 
 
+# Terminal vs. active statuses (cancellation study section 9.5). Terminal statuses are absorbing for the
+# native-cancellation finalization: it never rewrites them. ``BLOCKED`` and ``PENDING`` are not-yet-started
+# states: a node that never ran is not relabelled by a cancellation of the execution that owned it.
+TERMINAL_STATUSES = frozenset({
+    ExecutionStatus.COMPLETED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED,
+})
+ACTIVE_STATUSES = frozenset({
+    ExecutionStatus.RUNNING, ExecutionStatus.STALLED, ExecutionStatus.RECOVERING,
+    ExecutionStatus.WAITING,
+})
+
+
 @dataclass
 class ExecutionNode:
     node_id: str = field(default_factory=lambda: str(uuid.uuid4()))
@@ -105,6 +117,47 @@ class ExecutionGraph:
                 node.last_progress_at = node.updated_at
             return node
 
+    def cancel_active_nodes(self, *, summary: str = "Execution cancelled") -> list[str]:
+        """Monotonic finalization of a natively cancelled execution (study section 9.5, stage C-d).
+
+        The root and every ACTIVE node become ``CANCELLED``. Terminal nodes (``COMPLETED``,
+        ``FAILED``, ``CANCELLED``) are never rewritten, and nodes that never started
+        (``PENDING``/``BLOCKED``) are not relabelled; the root is the one exception to the last rule,
+        because the execution itself is over whatever the root's previous status was.
+
+        Deliberately SYNCHRONOUS: it contains no await, so no other task can interleave with it, and
+        no cancellation can be delivered in the middle of it. The finalizer can therefore call it in
+        a ``finally`` and be certain the graph never stays "running" behind a cancelled execution.
+        (``update()`` takes an async lock, but its critical section has no await either, so the two
+        are mutually atomic with respect to the event loop.)
+
+        This is the native-cancellation routine only. The general absorbing-state guard in
+        ``update()`` is C-g work and must not land before the watchdog stops writing ``FAILED`` for
+        a *request* (study section 9.5, phasing hazard).
+
+        Returns the ids of the nodes that were changed, root last.
+        """
+        now = time.time()
+        changed: list[str] = []
+        for node in self._nodes.values():
+            if node is self.root:
+                continue
+            if node.status in ACTIVE_STATUSES:
+                self._mark_cancelled(node, now, summary)
+                changed.append(node.node_id)
+        if self.root.status not in TERMINAL_STATUSES:
+            self._mark_cancelled(self.root, now, summary)
+            changed.append(self.root.node_id)
+        return changed
+
+    @staticmethod
+    def _mark_cancelled(node: ExecutionNode, now: float, summary: str) -> None:
+        node.status = ExecutionStatus.CANCELLED
+        node.summary = summary
+        node.current_action = ""
+        node.updated_at = now
+        node.completed_at = now
+
     async def get(self, node_id: str) -> Optional[ExecutionNode]:
         async with self._lock:
             return self._nodes.get(node_id)
@@ -140,6 +193,10 @@ class ExecutionRegistry:
     def __init__(self) -> None:
         self._graphs: Dict[str, ExecutionGraph] = {}
         self._queues: Dict[str, asyncio.Queue] = {}
+        # Per-execution completion signal (stage C-d, study section 21.2 B): set by the owner when the
+        # execution ends, so subscribers terminate even if no terminal event was ever persisted or
+        # broadcast. It is deliberately NOT derived from the event stream.
+        self._finished: Dict[str, asyncio.Event] = {}
         self._stream = None
 
     def attach_event_stream(self, stream: Any) -> None:
@@ -159,7 +216,28 @@ class ExecutionRegistry:
         graph = ExecutionGraph(execution_id, title=title)
         self._graphs[execution_id] = graph
         self._queues[execution_id] = asyncio.Queue(maxsize=256)
+        self._finished[execution_id] = asyncio.Event()
         return graph
+
+    def mark_finished(self, execution_id: str) -> None:
+        """Signal that the execution has ended; every subscriber of ``events()`` terminates.
+
+        Synchronous, idempotent and incapable of raising: it is called from a ``finally`` while a
+        cancellation may be propagating. It does not depend on any event having been persisted or
+        broadcast, which is the point (probe C5: persisted terminal row, terminal snapshot, subscriber
+        still waiting).
+        """
+        self._finished.setdefault(execution_id, asyncio.Event()).set()
+
+    def reopen(self, execution_id: str) -> None:
+        """A new attempt of an existing execution id starts: subscribers of it stay open again."""
+        event = self._finished.get(execution_id)
+        if event is not None:
+            event.clear()
+
+    def is_finished(self, execution_id: str) -> bool:
+        event = self._finished.get(execution_id)
+        return event is not None and event.is_set()
 
     def get(self, execution_id: str) -> Optional[ExecutionGraph]:
         return self._graphs.get(execution_id)
@@ -181,11 +259,38 @@ class ExecutionRegistry:
             queue.put_nowait(item)
 
     async def events(self, execution_id: str):
+        """Yield queued events; end when the execution is marked finished AND the queue is drained.
+
+        Termination does not depend on a terminal event having been delivered: ``mark_finished`` ends
+        the stream after whatever was already queued has been yielded.
+        """
         queue = self._queues.get(execution_id)
         if queue is None:
             return
+        finished = self._finished.setdefault(execution_id, asyncio.Event())
         while True:
-            yield await queue.get()
+            try:
+                item = queue.get_nowait()
+            except asyncio.QueueEmpty:
+                item = None
+            if item is not None:
+                yield item
+                continue
+            if finished.is_set():
+                return
+            getter = asyncio.ensure_future(queue.get())
+            waiter = asyncio.ensure_future(finished.wait())
+            try:
+                await asyncio.wait({getter, waiter}, return_when=asyncio.FIRST_COMPLETED)
+            except BaseException:       # the subscriber went away: leave no helper task behind
+                getter.cancel()
+                waiter.cancel()
+                raise
+            waiter.cancel()
+            if getter.done() and not getter.cancelled():
+                yield getter.result()
+            else:
+                getter.cancel()         # finished fired first; whatever is queued is drained at the top
 
     def ids(self) -> Iterable[str]:
         return self._graphs.keys()
