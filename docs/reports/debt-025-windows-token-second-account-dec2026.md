@@ -54,7 +54,7 @@ On `1551f8a` a loosened token was also repaired, accepted, and the API answered 
   through the real middleware on the runner).
 - An entry the SDDL parser cannot read now fails closed. A conditional entry used to hide every
   entry after it.
-- POSIX is unchanged.
+- POSIX is covered by a separate change: see "POSIX" below.
 
 ## Supersedes
 
@@ -79,14 +79,24 @@ allow entry is refused; rotation replaces an exposed token; the real middleware 
 token and accepts the new one.
 
 **Not established, so DEBT-025 stays open:** untrusted file ownership; attacker-controlled parent
-directories (file replacement, reparse points); detection of an ACL-only change by a running server.
+directories (file replacement, reparse points).
 
 ## Residual limits and open questions
 
-- **A running server does not notice an ACL-only change.** It reloads the token only when the file's
-  modification time, size or inode changes (`_file_signature`). Changing only the ACL changes none
-  of them, so a running server keeps accepting its cached token after the file becomes reachable.
-  A restart, or any change to the file, re-checks it.
+- **A running server re-checks that the token file is still private.** The cache signature
+  (`_file_signature`: modification time, size, inode) does not change when only permissions do, so a
+  cached file token is re-checked. POSIX: one `stat` on every request. Windows: **request-driven, not a
+  timer**. The first request after the previous *completed* inspection is 30 seconds old
+  (`RECHECK_WINDOWS_S`) triggers a new one; an idle server inspects nothing until a request arrives. The
+  guarantee is that **no request is served on a verification older than 30 seconds**, and an exposure
+  that begins just after a check can therefore go unnoticed for up to that long. The inspection runs in
+  a worker thread, never on the event loop. Concurrent requests share one inspection and wait at most 2
+  seconds (`RECHECK_WAIT_S`), then are refused; none can rely on the previous verification while it runs.
+  **Any failure to inspect (a timeout, undecodable output, an unexpected exception) is a refusal**, set
+  before the inspection starts and replaced only by its result; `KeyboardInterrupt`, `SystemExit` and
+  cancellation still propagate. A refusal is remembered, the file is left untouched, and it ends with a
+  successful inspection or a rotation. The first load and a rotation still inspect inline (once, not per
+  request).
 - **Ownership is not checked, and access masks are not inspected.** An account that can create files
   in the token directory before OCBrain does could create a token file it knows, with an ACL naming
   only OCBrain's user and `OWNER RIGHTS` (it is the owner, so that entry means itself). The check
@@ -95,9 +105,49 @@ directories (file replacement, reparse points); detection of an ACL-only change 
   accepted a planted file whose ACL gave the user full control (reasoned from the code, not run).
 - **Directory rights are not covered.** The probe gives the second account read access only, not the
   rights to add or delete files, so a replaced file or a reparse point is untested.
-- **POSIX still tightens a loose mode and keeps the token**, which differs from the Windows policy.
-  Owner decision; not changed here.
+- Nothing further on POSIX: it follows the same policy (see "POSIX" below).
 - Not tested: rotation while another process holds the old file open; domain accounts; non-NTFS
   volumes; a non-English Windows; the frozen-build default location with a second account.
   Administrators can always take ownership.
 - The race checks sample timing over many rounds; they are not a proof over all schedules.
+
+## POSIX (follow-up change)
+
+*Accepted by the owner on December 14, 2026, together with the running-server re-check.*
+
+The same exposure existed on POSIX in another form: a token file with a group or other permission bit
+was `chmod`-ed to `0600` and the same token kept, which erases the only record that it was readable.
+Now a token file with **any** group or other bit (`0644`, `0640`, `0604`, ...) is refused and left
+exactly as found: the launcher stops at start, a bare ASGI server answers 503, and the message says so.
+`ocbrain token --rotate` is the supported recovery and revokes the old token; owner-only files
+(`0600`, `0400`) are accepted and not touched. Creation was already `0600` from the first instant.
+
+**Effect on existing installs:** a token file that is not owner-only is refused after upgrading. That
+includes one a user created by hand with `0644`, and a container or orchestrator secret mounted with a
+group or other bit (mount it `0400`). The previous code tightened writable ones silently and failed on
+read-only mounts. A running server notices a mode change on its next request. Tightening the mode by
+hand ends the refusal without invalidating a copy that may already exist.
+
+## Decision (owner, December 14, 2026): Policy A now, Policy B in the future
+
+The implementation follows **Policy A, current-state privacy**: a token is accepted whenever its file
+is currently private. So if the file is tightened by hand, or the server is restarted after that, the
+**same token is accepted again**, even though it may have been copied while it was exposed. Only a
+rotation invalidates it. **Policy B, exposure means compromise,** would refuse that token until it is
+rotated, including across restarts; it needs durable exposure state (or equivalent revocation) that does
+not exist. **The owner chose Policy A for now and Policy B as the future direction** (December 14, 2026). Until B
+exists, the documentation keeps warning that a manual permission fix, or a restart after one, does not invalidate
+a copy that may already exist, and rotation is the only revocation.
+
+## Evidence boundaries
+
+Established: the unit and failure-injection tests; the real running-server run on POSIX; the Windows
+probe on a real runner (real ACL operations, the real `ApiAuthMiddleware`, event-loop responsiveness with
+a negative control, an injected timeout). **Not established:** a complete `main.py` run (it needs
+`chromadb`, which was not installed where this was tested). The probe drives the middleware with a minimal
+ASGI application, not the full OCBrain composition. The 1 ms per-request figure is POSIX over loopback and
+says nothing about Windows. **Measured on the GitHub Windows runner (one run each):** one real inspection (`whoami`
+and `icacls`) takes 13 to 24 ms. With the inspection in a worker thread the longest event-loop gap while 20 of them
+ran (271 ms in total) was 14 ms; the same 20 run on the loop (the control) blocked it for 264 ms, the whole
+duration. So a synchronous check would have cost tens of milliseconds every 30 seconds in the normal case; the
+serious case is a hung `icacls` (two 20-second timeouts), which is why it is off the loop and bounded.

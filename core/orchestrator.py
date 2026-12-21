@@ -298,8 +298,8 @@ class Orchestrator:
                         interpret_request, load_known_categories,
                     )
                     from core.cognitive.planner import (
-                        PlannerHint, PlannerRequest, PlannerStatus,
-                        plan as plan_fn,
+                        ExecutionPlan, PlannerHint, PlannerRequest,
+                        PlannerStatus, plan as plan_fn,
                     )
                     from core.cognitive.planner import HintSource
                     from core.cognitive.recovery import OperationRecoveryBudget
@@ -447,6 +447,35 @@ class Orchestrator:
                         return ("I found conflicting requirements in your "
                                 "request that I can't resolve. Could you "
                                 "clarify what you'd like me to do?")
+
+                    # DEBT-046 / K4.2 hand-off contract: READY_FOR_COMPILATION
+                    # carries an ExecutionPlan. A violation is a Planner
+                    # contract defect, not a user rejection: fail closed here,
+                    # before the Compiler is consulted and before
+                    # execution_plan.resource_id is ever read. The diagnostic
+                    # names the status and the received type only -- it never
+                    # serializes or inspects the object.
+                    if not isinstance(planner_result.execution_plan,
+                                      ExecutionPlan):
+                        logger.error(
+                            "[Orchestrator] PlannerContractViolation: status=%s "
+                            "execution_plan_type=%s",
+                            planner_result.status,
+                            type(planner_result.execution_plan).__name__)
+                        await self._emit_event("orchestrator.query_failed", {
+                            "interaction_id": interaction_id,
+                            # Event payload only, never a returned string:
+                            # status and received type name, no repr().
+                            "error": (
+                                "planner returned status "
+                                + str(planner_result.status)
+                                + " without an ExecutionPlan (received "
+                                + type(planner_result.execution_plan).__name__
+                                + ")"),
+                            "error_type": "PlannerContractViolation",
+                        })
+                        return ("I'm sorry, something went wrong while "
+                                "processing your request. Please try again.")
 
                     execution_plan = planner_result.execution_plan
                     # content_anchor is passed ONLY when the feature is on,

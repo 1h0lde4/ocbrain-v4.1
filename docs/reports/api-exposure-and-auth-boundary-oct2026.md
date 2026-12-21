@@ -176,6 +176,14 @@ Token required (30): `GET /status`, `/health`, `/modules`, `/config`, `/debug`, 
     would show no previous mode; (2) a single server instance, or a concurrency-safe transition, because reading the
     last mode and appending a transition is not atomic; (3) tests for restart from disabled to required and from
     required to disabled; (4) defined behaviour when the previous mode cannot be read.
+    **Decision (December 14, 2026): deferred, option A (preserve the current behaviour). The gap remains open.** This is
+    a known limitation, not a claim that the audit history is complete. **Do not treat the last `api.auth_enabled` or
+    `api.auth_disabled` record as evidence of the current authentication mode:** after a restart it can be wrong (a
+    disabled period that ends across a restart has no `api.auth_enabled`). Enforcement is not affected; only
+    reconstructing the mode over time from the log is. Restoring a persisted mode would also need a precedence rule
+    (the current configuration must win over history), and recording the startup mode would not fix item 15. Reopen only
+    for a demonstrated security defect, an established requirement for complete per-start evidence, or an explicit owner
+    decision.
 17. **Shutdown-latency requirement.** A stop completes within 5 s normally and within 10 s even when the store is
     locked or hung. Measured: 0.4 to 0.5 s; with a locked store 5.4 s. That is SQLite's own busy timeout (5 s), not the
     drain's 5 s bound: the drain gives up after the 2 s per-append timeout, but the blocked worker thread is held until
