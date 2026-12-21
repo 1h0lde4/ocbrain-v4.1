@@ -842,3 +842,11 @@ The owner replied "authorised" to the question whether to enrol the five root-on
 2. Do not start B11 to B14, B21, B22 or B30: they are gated on the owner's host and enrolment decisions above.
 3. When B11 adds the shared constants (port 3128, prefix `ocbsbx`) to the backend, replace the deliberate pin `test_the_backend_defines_neither_shared_constant_yet` with the S4 equality test; do not delete it.
 4. Do not merge anything.
+
+## 21. Addendum, 2026-12-21: B11
+
+- **State.** B10 Docker-level evidence was done in the disposable VM (reconciliation 24.8, 24.9). B11 is implemented on `sandbox-network-isolation/b11-lifecycle` (head `ce26a35`), PR #155, base `sandbox-network-isolation/b01-base` so that CI runs; it also shows B10's commits until #151 merges. Nothing is merged. Evidence and limits: reconciliation section 25.
+- **Hosted CI is red:** only the four TC-03 variants, `XPASS(strict)` (25.9). Waiting on the owner's decision about removing their markers and updating the manifest entries.
+- **To confirm:** DR-6 (PROPOSED), the IPv6-before-capacity order, the `ci.yml` IPv6-off step, two extra test files. From B11 on, networked sandboxes are refused on hosts with IPv6 on.
+- **Next after the decision:** B12 (fixed proxy port and canary; replace the `3128` pin with an equality test), from `b11-lifecycle`.
+- The session ran on Sonnet 5.5 and then 5.6, not the Opus the task asked for.
