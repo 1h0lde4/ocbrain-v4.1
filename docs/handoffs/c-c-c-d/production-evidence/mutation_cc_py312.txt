@@ -1,0 +1,15 @@
+=== interpreter: ../venv312/bin/python
+baseline: rc=0 | 9 passed in 0.25s
+(a) CAUGHT   | swallow the cancellation again (return failed WorkerResult instead of raise) | 1 failed, 1 passed in 0.10s
+(b) CAUGHT   | started-emission cancellation not handled (state left RUNNING) | 1 failed in 0.10s
+(c) CAUGHT   | cancellation also counted as a failure | 1 failed in 0.10s
+(d) CAUGHT   | cancellation not counted at all | 1 failed, 3 passed in 0.12s
+(e) CAUGHT   | cleanup emission unbounded (no wait_for) | 1 failed, 4 passed in 3.15s
+(f) CAUGHT   | second cancellation swallowed during cleanup | 1 failed, 3 passed in 0.12s
+(g) CAUGHT   | state forced to CANCELLED even when the work had completed | 1 failed, 2 passed in 0.12s
+(h) CAUGHT   | event payload omits work_completed | 1 failed in 0.10s
+(i) CAUGHT   | post_run phase never recorded (work_completed never set) | 1 failed, 2 passed in 0.11s
+(j) CAUGHT   | no worker.cancelled event emitted | 1 failed in 0.10s
+(k) CAUGHT   | failure in cleanup replaces the cancellation (non-cancel exception re-raised) | 1 failed, 4 passed in 0.24s
+restored original bytes: True
+SURVIVORS/ERRORS: 0
