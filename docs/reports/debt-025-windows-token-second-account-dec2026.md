@@ -137,7 +137,9 @@ stays refused until it is replaced**, after a hand fix and after a restart.
 **Design (a record of the choices, for review).** The durable state is a small private sidecar file,
 `<token file>.revoked`, in the token file's directory: JSON with a version and a list of
 `{sha256, at, reason}`. It holds the **SHA-256 fingerprint of the exposed token, never the token**; it is created
-owner-only from its first instant, replaced atomically, and bounded to the newest 100 entries.
+owner-only from its first instant, flushed to disk and then replaced atomically, and bounded to the newest 100 entries.
+Within a process every read and write of it is under one lock (on Windows `os.replace` fails while a reader has the
+file open).
 - *Why a fingerprint, not a flag or marker file:* a marker goes stale: delete the token file, restart, and a
   fresh token would be refused. A fingerprint binds the revocation to the token's value, so replacing the
   token by any means ends it, and putting the old value back is refused again.
@@ -145,13 +147,13 @@ owner-only from its first instant, replaced atomically, and bounded to the newes
   current configuration is a precedence problem (the reviews that closed finding 112-01 as deferred).
 - *Why not inside the token file:* clients read the raw token from it.
 
-**What counts as exposure.** Exposure *observed* when the token file is loaded, or by the running-server
+**What counts as exposure.** Exposure *observed* when the token file is created or loaded, or by the running-server
 re-check (POSIX mode, Windows ACL). A failed verification (a timeout, an unexpected exception) is a refusal but
 is **not evidence of exposure** and records nothing. Nothing is repaired or rewritten in the token file.
 
 **Failure handling.** An unreadable or corrupt record refuses until the token is rotated; rotation rewrites it
-(an unreadable one is replaced by a valid one). If the record cannot be written, the token is still refused for
-the life of the process. The refusal message says the token was recorded as exposed, when and how, and that it
+(an unreadable one is replaced by a valid one; if it is not a regular file, the message says to delete it). If the
+record cannot be written, the token is still refused for the life of the process. The refusal message says the token was recorded as exposed, when and how, and that it
 stays refused until `ocbrain token --rotate`; `ocbrain token` also warns on stderr (stdout stays the token alone).
 
 **Limits.** Tokens exposed *before* this change were never recorded: rotate them if in doubt. Someone who can

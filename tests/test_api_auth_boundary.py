@@ -559,6 +559,50 @@ class TestTokenProvisioning:
         assert entries[-1]["sha256"] == newest
 
     @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_policy_b_every_read_and_write_of_the_record_happens_under_the_lock(self, tmp_path, monkeypatch):
+        # on Windows os.replace fails while a reader has the file open: within one process a read must not overlap a write
+        path = self._token_file(tmp_path, 0o600)
+        held = []
+        real = auth._read_ledger
+        monkeypatch.setattr(auth, "_read_ledger", lambda p: held.append(auth._ledger_lock.locked()) or real(p))
+        auth._load_revoked(path)                                         # the resolve path
+        auth._record_exposure(path, "locked-token-" + "x" * 40, "test")  # the writer's own read
+        auth.rotate_token()                                              # the rotation's repair of the record
+        assert held and all(held), held
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_policy_b_the_record_is_flushed_to_disk_before_it_replaces_the_old_one(self, tmp_path, monkeypatch):
+        path = self._token_file(tmp_path, 0o600)
+        synced = []
+        monkeypatch.setattr(auth.os, "fsync", lambda fd: synced.append(fd))
+        auth._record_exposure(path, "durable-token-" + "x" * 40, "test")
+        assert synced and self._ledger(path).exists()
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_policy_b_an_unreadable_record_says_how_to_get_out_when_rotation_cannot_fix_it(self, tmp_path):
+        path = self._token_file(tmp_path, 0o600)
+        self._ledger(path).mkdir()                                       # not a regular file: rotation cannot replace it
+        with pytest.raises(auth.AuthConfigError, match="cannot be read") as exc:
+            auth.load_or_create_token()
+        assert "delete it only if it is not a regular file" in str(exc.value)
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+    def test_policy_b_exposure_seen_while_the_token_is_created_is_recorded_too(self, tmp_path, monkeypatch):
+        path = tmp_path / "data" / "api_token"
+        real = auth._enforce_private_mode
+        def exposed(p):
+            raise auth.TokenExposedError("exposed at creation", "mode 0o777")
+        monkeypatch.setattr(auth, "_enforce_private_mode", exposed)
+        with pytest.raises(auth.TokenExposedError):
+            auth.load_or_create_token()
+        generated = path.read_text().strip()
+        monkeypatch.setattr(auth, "_enforce_private_mode", real)
+        assert hashlib.sha256(generated.encode()).hexdigest() in self._ledger(path).read_text()
+        auth.reset_cache_for_tests()
+        with pytest.raises(auth.AuthConfigError, match="exposed"):       # and refused once the file looks private
+            auth.load_or_create_token()
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
     def test_policy_b_if_the_record_cannot_be_written_the_token_is_still_refused_in_process(self, tmp_path, monkeypatch):
         path = self._token_file(tmp_path, 0o644)
         monkeypatch.setattr(auth, "_write_ledger", lambda p, e: (_ for _ in ()).throw(OSError("disk full")))

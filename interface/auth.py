@@ -355,10 +355,9 @@ def _require_private_windows(path: Path) -> None:
     """Refuse a token file that anyone but this user (and SYSTEM, Administrators, OWNER RIGHTS) can reach.
 
     The test is confidentiality, not one canonical set of entries.  A file that fails it is NOT
-    repaired: it may already have been copied, and securing the file would erase the only record of
-    that, so the next start would accept the same token.  While the exposing entry remains it stays
-    refused, with its permissions untouched.  ``ocbrain token --rotate`` is the supported recovery;
-    tightening the ACL by hand also ends the refusal but does not invalidate a copy that may exist.
+    repaired: it may already have been copied.  It is refused with its permissions untouched and the
+    exposure is recorded (Policy B), so tightening the ACL by hand, or restarting, does not end the
+    refusal; ``ocbrain token --rotate`` is the supported recovery.
 
     The only change ever made to a file that passes is to stop it inheriting from its directory
     (``icacls /inheritance:d`` keeps the current entries).  Nothing is granted or reset, so no
@@ -475,7 +474,8 @@ def _read_ledger(path: Path) -> list[dict]:
     except OSError as exc:
         raise AuthConfigError(
             f"the record of exposed tokens {lp} cannot be read ({type(exc).__name__}); refusing until it is "
-            "repaired or the token is replaced with `ocbrain token --rotate`."
+            "repaired or the token is replaced with `ocbrain token --rotate` (delete it only if it is not a "
+            "regular file: deleting it forgets which tokens were exposed)."
         ) from exc
     try:
         data = json.loads(raw)
@@ -505,6 +505,8 @@ def _write_ledger(path: Path, entries: list[dict]) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump({"version": 1, "revoked": entries[-REVOKED_MAX:]}, handle, indent=1)
             handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())  # durable before it replaces the old record
         os.replace(tmp, lp)
     except BaseException:
         try:
@@ -515,8 +517,8 @@ def _write_ledger(path: Path, entries: list[dict]) -> None:
 
 
 def _load_revoked(path: Path) -> dict:
-    entries = {e["sha256"]: e for e in _read_ledger(path)}
-    with _ledger_lock:
+    with _ledger_lock:  # the read is under the lock too: on Windows os.replace fails while a reader has the file open
+        entries = {e["sha256"]: e for e in _read_ledger(path)}
         if _revoked["path"] == str(path):
             entries = {**entries, **_revoked["entries"]}  # keep what only this process knows (a record it could not write)
         _revoked["path"], _revoked["entries"] = str(path), dict(entries)
@@ -601,7 +603,11 @@ def _token_from_file(path: Path) -> str:
         return _checked_file_token(path)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(token + "\n")
-    _enforce_private_mode(path)  # verify what was created; fail closed otherwise
+    try:
+        _enforce_private_mode(path)  # verify what was created; fail closed otherwise
+    except TokenExposedError as exc:
+        _record_exposure(path, token, exc.reason)  # exposed from its first instant (e.g. a filesystem without modes)
+        raise
     log.info("Generated a new API token and stored it at %s.", path)
     return token
 
@@ -656,14 +662,15 @@ def rotate_token() -> tuple[str, Path]:
             pass
         raise
     if _ledger_path(path).exists():  # keep what is recorded; an unreadable record is replaced by a valid one
-        try:
+        with _ledger_lock:
             try:
-                entries = _read_ledger(path)
-            except AuthConfigError:
-                entries = []
-            _write_ledger(path, entries)
-        except OSError as exc:
-            log.warning("Rotated the token but could not rewrite the record of exposed tokens: %s", exc)
+                try:
+                    entries = _read_ledger(path)
+                except AuthConfigError:
+                    entries = []
+                _write_ledger(path, entries)
+            except OSError as exc:
+                log.warning("Rotated the token but could not rewrite the record of exposed tokens: %s", exc)
     return token, path
 
 
