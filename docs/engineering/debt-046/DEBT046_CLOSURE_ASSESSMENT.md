@@ -19,3 +19,8 @@
 
 ## Reopen / close conditions
 Close when: (a) the attempt-1 failure is identified and shown unrelated or fixed, and (b) the owner accepts the delegated review as sufficient or a reviewer signs the exact head. Reopen if either finds a defect in #153.
+
+## Update 2026-12-20: owner accepts the delegated reviews
+The owner wrote: "I accept the delegated reviews". Item 2 ("No independent review") is therefore **no longer a closure blocker**: the designated self-reviews (PRs #120, #153, #121) are accepted as sufficient by the owner's decision. They remain self-reviews; no independent review took place. Condition (b) under "Reopen / close conditions" is MET.
+
+**Sole remaining blocker: item 1**, the unidentified non-deterministic `tests (3.12)` failure on `ba40803` (run 50572481720, attempt 1). Further local evidence on `6ffe057`, which does not identify it: two clean full runs (3582 passed) and one chunked full run under CPU contention (3578 passed, 5 skipped, 0 failed; chunking changes test order, so an order-dependent failure is not excluded). DEBT-046 stays **OPEN**, and A6 stays PROVISIONAL, until the failure is identified and shown unrelated or fixed, or the owner explicitly waives it.
