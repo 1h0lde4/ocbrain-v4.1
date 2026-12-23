@@ -636,9 +636,21 @@ class ClaimHandle:
             raise
         except Exception as exc:
             logger.warning("claim verify could not reach the store for '%s': %s", self.instance_id, exc)
+            # The store may have been unavailable for long enough that the local
+            # lease expired while we were awaiting it.  The pre-await check is not
+            # sufficient: an unreachable store never grants extra time.
+            if self._past_deadline():
+                self.mark_lost("lease deadline passed while claim verification was unavailable")
+                return False
             return True
         if not held:
             self.mark_lost("claim is no longer held (expired, or fenced out by a newer claimant)")
+            return False
+        # A successful store response is only valid if our conservative local
+        # deadline is still live when the await completes.  A delayed True must
+        # not resurrect authority after the holder's own deadline.
+        if self._past_deadline():
+            self.mark_lost("lease deadline passed while claim verification was in progress")
             return False
         return True
 
