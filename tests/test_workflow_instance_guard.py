@@ -530,7 +530,8 @@ class TestSqliteClaimStore:
         """A renewal queued behind another writer must not reuse its call-entry time."""
         db = str(tmp_path / "c.db")
         clock = _Clock()
-        store = SqliteClaimStore(db, clock=clock)
+        event_store = SQLiteEventStore(db, clock=clock)
+        store = SqliteClaimStore.from_event_store(event_store)
         out = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
         calls_before = clock.calls
 
@@ -571,7 +572,8 @@ class TestSqliteClaimStore:
         """A pause after the first clock sample but before UPDATE must roll the write back."""
         db = str(tmp_path / "c.db")
         clock = _Clock()
-        store = SqliteClaimStore(db, clock=clock)
+        event_store = SQLiteEventStore(db, clock=clock)
+        store = SqliteClaimStore.from_event_store(event_store)
         out = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
 
         update_seen = threading.Event()
@@ -607,7 +609,8 @@ class TestSqliteClaimStore:
         """A verifier must join the claim-writer order before sampling authority time."""
         db = str(tmp_path / "c.db")
         clock = _Clock()
-        store = SqliteClaimStore(db, clock=clock)
+        event_store = SQLiteEventStore(db, clock=clock)
+        store = SqliteClaimStore.from_event_store(event_store)
         out = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
         calls_before = clock.calls
 
