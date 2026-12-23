@@ -112,7 +112,7 @@ directories (file replacement, reparse points).
 
 ## POSIX (follow-up change)
 
-*Accepted by the owner on December 14, 2026, together with the running-server re-check.*
+*Accepted by the owner on December 16, 2026, together with the running-server re-check.*
 
 The same exposure existed on POSIX in another form: a token file with a group or other permission bit
 was `chmod`-ed to `0600` and the same token kept, which erases the only record that it was readable.
