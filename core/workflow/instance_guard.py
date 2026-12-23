@@ -823,6 +823,16 @@ class InstanceGuard:
                     return
                 continue
             if renewed:
+                # A successful store update does not justify arming a local deadline
+                # that has already elapsed while this await was outstanding.  Use the
+                # same conservative (renewal-start + TTL) bound as _arm(), and fail
+                # closed immediately rather than waiting for the next heartbeat tick.
+                renewal_deadline_mono = started[0] + self._ttl_s
+                renewal_deadline_wall = started[1] + self._ttl_s
+                if (time.monotonic() >= renewal_deadline_mono
+                        or time.time() >= renewal_deadline_wall):
+                    handle.mark_lost("lease deadline passed while renewal was in progress")
+                    return
                 handle._arm(*started)
                 continue
             handle.mark_lost("lease renewal reported the claim gone")
