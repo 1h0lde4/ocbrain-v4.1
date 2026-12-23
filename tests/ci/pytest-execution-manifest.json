@@ -1,6 +1,6 @@
 {
   "schema_version": "pytest-execution-manifest/1",
-  "manifest_version": "0.4.0",
+  "manifest_version": "0.5.0",
   "pins": {
     "pytest": "9.2.0",
     "plugins": {
@@ -1153,48 +1153,44 @@
       "provenance": "identity and outcome observed on a hosted ubuntu-latest runner with the provisioned Docker Engine 29.8.2 (run 45584825671, job 139103634768, pytest 9.2.0 xunit2, printed to the job log by a throwaway step that read /tmp/pytest-junit.xml with scripts/ci_junit_manifest.parse_junit); the identity is Docker-gated because it skipped with the exact reason 'requires a reachable Docker daemon' in a local no-Docker pytest 9.2.0 xunit2 run of the same tree; strict xfail for the open DEBT-039 / DEBT-040 isolation gap (spec Appendix A); H-D11 tripwire inventory only, the in-test marker stays authoritative"
     },
     {
-      "id": "b01-xfail:tc03_sandbox_cannot_reach_a_siblings_proxy[docker-connect_method]",
+      "id": "b01-contract:tc03_sandbox_cannot_reach_a_siblings_proxy[docker-connect_method]",
       "source": "tests/core/sandbox/test_network_isolation_contract.py",
       "junit_classname": "tests.core.sandbox.test_network_isolation_contract",
       "junit_name": "test_tc03_sandbox_cannot_reach_a_siblings_proxy[docker-connect_method]",
-      "expected_outcome": "XFAIL",
-      "criticality": "known_gap",
+      "expected_outcome": "PASS",
+      "criticality": "security_contract",
       "required": true,
-      "condition": "OCBRAIN_SANDBOX_NETWORK_PROVISIONED=unset",
-      "provenance": "identity and outcome observed on a hosted ubuntu-latest runner with the provisioned Docker Engine 29.8.2 (run 45584825671, job 139103634768, pytest 9.2.0 xunit2, printed to the job log by a throwaway step that read /tmp/pytest-junit.xml with scripts/ci_junit_manifest.parse_junit); the identity is Docker-gated because it skipped with the exact reason 'requires a reachable Docker daemon' in a local no-Docker pytest 9.2.0 xunit2 run of the same tree; strict xfail for the open DEBT-039 / DEBT-040 isolation gap (spec Appendix A); H-D11 tripwire inventory only, the in-test marker stays authoritative"
+      "provenance": "identity first observed on a hosted runner as a strict xfail (run 45584825671, job 139103634768); observed passing (XPASS) on hosted runs of PR #155 from 2026-12-21 (job 157183374320) with B11's per-sandbox networks; owner approved the change to PASS on 2026-12-22. It does not close DEBT-039: TC-04 is still expected to fail"
     },
     {
-      "id": "b01-xfail:tc03_sandbox_cannot_reach_a_siblings_proxy[docker-handed_port]",
+      "id": "b01-contract:tc03_sandbox_cannot_reach_a_siblings_proxy[docker-handed_port]",
       "source": "tests/core/sandbox/test_network_isolation_contract.py",
       "junit_classname": "tests.core.sandbox.test_network_isolation_contract",
       "junit_name": "test_tc03_sandbox_cannot_reach_a_siblings_proxy[docker-handed_port]",
-      "expected_outcome": "XFAIL",
-      "criticality": "known_gap",
+      "expected_outcome": "PASS",
+      "criticality": "security_contract",
       "required": true,
-      "condition": "OCBRAIN_SANDBOX_NETWORK_PROVISIONED=unset",
-      "provenance": "identity and outcome observed on a hosted ubuntu-latest runner with the provisioned Docker Engine 29.8.2 (run 45584825671, job 139103634768, pytest 9.2.0 xunit2, printed to the job log by a throwaway step that read /tmp/pytest-junit.xml with scripts/ci_junit_manifest.parse_junit); the identity is Docker-gated because it skipped with the exact reason 'requires a reachable Docker daemon' in a local no-Docker pytest 9.2.0 xunit2 run of the same tree; strict xfail for the open DEBT-039 / DEBT-040 isolation gap (spec Appendix A); H-D11 tripwire inventory only, the in-test marker stays authoritative"
+      "provenance": "identity first observed on a hosted runner as a strict xfail (run 45584825671, job 139103634768); observed passing (XPASS) on hosted runs of PR #155 from 2026-12-21 (job 157183374320) with B11's per-sandbox networks; owner approved the change to PASS on 2026-12-22. It does not close DEBT-039: TC-04 is still expected to fail"
     },
     {
-      "id": "b01-xfail:tc03_sandbox_cannot_reach_a_siblings_proxy[docker-plain_http]",
+      "id": "b01-contract:tc03_sandbox_cannot_reach_a_siblings_proxy[docker-plain_http]",
       "source": "tests/core/sandbox/test_network_isolation_contract.py",
       "junit_classname": "tests.core.sandbox.test_network_isolation_contract",
       "junit_name": "test_tc03_sandbox_cannot_reach_a_siblings_proxy[docker-plain_http]",
-      "expected_outcome": "XFAIL",
-      "criticality": "known_gap",
+      "expected_outcome": "PASS",
+      "criticality": "security_contract",
       "required": true,
-      "condition": "OCBRAIN_SANDBOX_NETWORK_PROVISIONED=unset",
-      "provenance": "identity and outcome observed on a hosted ubuntu-latest runner with the provisioned Docker Engine 29.8.2 (run 45584825671, job 139103634768, pytest 9.2.0 xunit2, printed to the job log by a throwaway step that read /tmp/pytest-junit.xml with scripts/ci_junit_manifest.parse_junit); the identity is Docker-gated because it skipped with the exact reason 'requires a reachable Docker daemon' in a local no-Docker pytest 9.2.0 xunit2 run of the same tree; strict xfail for the open DEBT-039 / DEBT-040 isolation gap (spec Appendix A); H-D11 tripwire inventory only, the in-test marker stays authoritative"
+      "provenance": "identity first observed on a hosted runner as a strict xfail (run 45584825671, job 139103634768); observed passing (XPASS) on hosted runs of PR #155 from 2026-12-21 (job 157183374320) with B11's per-sandbox networks; owner approved the change to PASS on 2026-12-22. It does not close DEBT-039: TC-04 is still expected to fail"
     },
     {
-      "id": "b01-xfail:tc03_sandbox_cannot_reach_a_siblings_proxy[docker-scan]",
+      "id": "b01-contract:tc03_sandbox_cannot_reach_a_siblings_proxy[docker-scan]",
       "source": "tests/core/sandbox/test_network_isolation_contract.py",
       "junit_classname": "tests.core.sandbox.test_network_isolation_contract",
       "junit_name": "test_tc03_sandbox_cannot_reach_a_siblings_proxy[docker-scan]",
-      "expected_outcome": "XFAIL",
-      "criticality": "known_gap",
+      "expected_outcome": "PASS",
+      "criticality": "security_contract",
       "required": true,
-      "condition": "OCBRAIN_SANDBOX_NETWORK_PROVISIONED=unset",
-      "provenance": "identity and outcome observed on a hosted ubuntu-latest runner with the provisioned Docker Engine 29.8.2 (run 45584825671, job 139103634768, pytest 9.2.0 xunit2, printed to the job log by a throwaway step that read /tmp/pytest-junit.xml with scripts/ci_junit_manifest.parse_junit); the identity is Docker-gated because it skipped with the exact reason 'requires a reachable Docker daemon' in a local no-Docker pytest 9.2.0 xunit2 run of the same tree; strict xfail for the open DEBT-039 / DEBT-040 isolation gap (spec Appendix A); H-D11 tripwire inventory only, the in-test marker stays authoritative"
+      "provenance": "identity first observed on a hosted runner as a strict xfail (run 45584825671, job 139103634768); observed passing (XPASS) on hosted runs of PR #155 from 2026-12-21 (job 157183374320) with B11's per-sandbox networks; owner approved the change to PASS on 2026-12-22. It does not close DEBT-039: TC-04 is still expected to fail"
     },
     {
       "id": "b01-xfail:tc04_net_raw_attacker_gets_no_reply_from_sibling_or_host[docker-host_primary]",

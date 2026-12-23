@@ -18,7 +18,7 @@ sandbox, from a test-owned attacker container and from the host. Nothing here
 presupposes a firewall, a per-sandbox network or any other mechanism (ruling
 D3), and nothing in this file changes production code.
 
-Expected state (RED): on a Docker host WITHOUT the isolation mechanism, every
+Original state (RED): on a Docker host WITHOUT any isolation mechanism, every
 contract case below fails, and fails for the documented reason:
 
     TC-01, TC-02  a host service bound to 0.0.0.0 is reachable through the
@@ -27,6 +27,10 @@ contract case below fails, and fails for the documented reason:
                   scanning, by CONNECT and by plain HTTP     -> DEBT-039 (F1-F4)
     TC-04         a crafted frame from a NET_RAW attacker reaches the sibling's
                   proxy endpoint (DEBT-039) and a host service (DEBT-040)
+
+Current state: B11's per-sandbox networks make TC-03 pass, so it carries no
+marker (owner approved 2026-12-22). TC-01, TC-02 and TC-04 are still expected
+to fail; DEBT-039 and DEBT-040 both stay open.
 
 How "red for the right reason" is enforced (spec §16 B01 risk: a case that
 fails for the wrong reason would be hidden by a loose marker):
@@ -894,7 +898,6 @@ def _via_a(endpoint: tuple[str, int], payload: bytes) -> bytes:
 
 @needs_docker
 @pytest.mark.parametrize("vector", ["handed_port", "scan", "connect_method", "plain_http"])
-@_red_mark(Debt039Violation, "DEBT-039", "F1 to F4, a sandbox uses a sibling's proxy", "TC-03")
 @pytest.mark.asyncio
 async def test_tc03_sandbox_cannot_reach_a_siblings_proxy(vector, backend, tmp_path, host_baseline):
     upstream = _RecordingUpstream()
@@ -1101,16 +1104,27 @@ def _variant_marks(fn) -> list[list]:
     return variants
 
 
+# Contract cases that pass and so lost their expected-failure marker.
+_EARNED = frozenset({"test_tc03_sandbox_cannot_reach_a_siblings_proxy"})
+
+
 def test_every_contract_case_is_strictly_typed_and_names_its_debt():
     """A loose marker would hide a case that fails for the wrong reason (spec
     §16 B01, risk). Every variant of every contract case must carry exactly one
     xfail that is strict, names a ContractViolation subclass in `raises`, and
-    cites a debt."""
+    cites a debt.
+
+    TC-03 is the one exception: B11's per-sandbox networks made it pass (the
+    reconciliation document, section 25.9), so it carries no marker and a
+    failure is a plain failure. DEBT-039 stays open: TC-04 is still red."""
     functions = _contract_functions()
     assert functions, "no contract case found"
     for fn in functions:
         for marks in _variant_marks(fn):
             xfails = [m for m in marks if m.name == "xfail"]
+            if fn.__name__ in _EARNED:
+                assert not xfails, f"{fn.__name__}: the case passes and must not expect failure again"
+                continue
             assert len(xfails) == 1, f"{fn.__name__}: expected one xfail marker per variant, found {len(xfails)}"
             kwargs = xfails[0].kwargs
             assert kwargs.get("strict") is True, f"{fn.__name__}: the marker is not strict"
