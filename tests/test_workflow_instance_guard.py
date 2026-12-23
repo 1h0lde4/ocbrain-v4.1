@@ -827,6 +827,38 @@ class TestClaimHandle:
             assert handle.lost is True
             assert handle._deadline_mono == before
 
+    async def test_a_delayed_successful_renewal_cannot_arm_an_expired_local_deadline(
+        self, monkeypatch
+    ):
+        import core.workflow.instance_guard as guard_module
+
+        clock = _DeadlineClock()
+        monkeypatch.setattr(guard_module, "time", clock)
+        started = asyncio.Event()
+        finish = asyncio.Event()
+
+        class DelayedRenewStore:
+            async def renew(self, instance_id, *, holder_id, fencing_token, ttl_s):
+                started.set()
+                await finish.wait()
+                return True
+
+        guard = InstanceGuard(DelayedRenewStore(), ttl_s=10, renew_interval_s=0.01)
+        handle = ClaimHandle(
+            guard, "i", "A", scope=ClaimScope.HOST,
+            fencing_token=7, ttl_s=10, on_lost=None,
+        )
+        handle._arm(clock.monotonic_now, clock.wall_now)
+        heartbeat = asyncio.create_task(guard._renew_loop(handle))
+        await started.wait()
+        clock.advance(11)  # store response returns after renewal-start + TTL
+        finish.set()
+
+        await asyncio.wait_for(heartbeat, timeout=1.0)
+        assert handle.lost is True
+        assert "while renewal was in progress" in handle.lost_reason
+        assert handle._deadline_mono == 60.0  # it did not arm a new, already-expired deadline
+
     async def test_the_heartbeat_renews_with_the_claims_own_fencing_token(self):
         class Spy(_ScriptedStore):
             seen: list = []
