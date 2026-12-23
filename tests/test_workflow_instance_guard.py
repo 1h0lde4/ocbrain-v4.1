@@ -533,6 +533,7 @@ class TestSqliteClaimStore:
         event_store = SQLiteEventStore(db, clock=clock)
         store = SqliteClaimStore.from_event_store(event_store)
         out = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
+        clock.advance(5)  # renew/verify while the original 10-second lease is still live
         calls_before = clock.calls
 
         blocker = sqlite3.connect(db, timeout=5.0, isolation_level=None)
@@ -557,7 +558,7 @@ class TestSqliteClaimStore:
         assert await asyncio.to_thread(statement_seen.wait, 2.0)
         calls_while_waiting = clock.calls
         try:
-            clock.advance(11)  # the original lease expires while renewal waits for the writer
+            clock.advance(6)  # cross the original expiry while renewal waits for the writer
         finally:
             blocker.execute("ROLLBACK")
             blocker.close()
@@ -575,6 +576,7 @@ class TestSqliteClaimStore:
         event_store = SQLiteEventStore(db, clock=clock)
         store = SqliteClaimStore.from_event_store(event_store)
         out = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
+        clock.advance(5)  # renew/verify while the original 10-second lease is still live
 
         update_seen = threading.Event()
         continue_update = threading.Event()
@@ -596,7 +598,7 @@ class TestSqliteClaimStore:
         ))
         assert await asyncio.to_thread(update_seen.wait, 2.0)
         try:
-            clock.advance(11)  # the clock crosses expiry before the UPDATE executes
+            clock.advance(6)  # cross expiry before the UPDATE executes
         finally:
             continue_update.set()
 
@@ -612,6 +614,7 @@ class TestSqliteClaimStore:
         event_store = SQLiteEventStore(db, clock=clock)
         store = SqliteClaimStore.from_event_store(event_store)
         out = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
+        clock.advance(5)  # renew/verify while the original 10-second lease is still live
         calls_before = clock.calls
 
         blocker = sqlite3.connect(db, timeout=5.0, isolation_level=None)
@@ -636,7 +639,7 @@ class TestSqliteClaimStore:
         assert await asyncio.to_thread(statement_seen.wait, 2.0)
         calls_while_waiting = clock.calls
         try:
-            clock.advance(11)
+            clock.advance(6)
         finally:
             blocker.execute("ROLLBACK")
             blocker.close()
