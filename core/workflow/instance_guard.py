@@ -398,10 +398,10 @@ class SqliteClaimStore:
                 raise
 
     def _verify_sync(self, instance_id: str, holder_id: str, fencing_token: int) -> bool:
-        # Verification participates in the same serialization order as acquire/renew/
-        # release.  Without BEGIN IMMEDIATE, a SELECT can wait behind an exclusive SQLite
-        # lock after its clock argument was already sampled, then report a lease live using
-        # a pre-expiry timestamp.  Read the exact claim first, then sample the clock.
+        # Verification participates in the same writer serialization order as
+        # acquire/renew/release.  Otherwise it can inspect a claim while a writer is
+        # changing its authority state, and it can sample time before its row read.
+        # Take the reservation first, read the exact claim, then sample the clock.
         with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
