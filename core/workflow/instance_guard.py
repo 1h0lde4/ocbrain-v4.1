@@ -339,28 +339,84 @@ class SqliteClaimStore:
     def _renew_sync(
         self, instance_id: str, holder_id: str, fencing_token: int, ttl_s: float
     ) -> bool:
-        # One conditional UPDATE: the exact claim (holder AND token) AND a lease that has not
-        # expired.  Without the expiry condition a holder that resumed after a suspend could
-        # revive an expired row and win the race against a new claimant.
+        # The writer reservation is the claim-store serialization boundary.  Acquire it
+        # BEFORE reading the clock: a renewal that waits behind another SQLite writer must
+        # be judged at the time it actually gets the right to mutate, not at call entry.
+        #
+        # The conditional UPDATE is the renewal's linearization point.  The post-update
+        # clock sample is deliberately taken while the reservation is still held: if the
+        # process was suspended between the first sample and the UPDATE, the transaction
+        # rolls back rather than committing a renewal whose UPDATE occurred after expiry.
+        # Readers which decide authority (verify/fenced append) must use the same writer
+        # reservation, so they cannot observe an intermediate uncommitted renewal.
         with closing(self._connect()) as conn:
-            now = self._clock()
-            cur = conn.execute(
-                "UPDATE workflow_instance_claims SET lease_expires_at = ? "
-                "WHERE instance_id = ? AND holder_id = ? AND fencing_token = ? "
-                "AND lease_expires_at > ?",
-                (now + ttl_s, instance_id, holder_id, fencing_token, now),
-            )
-            return cur.rowcount == 1
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute(
+                    "SELECT lease_expires_at FROM workflow_instance_claims "
+                    "WHERE instance_id = ? AND holder_id = ? AND fencing_token = ?",
+                    (instance_id, holder_id, fencing_token),
+                ).fetchone()
+                if row is None:
+                    conn.execute("ROLLBACK")
+                    return False
+
+                expires_at = row[0]
+                now = self._clock()
+                if expires_at <= now:
+                    conn.execute("ROLLBACK")
+                    return False
+
+                renewed_until = now + ttl_s
+                cur = conn.execute(
+                    "UPDATE workflow_instance_claims SET lease_expires_at = ? "
+                    "WHERE instance_id = ? AND holder_id = ? AND fencing_token = ? "
+                    "AND lease_expires_at = ? AND lease_expires_at > ?",
+                    (
+                        renewed_until, instance_id, holder_id, fencing_token,
+                        expires_at, now,
+                    ),
+                )
+                if cur.rowcount != 1:
+                    conn.execute("ROLLBACK")
+                    return False
+
+                # Detect suspension/preemption after the pre-update sample.  Expiry is
+                # inclusive: equality is already lost under Model A.  Also reject a
+                # renewal whose newly assigned TTL elapsed before the transaction reached
+                # this check.
+                checked_at = self._clock()
+                if checked_at >= expires_at or checked_at >= renewed_until:
+                    conn.execute("ROLLBACK")
+                    return False
+
+                conn.execute("COMMIT")
+                return True
+            except BaseException:
+                with contextlib.suppress(sqlite3.Error):
+                    conn.execute("ROLLBACK")
+                raise
 
     def _verify_sync(self, instance_id: str, holder_id: str, fencing_token: int) -> bool:
+        # Verification participates in the same serialization order as acquire/renew/
+        # release.  Without BEGIN IMMEDIATE, a SELECT can wait behind an exclusive SQLite
+        # lock after its clock argument was already sampled, then report a lease live using
+        # a pre-expiry timestamp.  Read the exact claim first, then sample the clock.
         with closing(self._connect()) as conn:
-            row = conn.execute(
-                "SELECT 1 FROM workflow_instance_claims "
-                "WHERE instance_id = ? AND holder_id = ? AND fencing_token = ? "
-                "AND lease_expires_at > ?",
-                (instance_id, holder_id, fencing_token, self._clock()),
-            ).fetchone()
-            return row is not None
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute(
+                    "SELECT lease_expires_at FROM workflow_instance_claims "
+                    "WHERE instance_id = ? AND holder_id = ? AND fencing_token = ?",
+                    (instance_id, holder_id, fencing_token),
+                ).fetchone()
+                held = row is not None and row[0] > self._clock()
+                conn.execute("COMMIT")
+                return held
+            except BaseException:
+                with contextlib.suppress(sqlite3.Error):
+                    conn.execute("ROLLBACK")
+                raise
 
     def _release_sync(self, instance_id: str, holder_id: str) -> None:
         with closing(self._connect()) as conn:
