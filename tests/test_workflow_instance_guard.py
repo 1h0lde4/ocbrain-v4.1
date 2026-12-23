@@ -588,7 +588,7 @@ class TestSqliteClaimStore:
         assert renewed is False
         assert await store.verify("i", holder_id="A", fencing_token=out.fencing_token) is False
 
-    async def test_renew_rechecks_expiry_after_update_before_commit(self, tmp_path, monkeypatch):
+    async def test_renew_rolls_back_when_expiry_crosses_after_clock_sample_before_update(self, tmp_path, monkeypatch):
         """A pause after the first clock sample but before UPDATE must roll the write back."""
         db = str(tmp_path / "c.db")
         clock = _Clock()
@@ -620,6 +620,52 @@ class TestSqliteClaimStore:
             clock.advance(6)  # cross expiry before the UPDATE executes
         finally:
             continue_update.set()
+
+        assert await renewal is False
+        assert await store.verify("i", holder_id="A", fencing_token=out.fencing_token) is False
+
+    async def test_renew_rolls_back_when_expiry_crosses_after_update_before_commit(
+        self, tmp_path, monkeypatch
+    ):
+        """An UPDATE executed before expiry must be rolled back if the guarded check is late."""
+        db = str(tmp_path / "c.db")
+        clock = _Clock()
+        event_store = SQLiteEventStore(db, clock=clock)
+        store = SqliteClaimStore.from_event_store(event_store)
+        out = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
+        clock.advance(5)
+
+        update_applied = threading.Event()
+        continue_after_update = threading.Event()
+        connect = store._connect
+
+        class GateConnection:
+            def __init__(self, inner):
+                self.inner = inner
+
+            def execute(self, sql, params=()):
+                cursor = self.inner.execute(sql, params)
+                if sql.lstrip().upper().startswith("UPDATE WORKFLOW_INSTANCE_CLAIMS"):
+                    update_applied.set()
+                    if not continue_after_update.wait(2.0):
+                        raise RuntimeError("test barrier timed out after UPDATE")
+                return cursor
+
+            def close(self):
+                self.inner.close()
+
+        def gated_connect():
+            return GateConnection(connect())
+
+        monkeypatch.setattr(store, "_connect", gated_connect)
+        renewal = asyncio.create_task(store.renew(
+            "i", holder_id="A", fencing_token=out.fencing_token, ttl_s=10
+        ))
+        assert await asyncio.to_thread(update_applied.wait, 2.0)
+        try:
+            clock.advance(6)  # the UPDATE has run, but the transaction is not committed
+        finally:
+            continue_after_update.set()
 
         assert await renewal is False
         assert await store.verify("i", holder_id="A", fencing_token=out.fencing_token) is False
