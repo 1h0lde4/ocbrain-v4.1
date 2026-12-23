@@ -18,7 +18,10 @@ Evidence classes are kept apart: these are production-class tests of the real ``
 """
 
 import asyncio
+import subprocess
+import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -685,3 +688,130 @@ async def test_e3_http_subscriber_of_an_already_finished_execution_ends_immediat
     await runtime.execute(_chain(("a", "Quick")), query="q", metadata={"execution_id": "x-http-late"})
     response = await asyncio.wait_for(_sse_get("x-http-late"), 10)
     assert response.status_code == 200
+
+
+# ── CD-5: retention of abandoned watchdogs and shutdown policy S2 ─────────────────────────────
+
+
+async def _abandoned_watchdog(monkeypatch, release: asyncio.Event):
+    """A REAL watchdog whose child suppresses cancellation until ``release`` is set."""
+    async def stubborn(self):
+        while not release.is_set():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                continue
+
+    monkeypatch.setattr(GraphExecutionWatchdog, "_run", stubborn)
+    watchdog = GraphExecutionWatchdog(ExecutionGraph("g-ab", title="t"), None, None, None,
+                                      stop_timeout=0.05, cancel_grace=0.05)
+    watchdog.start()
+    await asyncio.sleep(0)
+    return watchdog
+
+
+@pytest.mark.asyncio
+async def test_abandoned_watchdog_is_retained_reported_and_released_when_its_child_ends(tmp_path, monkeypatch):
+    runtime, _ = _runtime(tmp_path, Quick)
+    release = asyncio.Event()
+    watchdog = await _abandoned_watchdog(monkeypatch, release)
+    from core.workflow.runtime import _RunProgress
+    progress = _RunProgress()
+    outcome = await runtime._stop_watchdog(watchdog, progress)
+    assert outcome.value == progress.watchdog_outcome.value
+    assert runtime.abandoned_watchdogs() == [watchdog], "the owner retains the abandoned watchdog"
+    assert await runtime.shutdown_abandoned(0.1) == [watchdog], "still pending after the bounded wait"
+    release.set()
+    assert await runtime.shutdown_abandoned(2.0) == []
+    assert runtime.abandoned_watchdogs() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("child_ends", [True, False], ids=["child_ends_in_time", "child_never_ends"])
+async def test_main_shutdown_terminates_only_when_a_child_survives(tmp_path, monkeypatch, child_ends):
+    main = pytest.importorskip("main")
+    runtime, _ = _runtime(tmp_path, Quick)
+    release = asyncio.Event()
+    watchdog = await _abandoned_watchdog(monkeypatch, release)
+    from core.workflow.runtime import _RunProgress
+    await runtime._stop_watchdog(watchdog, _RunProgress())
+
+    flushed, exits = [], []
+
+    class Store:
+        async def stop(self):
+            flushed.append("state")
+
+    from core.config import config
+    monkeypatch.setattr(config, "flush", lambda: flushed.append("config"))
+    monkeypatch.setattr(main, "state_store", Store())
+    monkeypatch.setattr(main.logging, "shutdown", lambda: None)
+    if child_ends:
+        asyncio.get_running_loop().call_later(0.1, release.set)
+    await main._shutdown_abandoned_watchdogs(runtime, wait_s=0.5, terminate=exits.append)
+    if child_ends:
+        assert exits == [] and flushed == []
+    else:
+        assert exits == [1] and flushed == ["config", "state"], "state is flushed BEFORE terminating"
+        release.set()
+        await runtime.shutdown_abandoned(2.0)
+
+
+def test_main_calls_the_watchdog_shutdown_policy_after_orchestrator_close():
+    source = (Path(__file__).resolve().parent.parent / "main.py").read_text(encoding="utf-8")
+    assert source.count("await _shutdown_abandoned_watchdogs(workflow_runtime)") == 1
+    assert source.index("await orchestrator.close()") < source.index(
+        "await _shutdown_abandoned_watchdogs(workflow_runtime)")
+
+
+_SHUTDOWN_CHILD = """
+import asyncio, logging, sys
+sys.path.insert(0, {repo!r})
+import main
+from core.workflow.runtime import WorkflowRuntime, _RunProgress
+from core.runtime.watchdog import GraphExecutionWatchdog
+from core.runtime.execution_graph import ExecutionGraph
+
+async def stubborn(self):
+    while True:
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            pass
+
+async def amain():
+    GraphExecutionWatchdog._run = stubborn
+    wd = GraphExecutionWatchdog(ExecutionGraph("g", title="t"), None, None, None,
+                                stop_timeout=0.05, cancel_grace=0.05)
+    wd.start()
+    await asyncio.sleep(0)
+    rt = WorkflowRuntime.__new__(WorkflowRuntime)
+    rt._abandoned_watchdogs = []
+    await rt._stop_watchdog(wd, _RunProgress())
+    print("abandoned", flush=True)
+    if {policy!r}:
+        class Store:
+            async def stop(self): pass
+        main.state_store = Store()
+        from core.config import config
+        config.flush = lambda: None
+        await main._shutdown_abandoned_watchdogs(rt, wait_s=0.2)
+
+asyncio.run(amain())
+"""
+
+
+@pytest.mark.parametrize("policy", [True, False], ids=["with_policy_S2", "without_policy_hangs"])
+def test_shutdown_with_an_uncancellable_child_is_bounded_only_by_the_policy(tmp_path, policy):
+    """F-06 end to end in a real process: ``asyncio.run()`` waits for ever for a suppressing child."""
+    pytest.importorskip("main")
+    repo = str(Path(__file__).resolve().parent.parent)
+    code = _SHUTDOWN_CHILD.format(repo=repo, policy=policy)
+    try:
+        done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True,
+                              timeout=60 if policy else 15)
+    except subprocess.TimeoutExpired as exc:
+        assert not policy, f"the policy did not bound the shutdown: {exc.stderr}"
+        return
+    assert policy, "without the policy the process was expected to hang"
+    assert done.returncode == 1 and "abandoned" in done.stdout, done.stderr[-2000:]

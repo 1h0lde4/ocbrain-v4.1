@@ -1183,6 +1183,27 @@ class WorkflowRuntime:
         ]
         return list(self._abandoned_watchdogs)
 
+    async def shutdown_abandoned(self, wait_s: float) -> List[GraphExecutionWatchdog]:
+        """Process-shutdown policy S2, owner half (Q-B14): wait at most ``wait_s`` for abandoned
+        watchdog children to end, then report and RETURN the ones that have not.
+
+        It never cancels again and never claims termination: asyncio has no forced stop. What to do
+        with survivors (terminate the process) is the process owner's decision, see ``main.py``.
+        The short poll is confined to shutdown: an abandoned watchdog has no completion awaitable.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + wait_s
+        while self.abandoned_watchdogs() and loop.time() < deadline:
+            await asyncio.sleep(min(0.05, max(0.0, deadline - loop.time())))
+        remaining = self.abandoned_watchdogs()
+        if remaining:
+            logger.error(
+                "WorkflowRuntime: %d graph watchdog task(s) still not stopped after waiting %.1fs "
+                "at shutdown (states: %s)", len(remaining), wait_s,
+                ", ".join(w.state.value for w in remaining),
+            )
+        return remaining
+
     @staticmethod
     def _cancel_node_states(node_states: Dict[str, WorkflowNodeState]) -> None:
         """Workflow-level node states: RUNNING -> CANCELLED, monotonic (terminal and never-started
