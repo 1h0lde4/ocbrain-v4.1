@@ -53,6 +53,7 @@ from core.events.fencing import Fence, FencedOutError, FencingUnsupportedError
 from core.workflow.instance_guard import (
     AcquireOutcome,
     ClaimError,
+    ClaimHandle,
     ClaimInfo,
     ClaimScope,
     ClaimUnavailableError,
@@ -85,6 +86,24 @@ class _Clock:
 
     def advance(self, seconds: float) -> None:
         self.now += seconds
+
+
+class _DeadlineClock:
+    """Controllable monotonic/wall pair for ClaimHandle deadline interleavings."""
+
+    def __init__(self, monotonic: float = 50.0, wall: float = 1000.0) -> None:
+        self.monotonic_now = monotonic
+        self.wall_now = wall
+
+    def monotonic(self) -> float:
+        return self.monotonic_now
+
+    def time(self) -> float:
+        return self.wall_now
+
+    def advance(self, seconds: float) -> None:
+        self.monotonic_now += seconds
+        self.wall_now += seconds
 
 
 class _ScriptedStore:
@@ -709,6 +728,68 @@ class TestClaimHandle:
             assert await handle.verify() is False
             assert "deadline" in handle.lost_reason
         assert len(reasons) == 1 and "deadline" in reasons[0]
+
+    async def test_verify_rechecks_local_deadline_after_delayed_store_success(self, monkeypatch):
+        import core.workflow.instance_guard as guard_module
+
+        clock = _DeadlineClock()
+        monkeypatch.setattr(guard_module, "time", clock)
+        started = asyncio.Event()
+        finish = asyncio.Event()
+
+        class DelayedStore:
+            async def verify(self, instance_id, *, holder_id, fencing_token):
+                started.set()
+                await finish.wait()
+                return True
+
+        class GuardStub:
+            _store = DelayedStore()
+
+        handle = ClaimHandle(
+            GuardStub(), "i", "A", scope=ClaimScope.HOST,
+            fencing_token=7, ttl_s=10, on_lost=None,
+        )
+        handle._arm(clock.monotonic_now, clock.wall_now)
+        verification = asyncio.create_task(handle.verify())
+        await started.wait()
+        clock.advance(11)  # the store response arrives after both local deadlines
+        finish.set()
+
+        assert await verification is False
+        assert handle.lost is True
+        assert "deadline" in handle.lost_reason
+
+    async def test_verify_rechecks_local_deadline_after_store_becomes_unavailable(self, monkeypatch):
+        import core.workflow.instance_guard as guard_module
+
+        clock = _DeadlineClock()
+        monkeypatch.setattr(guard_module, "time", clock)
+        started = asyncio.Event()
+        finish = asyncio.Event()
+
+        class DelayedUnavailableStore:
+            async def verify(self, instance_id, *, holder_id, fencing_token):
+                started.set()
+                await finish.wait()
+                raise OSError("store unavailable")
+
+        class GuardStub:
+            _store = DelayedUnavailableStore()
+
+        handle = ClaimHandle(
+            GuardStub(), "i", "A", scope=ClaimScope.HOST,
+            fencing_token=7, ttl_s=10, on_lost=None,
+        )
+        handle._arm(clock.monotonic_now, clock.wall_now)
+        verification = asyncio.create_task(handle.verify())
+        await started.wait()
+        clock.advance(11)
+        finish.set()
+
+        assert await verification is False
+        assert handle.lost is True
+        assert "deadline" in handle.lost_reason
 
     async def test_an_unreachable_store_cannot_extend_a_lease(self):
         store = _ScriptedStore(renew_results=[OSError("db locked")] * 50,
