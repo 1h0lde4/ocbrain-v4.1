@@ -77,8 +77,10 @@ class _Clock:
 
     def __init__(self, start: float = 1000.0) -> None:
         self.now = start
+        self.calls = 0
 
     def __call__(self) -> float:
+        self.calls += 1
         return self.now
 
     def advance(self, seconds: float) -> None:
@@ -521,6 +523,125 @@ class TestSqliteClaimStore:
         clock.advance(10)  # lease_expires_at <= now: acquire purges such a row, so must renew refuse it
         assert await store.renew(
             "i", holder_id="A", fencing_token=out.fencing_token, ttl_s=10) is False
+
+    async def test_renew_waiting_for_writer_samples_clock_after_reservation(
+        self, tmp_path, monkeypatch
+    ):
+        """A renewal queued behind another writer must not reuse its call-entry time."""
+        db = str(tmp_path / "c.db")
+        clock = _Clock()
+        store = SqliteClaimStore(db, clock=clock)
+        out = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
+        calls_before = clock.calls
+
+        blocker = sqlite3.connect(db, timeout=5.0, isolation_level=None)
+        blocker.execute("BEGIN IMMEDIATE")
+        first_statement = []
+        statement_seen = threading.Event()
+        connect = store._connect
+
+        def traced_connect():
+            conn = connect()
+            def trace(sql):
+                if not first_statement:
+                    first_statement.append(sql)
+                    statement_seen.set()
+            conn.set_trace_callback(trace)
+            return conn
+
+        monkeypatch.setattr(store, "_connect", traced_connect)
+        renewal = asyncio.create_task(store.renew(
+            "i", holder_id="A", fencing_token=out.fencing_token, ttl_s=10
+        ))
+        assert await asyncio.to_thread(statement_seen.wait, 2.0)
+        calls_while_waiting = clock.calls
+        try:
+            clock.advance(11)  # the original lease expires while renewal waits for the writer
+        finally:
+            blocker.execute("ROLLBACK")
+            blocker.close()
+
+        renewed = await renewal
+        assert first_statement[0].strip().upper().startswith("BEGIN IMMEDIATE")
+        assert calls_while_waiting == calls_before
+        assert renewed is False
+        assert await store.verify("i", holder_id="A", fencing_token=out.fencing_token) is False
+
+    async def test_renew_rechecks_expiry_after_update_before_commit(self, tmp_path, monkeypatch):
+        """A pause after the first clock sample but before UPDATE must roll the write back."""
+        db = str(tmp_path / "c.db")
+        clock = _Clock()
+        store = SqliteClaimStore(db, clock=clock)
+        out = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
+
+        update_seen = threading.Event()
+        continue_update = threading.Event()
+        connect = store._connect
+
+        def traced_connect():
+            conn = connect()
+            def trace(sql):
+                if sql.lstrip().upper().startswith("UPDATE WORKFLOW_INSTANCE_CLAIMS"):
+                    update_seen.set()
+                    if not continue_update.wait(2.0):
+                        raise RuntimeError("test barrier timed out before UPDATE")
+            conn.set_trace_callback(trace)
+            return conn
+
+        monkeypatch.setattr(store, "_connect", traced_connect)
+        renewal = asyncio.create_task(store.renew(
+            "i", holder_id="A", fencing_token=out.fencing_token, ttl_s=10
+        ))
+        assert await asyncio.to_thread(update_seen.wait, 2.0)
+        try:
+            clock.advance(11)  # the clock crosses expiry before the UPDATE executes
+        finally:
+            continue_update.set()
+
+        assert await renewal is False
+        assert await store.verify("i", holder_id="A", fencing_token=out.fencing_token) is False
+
+    async def test_verify_waiting_for_exclusive_reader_samples_clock_after_lock(
+        self, tmp_path, monkeypatch
+    ):
+        """A lock-delayed SELECT must not validate using a timestamp sampled before it waited."""
+        db = str(tmp_path / "c.db")
+        clock = _Clock()
+        store = SqliteClaimStore(db, clock=clock)
+        out = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
+        calls_before = clock.calls
+
+        blocker = sqlite3.connect(db, timeout=5.0, isolation_level=None)
+        blocker.execute("BEGIN EXCLUSIVE")
+        first_statement = []
+        statement_seen = threading.Event()
+        connect = store._connect
+
+        def traced_connect():
+            conn = connect()
+            def trace(sql):
+                if not first_statement:
+                    first_statement.append(sql)
+                    statement_seen.set()
+            conn.set_trace_callback(trace)
+            return conn
+
+        monkeypatch.setattr(store, "_connect", traced_connect)
+        verification = asyncio.create_task(store.verify(
+            "i", holder_id="A", fencing_token=out.fencing_token
+        ))
+        assert await asyncio.to_thread(statement_seen.wait, 2.0)
+        calls_while_waiting = clock.calls
+        try:
+            clock.advance(11)
+        finally:
+            blocker.execute("ROLLBACK")
+            blocker.close()
+
+        held = await verification
+        assert first_statement[0].strip().upper().startswith("BEGIN IMMEDIATE")
+        assert calls_while_waiting == calls_before
+        assert held is False
 
     async def test_renew_extends_and_release_frees(self, tmp_path):
         clock = _Clock()
