@@ -601,10 +601,10 @@ class TestSqliteClaimStore:
         assert await renewal is False
         assert await store.verify("i", holder_id="A", fencing_token=out.fencing_token) is False
 
-    async def test_verify_waiting_for_exclusive_reader_samples_clock_after_lock(
+    async def test_verify_waiting_for_writer_samples_clock_after_reservation(
         self, tmp_path, monkeypatch
     ):
-        """A lock-delayed SELECT must not validate using a timestamp sampled before it waited."""
+        """A verifier must join the claim-writer order before sampling authority time."""
         db = str(tmp_path / "c.db")
         clock = _Clock()
         store = SqliteClaimStore(db, clock=clock)
@@ -612,7 +612,7 @@ class TestSqliteClaimStore:
         calls_before = clock.calls
 
         blocker = sqlite3.connect(db, timeout=5.0, isolation_level=None)
-        blocker.execute("BEGIN EXCLUSIVE")
+        blocker.execute("BEGIN IMMEDIATE")
         first_statement = []
         statement_seen = threading.Event()
         connect = store._connect
