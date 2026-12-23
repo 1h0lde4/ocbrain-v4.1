@@ -850,3 +850,14 @@ The owner replied "authorised" to the question whether to enrol the five root-on
 - **To confirm:** DR-6 (PROPOSED), the IPv6-before-capacity order, the `ci.yml` IPv6-off step, two extra test files. From B11 on, networked sandboxes are refused on hosts with IPv6 on.
 - **Next after the decision:** B12 (fixed proxy port and canary; replace the `3128` pin with an equality test), from `b11-lifecycle`.
 - The session ran on Sonnet 5.5 and then 5.6, not the Opus the task asked for.
+
+## 22. Addendum, 2026-12-23: TC-03 approval, CI green
+
+This supersedes section 21 where they differ.
+
+- **Owner decision.** On 2026-12-22 01:27 the owner answered "Yes" to: "Do you approve removing the four TC-03 \"expected to fail\" markers on PR #155, changing their four CI manifest entries to \"expected to pass\", and updating the two tests that check those lists?" It is not a merge authorization.
+- **Applied** in `a246192` (branch `sandbox-network-isolation/b11-lifecycle`, pushed): reconciliation section 25.9.
+- **Hosted CI on `a246192`:** tests (3027 passed, 31 skipped, 5 xfailed; verdict green), typecheck-b03 and drift-and-ownership all succeeded.
+- **Local:** sandbox and CI test files 853 passed, 97 skipped, 4 xfailed, 2 failed (the `TestExecutionChecksSteps` pair, which also fails on this host without the change); one A9 test deselected for host reasons.
+- **Still open:** DEBT-039 (TC-04), DEBT-040 (TC-01, TC-02, TC-04). #149, #151, #155 unmerged. The "To confirm" list in section 21 stands.
+- **Next step:** B12 from `b11-lifecycle` (fixed proxy port 3128 and canary; replace the pin test with the S4 equality test), stopping at genuine owner decisions.
