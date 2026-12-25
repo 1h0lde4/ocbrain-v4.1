@@ -861,3 +861,11 @@ This supersedes section 21 where they differ.
 - **Local:** sandbox and CI test files 853 passed, 97 skipped, 4 xfailed, 2 failed (the `TestExecutionChecksSteps` pair, which also fails on this host without the change); one A9 test deselected for host reasons.
 - **Still open:** DEBT-039 (TC-04), DEBT-040 (TC-01, TC-02, TC-04). #149, #151, #155 unmerged. The "To confirm" list in section 21 stands.
 - **Next step:** B12 from `b11-lifecycle` (fixed proxy port 3128 and canary; replace the pin test with the S4 equality test), stopping at genuine owner decisions.
+
+## 23. Addendum, 2026-12-25: B12
+
+- **Owner decision 2026-12-24** ("Accept b12 solution"): digest-pinned busybox canary; CI pulls it and installs the two rules on the hosted runner only.
+- **State:** `sandbox-network-isolation/b12-canary`, PR #160, code `0e96fc4` plus a docs commit. Evidence: reconciliation section 26. Nothing merged.
+- **Waiting on the owner:** removing the TC-01, TC-02 and TC-04 markers (CI is red only for their XPASS). Also to confirm: no canary timer.
+- **Not done:** independent review of the B12 diff; B13.
+- VM job for the refusal checks: `vm-harness/job-b12.sh` and `vm-harness/b12_checks.py`.
