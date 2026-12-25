@@ -37,6 +37,7 @@ Architecture:
            "pure" capability path with no maturity-tracking layer.
 """
 
+import os
 import sys
 
 # `ocbrain token [--show|--rotate]`: in a packaged install this binary IS `ocbrain`.
@@ -510,6 +511,38 @@ async def main():
             log.exception("Authentication audit drain failed at shutdown")
         log.info("Shutting down Orchestrator...")
         await orchestrator.close()
+        await _shutdown_abandoned_watchdogs(workflow_runtime)
+
+
+# Shutdown policy S2 for abandoned graph watchdogs (C-b design section 16, Q-B14; C-d).
+ABANDONED_WATCHDOG_WAIT_S = 5.0
+
+
+def _terminate_process(code: int) -> None:
+    os._exit(code)
+
+
+async def _shutdown_abandoned_watchdogs(workflow_runtime, *, wait_s: float = ABANDONED_WATCHDOG_WAIT_S,
+                                        terminate=_terminate_process) -> None:
+    """Report abandoned watchdogs, wait a bounded time, and terminate explicitly if any survive.
+
+    ``asyncio.run()`` cancels every remaining task and then waits for all of them with NO timeout, so a
+    child that suppresses cancellation would hang shutdown for ever. Terminating skips the ``__main__``
+    cleanup, so the persistent state is flushed here first.
+    """
+    if not workflow_runtime.abandoned_watchdogs():
+        return
+    if not await workflow_runtime.shutdown_abandoned(wait_s):
+        return
+    log.critical("Shutdown: abandoned watchdog task(s) will not end; terminating the process")
+    try:
+        from core.config import config as _cfg
+        _cfg.flush()
+        await asyncio.wait_for(state_store.stop(), timeout=wait_s)
+    except Exception:
+        log.exception("Flush before forced termination failed")
+    logging.shutdown()
+    terminate(1)
 
 
 def _handle_sigterm(sig, frame):
