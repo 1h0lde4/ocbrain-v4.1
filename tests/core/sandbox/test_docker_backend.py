@@ -141,6 +141,11 @@ def _networked_backend(image_ref: str, **overrides: object) -> DockerBackend:
         state_dir=_test_state_dir(),
         bridge_facts=_no_ipv6_bridge_facts,
     )
+    # A host without registry access (the disposable VM) names a locally built
+    # canary image here; unset, the pinned product image is used.
+    local_canary = os.environ.get("OCBRAIN_TEST_CANARY_IMAGE")
+    if local_canary:
+        kwargs["canary_image"] = local_canary
     kwargs.update(overrides)
     return DockerBackend(image_ref=image_ref, **kwargs)  # type: ignore[arg-type]
 
@@ -2837,6 +2842,10 @@ class _FakeDaemon:
         self.refuse_network_rm = False
         self.inspect_mutator = None  # callable(element) applied to `network inspect` output only
         self.after_name_listing = None  # callable() run once after a bare `network ls --format {{.Name}}`
+        self.canary_image_present = True
+        self.canary_exit = 0
+        self.canary_output = "ocbrain-canary positive=0 negative=1\n"
+        self.on_canary = None  # callable(argv) run while the canary "runs"
         self.peak_sandbox_networks = 0
         self._serial = 0
         real_exec = asyncio.create_subprocess_exec
@@ -2907,6 +2916,12 @@ class _FakeDaemon:
             return _FakeProc(1, "", "fake daemon: container inspect is not modelled")
         if head == "network":
             return self._network(argv[1:])
+        if argv[:2] == ["image", "inspect"]:
+            if not self.canary_image_present:
+                return _FakeProc(1, "", "Error response from daemon: No such image")
+            return _FakeProc(out="sha256:" + "b" * 64 + "\n")
+        if head == "run":
+            return self._run_canary(argv[1:])
         if head == "create":
             return self._create_container(argv[1:])
         if head == "ps":
@@ -3050,6 +3065,19 @@ class _FakeDaemon:
         if any(c["name"] == name for c in self.containers.values()):
             return _FakeProc(1, "", f"Error response from daemon: Conflict. The container name {name} is already in use")
         return _FakeProc(out=self.add_container(name, labels, network) + "\n")
+
+    def _run_canary(self, a: list[str]) -> _FakeProc:
+        """`docker run` is only ever the canary. Like the real CLI without
+        `--rm`, the container stays until it is removed."""
+        name = a[a.index("--name") + 1]
+        network = a[a.index("--network") + 1]
+        labels = dict(a[i + 1].partition("=")[::2] for i, x in enumerate(a) if x == "--label")
+        if network not in self.networks:
+            return _FakeProc(125, "", f"Error response from daemon: network {network} not found")
+        self.add_container(name, labels, network)
+        if self.on_canary is not None:
+            self.on_canary(a)
+        return _FakeProc(self.canary_exit, self.canary_output)
 
     def _ps(self, a: list[str]) -> _FakeProc:
         filters = [a[i + 1].partition("=")[2] for i, x in enumerate(a) if x == "--filter"]
@@ -3742,7 +3770,7 @@ async def test_tc09_a_proxy_that_cannot_start_leaves_no_network_behind(fake, stu
         raise OSError(99, "Cannot assign requested address")
 
     monkeypatch.setattr(_docker_backend_module.AllowlistProxy, "start", cannot_bind)
-    with pytest.raises(OSError):
+    with pytest.raises(DockerBackendError, match="could not bind"):
         await backend.create(_b11_request(tmp_path))
     assert fake.containers == {}
     _assert_baseline(fake, backend, stub_proxies)
@@ -3802,7 +3830,8 @@ async def test_tc10_a_double_destroy_removes_once_and_returns_the_slot_once(fake
     await backend.destroy(handle)  # and once more, sequentially
     _assert_baseline(fake, backend, stub_proxies)
     assert len(fake.calls_matching("network", "rm")) == 1
-    assert len([c for c in fake.calls if c[:2] == ("rm", "-f")]) == 1
+    removed = [c[2] for c in fake.calls if c[:2] == ("rm", "-f")]
+    assert [n.startswith("ocbrain-sbxcanary-") for n in removed] == [True, False]  # the canary, then the sandbox, once each
     # The limit did not open up: it is still 2.
     held = [await backend.create(_b11_request(tmp_path, f"w{i}")) for i in range(2)]
     with pytest.raises(DockerBackendCapacityError):

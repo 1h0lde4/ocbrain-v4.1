@@ -78,9 +78,9 @@ the daemon arbitrates across processes), the proxy on that network's gateway,
 the container; and the reverse, with a slot released only after its network's
 removal is confirmed. Every container carries an owner label and every
 networked backend instance holds an owner lease, so `reap_orphans()` can
-remove what a provably dead controller left and nothing else. NOT here: the
-fixed proxy port, the canary and every firewall check (B12, B13), and any
-capability claim (B21): `NETWORK_ALLOWLIST` stays withdrawn and per-sandbox
+remove what a provably dead controller left and nothing else. B12 adds the
+fixed proxy port and the fail-closed canary (rule installation stays outside
+this process). NOT here: the gate evidence (B13) and any capability claim (B21): `NETWORK_ALLOWLIST` stays withdrawn and per-sandbox
 egress enforcement is still not demonstrated.
 
 Scope discipline (addendum B4 / base prompt Definition of Done): this
@@ -100,15 +100,18 @@ import json
 import logging
 import os
 import shutil
+import socket
 import tempfile
 import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import NoReturn
 
 from core.sandbox.backend import SandboxBackend
 from core.sandbox.backends._net_proxy import AllowlistProxy
 from core.sandbox.backends._sandbox_network import (
+    CANARY_NAME_PREFIX,
     LABEL_HANDLE,
     LABEL_OWNER,
     LABEL_PROBE,
@@ -116,6 +119,8 @@ from core.sandbox.backends._sandbox_network import (
     LABEL_SANDBOX_VALUE,
     MAX_CONCURRENT_SANDBOX_NETWORKS,
     PROBE_NAME_PREFIX,
+    SANDBOX_CANARY_IMAGE,
+    SANDBOX_PROXY_PORT,
     BridgeIpv6Facts,
     Ipv6Sources,
     NetworkSlot,
@@ -127,6 +132,8 @@ from core.sandbox.backends._sandbox_network import (
     SandboxNetworkTopologyError,
     bridge_ipv6_problem,
     bridge_name_for_handle,
+    canary_command,
+    canary_problem,
     default_state_dir,
     effective_limit,
     emit_network_event,
@@ -290,6 +297,13 @@ class DockerBackendIPv6RefusedError(DockerBackendError):
 # Pure functions — no Docker daemon required. Real, run-now tests live
 # in tests/core/sandbox/test_docker_backend.py.
 # --------------------------------------------------------------------
+
+
+class DockerBackendEnforcementError(DockerBackendError):
+    """A networked sandbox was refused because enforcement could not be shown
+    (INV-3, spec section 7): the canary image is not provisioned, or the canary
+    did not report "enforced". Retrying will not help until the host is
+    provisioned."""
 
 
 def _build_container_env(
@@ -498,6 +512,8 @@ _NETWORK_REMOVE_RETRY_SEC = 0.15
 # never cancelled; past this bound the caller stops waiting and the unwind
 # finishes on its own (see `_run_unwind`).
 _UNWIND_WAIT_SEC = 60.0
+# The whole canary run (container start included; 2.3 s measured, study F22).
+_CANARY_TIMEOUT_SEC = 30.0
 _logger = logging.getLogger("ocbrain.sandbox.network")
 
 
@@ -592,6 +608,8 @@ class _NetworkAcquisition:
     network_attempted: bool = False
     network_name: str | None = None
     gateway: str | None = None
+    # Set BEFORE the canary is started, for the same reason.
+    canary_name: str | None = None
 
 
 @dataclass
@@ -604,6 +622,7 @@ class _StrandedNetwork:
     container_name: str
     limiter: NetworkSlotLimiter | None
     slot: NetworkSlot | None
+    canary_name: str | None = None
 
 
 @dataclass
@@ -635,19 +654,22 @@ class DockerBackend(SandboxBackend):
         capacity_probe: Callable[[], Awaitable[int]] | None = None,
         state_dir: str | None = None,
         bridge_facts: Callable[[str], BridgeIpv6Facts] | None = None,
+        canary_image: str = SANDBOX_CANARY_IMAGE,
     ) -> None:
         """`image_ref` is backend-private configuration (addendum A3),
         never read from SandboxRequest. Fails at construction time if no
         image is configured, rather than silently deferring the failure
         to the first create() call.
 
-        The four keyword-only arguments are injection points for tests of the
-        B11 network guards; production passes none of them, and each default
+        The keyword-only arguments are injection points for tests of the
+        network guards; production passes none of them, and each default
         is the real thing: the host's procfs for ``ipv6_sources``, a probe that
         creates networks on the daemon for ``capacity_probe``, a private
         directory under the temporary directory (or
         ``$OCBRAIN_SANDBOX_STATE_DIR``) for ``state_dir``, the host's sysfs and
-        procfs for ``bridge_facts``. None of them is read from a request."""
+        procfs for ``bridge_facts``, the pinned ``SANDBOX_CANARY_IMAGE`` for
+        ``canary_image``. None of them is read from a request or from the
+        environment, and there is no way to switch the canary off."""
         resolved_ref = image_ref or os.environ.get(_IMAGE_REF_ENV_VAR)
         if not resolved_ref:
             raise ValueError(
@@ -664,6 +686,7 @@ class DockerBackend(SandboxBackend):
         self._capacity_probe = capacity_probe
         self._state_dir = state_dir
         self._bridge_facts = bridge_facts
+        self._canary_image = canary_image
         self._daemon_id: str | None = None
         self._lease: OwnerLease | None = None
         self._lease_dir: str | None = None
@@ -1050,6 +1073,75 @@ class DockerBackend(SandboxBackend):
             gateway=gateway,
         )
 
+    async def _run_canary(self, acq: _NetworkAcquisition) -> None:
+        """Spec section 10, step 5 (section 7.3): on the sandbox's own network,
+        with the proxy already listening, one throwaway container must reach the
+        proxy port and must NOT reach a listener this method binds to 0.0.0.0.
+        Anything else raises. It runs on every networked create; nothing is
+        cached, so this is also the re-run policy of v1 (no timer)."""
+        assert acq.network_name is not None and acq.gateway is not None
+        try:
+            code, _out, err = await _docker("image", "inspect", "--format", "{{.Id}}", self._canary_image)
+        except OSError as exc:
+            raise DockerBackendError(f"docker image inspect could not run: {exc}") from exc
+        if code != 0:
+            self._refuse_canary(
+                acq, f"the canary image {self._canary_image!r} is not provisioned on this daemon: {err.strip()}"
+            )
+
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        accepted = False
+        try:
+            listener.bind(("0.0.0.0", 0))
+            listener.listen(4)
+            listener.setblocking(False)
+            negative_port = int(listener.getsockname()[1])
+            if negative_port == SANDBOX_PROXY_PORT:
+                self._refuse_canary(acq, "the negative probe listener was given the proxy port")
+            acq.canary_name = f"{CANARY_NAME_PREFIX}{acq.handle_id}"
+            args = [
+                "run", "--name", acq.canary_name, "--pull", "never",
+                "--network", acq.network_name,
+                "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                "--memory", "32m", "--pids-limit", "16",
+                "--label", f"{LABEL_SANDBOX}={LABEL_SANDBOX_VALUE}",
+                "--label", f"ocbrain.container_name={acq.canary_name}",
+                "--label", f"{_CONTAINER_OWNER_LABEL}={self._owner_id}",
+                "--entrypoint", "",
+                self._canary_image,
+                *canary_command(gateway=acq.gateway, proxy_port=SANDBOX_PROXY_PORT, negative_port=negative_port),
+            ]
+            try:
+                code, out, err = await asyncio.wait_for(_docker(*args), _CANARY_TIMEOUT_SEC)
+            except asyncio.TimeoutError:
+                self._refuse_canary(acq, f"the canary did not finish within {_CANARY_TIMEOUT_SEC:.0f}s")
+            except OSError as exc:
+                raise DockerBackendError(f"the canary could not be run: {exc}") from exc
+            # The listener's own view: a completed handshake is queued even
+            # though nothing has accepted it yet.
+            with contextlib.suppress(BlockingIOError):
+                connection, _peer = listener.accept()
+                connection.close()
+                accepted = True
+        finally:
+            listener.close()
+        problem = canary_problem(exit_code=code, stdout=out, negative_accepted=accepted)
+        if problem is not None:
+            detail = f" ({err.strip()})" if code != 0 and err.strip() else ""
+            self._refuse_canary(acq, problem + detail)
+        if not await self._remove_container(acq.canary_name):
+            raise DockerBackendError(f"could not confirm removal of the canary container {acq.canary_name!r}")
+        acq.canary_name = None
+        emit_network_event(
+            logging.INFO, "sandbox_network_canary_enforced", handle=acq.handle_id, network=acq.network_name
+        )
+
+    def _refuse_canary(self, acq: _NetworkAcquisition, reason: str) -> NoReturn:
+        emit_network_event(
+            logging.ERROR, "sandbox_network_canary_refused", handle=acq.handle_id, network=acq.network_name, reason=reason
+        )
+        raise DockerBackendEnforcementError(f"refusing the networked sandbox {acq.handle_id}: {reason}")
+
     async def _labeled_network_ids(self, label: str) -> list[str] | None:
         """Ids of every network carrying ``label`` (``key=value``), or None
         when that could not be determined: "nothing there" and "could not
@@ -1092,13 +1184,17 @@ class DockerBackend(SandboxBackend):
         network is recorded as stranded and the slot stays held until a later
         pass removes it."""
         gone = True
+        if acq.canary_name is not None:
+            # Before the network: an attached container blocks its removal. If
+            # this cannot be confirmed, so cannot the network's removal.
+            await self._remove_container(acq.canary_name)
         if acq.network_attempted:
             gone = await self._remove_network_confirmed(acq.handle_id)
         if gone:
             if acq.slot is not None and acq.limiter is not None:
                 acq.limiter.release(acq.slot)
             return
-        self._stranded[acq.handle_id] = _StrandedNetwork(container_name, acq.limiter, acq.slot)
+        self._stranded[acq.handle_id] = _StrandedNetwork(container_name, acq.limiter, acq.slot, acq.canary_name)
         emit_network_event(
             logging.ERROR,
             "sandbox_network_stranded",
@@ -1110,6 +1206,8 @@ class DockerBackend(SandboxBackend):
     async def _retry_stranded_networks(self) -> None:
         for handle_id, stranded in list(self._stranded.items()):
             if not await self._remove_container(stranded.container_name):
+                continue
+            if stranded.canary_name is not None and not await self._remove_container(stranded.canary_name):
                 continue
             if not await self._remove_network_confirmed(handle_id):
                 continue
@@ -1247,16 +1345,16 @@ class DockerBackend(SandboxBackend):
         withdrawn (§17) — so calling create() directly with
         `allowed_hosts` bypasses that gate. Since B11 such a sandbox gets
         a network of its own (spec section 4.1) and the guards of
-        sections 8 to 10 run first; the proxy-port, canary and firewall
-        halves (B12, B13) are not here yet, so per-sandbox egress
-        enforcement is still NOT demonstrated and the capability stays
+        sections 8 to 10 run first; since B12 the proxy binds the fixed
+        port and a canary must show the host rules hold, or create() refuses.
+        The gate evidence (B13) is not recorded yet, so the capability stays
         withdrawn. See the module docstring for what's still open (A9).
 
         For a networked sandbox the order is spec section 10's, except that
         the IPv6 guard runs before the capacity slot (both refuse before
         any resource exists): IPv6 guard, capacity slot, network claimed
-        and validated, proxy started on that network's own gateway, then
-        the container. Teardown (the `except` below, and destroy()) goes
+        and validated, proxy started on that network's own gateway, canary,
+        then the container. Teardown (the `except` below, and destroy()) goes
         in reverse, and the slot is released only after the network's
         removal is confirmed."""
         handle_id = f"docker-{uuid.uuid4().hex[:12]}"
@@ -1287,12 +1385,18 @@ class DockerBackend(SandboxBackend):
                 if acquisition is not None:
                     # Addendum B3: the EXISTING AllowlistProxy, never a parallel
                     # proxy or policy mechanism. It binds the gateway of THIS
-                    # sandbox's own network (B11), on an ephemeral port until B12
-                    # fixes the port.
+                    # sandbox's own network (B11), on the one fixed port the host
+                    # rules accept (B12), and the canary shows they hold.
                     await self._acquire_sandbox_network(acquisition)
                     assert acquisition.gateway is not None and acquisition.network_name is not None
                     proxy = AllowlistProxy(bind_ip=acquisition.gateway, allowed_hosts=request.policy.allowed_hosts)
-                    port = proxy.start()
+                    try:
+                        port = proxy.start(SANDBOX_PROXY_PORT)
+                    except OSError as exc:
+                        raise DockerBackendError(
+                            f"the proxy could not bind {acquisition.gateway}:{SANDBOX_PROXY_PORT}: {exc}"
+                        ) from exc
+                    await self._run_canary(acquisition)
                     proxy_url = f"http://{acquisition.gateway}:{port}"
                     network_mode = acquisition.network_name
 
