@@ -950,3 +950,95 @@ async def test_v1_cancelled_handle_reaches_no_evaluator_and_writes_no_memory(tmp
     assert invoked == [], f"no Evaluator/Reflection/Supervisor after a cancel, got {invoked}"
     orch.memory.write.assert_not_awaited()
     orch.context.save.assert_not_called()
+
+
+# ── T-R7, T-R8, T-R15, T-G4 ───────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_r7_cancel_between_nodes_starts_no_new_work(tmp_path):
+    runtime, spy = _runtime(tmp_path, Quick)
+    entered = spy.block_once("execution.node.completed", lambda p: p.get("node_id") == "a")
+    task = _start(runtime, _chain(("a", "Quick"), ("b", "Quick")), "x-r7")
+    await _cancel_when(task, entered)
+    await _settle(task)
+    assert Quick.invocations == ["a"], "node b must never start"
+    st = _statuses(execution_registry.get("x-r7"))
+    assert st["a"] is ExecutionStatus.COMPLETED and st["b"] is ExecutionStatus.PENDING
+    assert st["x-r7"] is ExecutionStatus.CANCELLED
+
+
+@pytest.mark.asyncio
+async def test_r8_cancel_racing_node_success_keeps_graph_and_events_consistent(tmp_path):
+    holder = {}
+
+    class CancelsAsItSucceeds(AbstractCognitiveWorker):
+        worker_type = "CancelsAsItSucceeds"
+
+        async def _run(self, context):
+            holder["task"].cancel()             # delivered at the next await after this success
+            return WorkerResult(success=True, output="done")
+
+    runtime, spy = _runtime(tmp_path, CancelsAsItSucceeds, Quick)
+    holder["task"] = _start(runtime, _chain(("a", "CancelsAsItSucceeds"), ("b", "Quick")), "x-r8")
+    await _settle(holder["task"])
+    st = _statuses(execution_registry.get("x-r8"))
+    assert st["a"] in (ExecutionStatus.COMPLETED, ExecutionStatus.CANCELLED), "never FAILED"
+    assert "execution.node.failed" not in spy.delivered_types()
+    assert Quick.invocations == []
+    assert st["x-r8"] is ExecutionStatus.CANCELLED
+    assert _root_terminal(spy, "x-r8") == ["execution.cancelled"]
+
+
+@pytest.mark.asyncio
+async def test_r15_cancel_mid_node_publishes_worker_cancelled_and_no_runtime_completion(tmp_path):
+    runtime, spy = _runtime(tmp_path, Sleeper)
+    task = _start(runtime, _chain(("a", "Sleeper")), "x-r15")
+    await _cancel_when(task, Sleeper.started)
+    await _settle(task)
+    assert spy.delivered_types().count("worker.cancelled") == 1
+    assert "execution.completed" not in spy.delivered_types()
+
+
+@pytest.mark.asyncio
+async def test_g4_repeated_cancel_while_stopping_the_watchdog_is_bounded(tmp_path, monkeypatch):
+    release, joining = asyncio.Event(), asyncio.Event()
+
+    async def stubborn(self):
+        while not release.is_set():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                pass
+
+    real_init, real_stop = GraphExecutionWatchdog.__init__, GraphExecutionWatchdog.stop
+
+    def quick_bounds(self, *args, **kwargs):
+        kwargs.update(stop_timeout=0.2, cancel_grace=0.2)
+        real_init(self, *args, **kwargs)
+
+    async def observed_stop(self):
+        await asyncio.sleep(0)
+        joining.set()
+        return await real_stop(self)
+
+    monkeypatch.setattr(GraphExecutionWatchdog, "_run", stubborn)
+    monkeypatch.setattr(GraphExecutionWatchdog, "__init__", quick_bounds)
+    monkeypatch.setattr(GraphExecutionWatchdog, "stop", observed_stop)
+    runtime, _ = _runtime(tmp_path, Quick)
+    task = _start(runtime, _chain(("a", "Quick")), "x-g4")
+    await asyncio.wait_for(joining.wait(), 5)
+    task.cancel()
+    await asyncio.sleep(0.05)                   # now inside the finalizer's own stop()
+    assert not task.done()
+    task.cancel()
+    t0 = time.monotonic()
+    try:
+        await _settle(task)
+        assert time.monotonic() - t0 < 2
+        assert len(runtime.abandoned_watchdogs()) == 1, "retained although the finalizer was interrupted"
+        assert execution_registry.is_finished("x-g4")
+        assert execution_registry.get("x-g4").root.status is ExecutionStatus.COMPLETED
+    finally:
+        release.set()
+    assert await runtime.shutdown_abandoned(2.0) == []
