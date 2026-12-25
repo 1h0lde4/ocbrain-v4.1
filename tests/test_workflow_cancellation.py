@@ -815,3 +815,138 @@ def test_shutdown_with_an_uncancellable_child_is_bounded_only_by_the_policy(tmp_
         return
     assert policy, "without the policy the process was expected to hang"
     assert done.returncode == 1 and "abandoned" in done.stdout, done.stderr[-2000:]
+
+
+# ── T-B25: the three real watchdog.stop() sites x cooperative / non-cooperative child ─────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cooperative", [True, False], ids=["cooperative", "non_cooperative"])
+@pytest.mark.parametrize("site", ["validation_failure", "unexpected_error", "normal_end"])
+async def test_b25_cancel_while_joining_the_watchdog_at_each_site(tmp_path, monkeypatch, site, cooperative):
+    release = asyncio.Event()
+
+    async def held_child(self):
+        # Gated slow-cancel child (design T-B25), so stop() really is held at the join: a cooperative
+        # child honours the cancellation after a short cleanup, a non-cooperative one suppresses it
+        # until released by the test.
+        while not release.is_set():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                if cooperative:
+                    await asyncio.sleep(0.1)
+                    raise
+
+    real_init, real_stop = GraphExecutionWatchdog.__init__, GraphExecutionWatchdog.stop
+    joining = asyncio.Event()
+
+    def quick_bounds(self, *args, **kwargs):
+        kwargs.update(stop_timeout=0.2, cancel_grace=0.2)
+        real_init(self, *args, **kwargs)
+
+    async def observed_stop(self):
+        # Let the child task start first: at the validation-failure site stop() directly follows
+        # start(), and an unstarted child is cancelled without ever running.
+        await asyncio.sleep(0)
+        joining.set()
+        return await real_stop(self)
+
+    monkeypatch.setattr(GraphExecutionWatchdog, "_run", held_child)
+    monkeypatch.setattr(GraphExecutionWatchdog, "__init__", quick_bounds)
+    monkeypatch.setattr(GraphExecutionWatchdog, "stop", observed_stop)
+
+    runtime, spy = _runtime(tmp_path, Quick)
+    definition = _chain(("a", "Quick"))
+    if site == "validation_failure":
+        definition.entry_node = "missing"
+    elif site == "unexpected_error":
+        async def boom(*args, **kwargs):
+            raise RuntimeError("deliberate")
+        runtime._execute_from = boom
+
+    exec_id = f"x-b25-{site}-{cooperative}"
+    task = _start(runtime, definition, exec_id)
+    await _cancel_when(task, joining)
+    await _settle(task)
+
+    try:
+        assert task.cancelled()
+        graph = execution_registry.get(exec_id)
+        completed = site == "normal_end"
+        assert graph.root.status is (ExecutionStatus.COMPLETED if completed else ExecutionStatus.CANCELLED)
+        assert _root_terminal(spy, exec_id) == ["execution.completed" if completed else "execution.cancelled"]
+        wf = spy.delivered_payloads("workflow.completed")
+        assert len(wf) == 1 and wf[0]["cancelled"] is True and wf[0]["success"] is completed
+        stats = runtime.stats()
+        assert stats["total_failures"] == (0 if completed else 1) and stats["total_cancellations"] == 1
+        assert execution_registry.is_finished(exec_id)
+        if not completed:
+            cleanup = _root_payloads(spy, "execution.cancelled", exec_id)[0]["cleanup"]
+            assert (cleanup == "timed_out") is (not cooperative), cleanup
+        if cooperative:
+            assert runtime.abandoned_watchdogs() == [] and _watchdog_tasks() == []
+        else:
+            assert len(runtime.abandoned_watchdogs()) == 1, "retained, not dropped with the run"
+    finally:
+        release.set()
+    assert await runtime.shutdown_abandoned(2.0) == []
+
+
+# ── T-V1: a cancelled handle() reaches neither the Evaluator nor memory (K4.2 path) ───────────
+
+
+async def _handle_on_k42_path(tmp_path, worker, cancel):
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    orchestrator_mod = pytest.importorskip("core.orchestrator")
+    from core.cognitive.compiler import CompilationResult, CompilationStatus
+    from core.cognitive.planner import ExecutionPlan, PlannerResult, PlannerStatus
+    from core.context import ContextMemory
+    from core.governance.governance_kernel import GovernanceResult
+    from core.memory.unified_memory import UnifiedMemory
+    from core.cognitive.intent import Goal
+
+    workflow_runtime, spy = _runtime(tmp_path, Quick, Sleeper)
+    evaluator_runtime = AsyncMock()
+    evaluator_runtime.invoke.return_value = WorkerResult(success=False, error="stub evaluator")
+    governance = MagicMock()
+    governance.evaluate_action = MagicMock(return_value=GovernanceResult())
+    orch = orchestrator_mod.Orchestrator(
+        modules={}, context=MagicMock(spec=ContextMemory), router=MagicMock(),
+        memory=AsyncMock(spec=UnifiedMemory), governance=governance, event_stream=spy,
+        execution_runtime=evaluator_runtime, workflow_runtime=workflow_runtime,
+        capability_registry=MagicMock(), use_k42_frontend=True,
+    )
+    goal = Goal(resource_id="g1", structured_form={"description": "t", "raw_request": "t"})
+    planned = PlannerResult(status=PlannerStatus.READY_FOR_COMPILATION, execution_plan=ExecutionPlan())
+    compiled = CompilationResult(status=CompilationStatus.COMPILED,
+                                 workflow_definition=_chain(("a", worker)))
+    with patch("core.cognitive.intent.interpret_request", new=AsyncMock(return_value=[goal])), \
+         patch("core.cognitive.planner.plan", new=AsyncMock(return_value=planned)), \
+         patch("core.cognitive.compiler.compile", new=AsyncMock(return_value=compiled)), \
+         patch("core.orchestrator.shadow_learner", new=MagicMock(), create=True):
+        task = asyncio.ensure_future(orch.handle("a request"))
+        if cancel:
+            await _cancel_when(task, Sleeper.started)
+            await _settle(task)
+        else:
+            await asyncio.wait_for(task, 20)
+    invoked = [c.args[0] for c in evaluator_runtime.invoke.await_args_list]
+    return task, invoked, orch
+
+
+@pytest.mark.asyncio
+async def test_v1_control_a_completed_workflow_does_reach_the_evaluator(tmp_path):
+    _, invoked, orch = await _handle_on_k42_path(tmp_path, "Quick", cancel=False)
+    assert "EvaluatorWorker" in invoked, "the harness must reach the Evaluator, or T-V1 proves nothing"
+    assert orch.memory.write.await_count >= 1
+
+
+@pytest.mark.asyncio
+async def test_v1_cancelled_handle_reaches_no_evaluator_and_writes_no_memory(tmp_path):
+    task, invoked, orch = await _handle_on_k42_path(tmp_path, "Sleeper", cancel=True)
+    assert task.cancelled()
+    assert invoked == [], f"no Evaluator/Reflection/Supervisor after a cancel, got {invoked}"
+    orch.memory.write.assert_not_awaited()
+    orch.context.save.assert_not_called()
