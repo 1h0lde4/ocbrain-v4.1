@@ -2,6 +2,9 @@
 
 Everything below the "Previous checkpoint" heading is history. Where it disagrees with this section, this section wins.
 
+## Update after checkpoint 2 (wins over the text below)
+At the owner's instruction ("merge the latest `main` into the work branch and retitle PR #148 to cover C-c and C-d"), `main` `66a6b77` was merged into the work branch: head `d4d2465`, pushed, full CI green on 3.11 and 3.12. PR #148 is retitled and redescribed as C-c + C-d; still draft, on hold, not merged into `main`. Next steps 1-2 and the retitle in step 3 are done; independent review, project state docs and the landing decision remain.
+
 ## Original starting prompt (verbatim)
 > Resume stage C-d. Read docs/handoffs/c-c-c-d/handoff.md and C-D_IMPLEMENTATION_NOTES.md on branch study/cancellation-contract-final-gap-oct2026-r3, verify the repo state against them, and continue from next step 1. C-c is done; C-d is authorized per the study's recommendations. Do not merge anything without my explicit instruction.
 
