@@ -1,0 +1,19 @@
+(a) CAUGHT   | swallow: no re-raise after finalization | 1 failed in 0.64s
+(b) CAUGHT   | no mark_finished | 1 failed, 3 passed in 0.61s
+(c) CAUGHT   | cancellation counted as failure | 1 failed in 0.57s
+(d) CAUGHT   | graph not finalized | 1 failed, 1 passed in 0.62s
+(e) CAUGHT   | node_states left RUNNING | 1 failed, 2 passed in 0.61s
+(f) CAUGHT   | watchdog not stopped by finalizer | 1 failed, 4 passed in 0.64s
+(g) CAUGHT   | terminal events unbounded | 1 failed, 11 passed in 10.97s
+(h) CAUGHT   | execution.cancelled even for a decided outcome | 1 failed, 5 passed in 0.69s
+(i) CAUGHT   | no workflow.completed from finalizer | 1 failed, 1 passed in 0.59s
+(j) CAUGHT   | decided outcome event not published | 1 failed, 5 passed in 0.64s
+(k) CAUGHT   | decided outcome event duplicated | 1 failed, 7 passed in 0.68s
+(m) CAUGHT   | cleanup never reports timed_out | 1 failed, 39 passed in 20.83s
+SURVIVORS/ERRORS: 0
+(l) CAUGHT   | abandoned watchdog not retained | TIMEOUT
+(n) CAUGHT   | terminal root rewritten | 1 failed, 5 passed in 0.66s
+(o) CAUGHT   | never-started nodes relabelled | 1 failed, 1 passed in 0.58s
+(p) CAUGHT   | events() ignores the finished signal | 1 failed, 18 passed in 6.12s
+(q) CAUGHT   | events() does not drain before ending | 1 failed, 19 passed in 1.08s
+SURVIVORS/ERRORS: 0

@@ -1,3 +1,64 @@
+# Session Handoff - checkpoint 2 (stage C-d implemented)
+
+Everything below the "Previous checkpoint" heading is history. Where it disagrees with this section, this section wins.
+
+## Original starting prompt (verbatim)
+> Resume stage C-d. Read docs/handoffs/c-c-c-d/handoff.md and C-D_IMPLEMENTATION_NOTES.md on branch study/cancellation-contract-final-gap-oct2026-r3, verify the repo state against them, and continue from next step 1. C-c is done; C-d is authorized per the study's recommendations. Do not merge anything without my explicit instruction.
+
+## Later user messages
+"Continue" (several), and "token still works" after a sandbox credential error stopped the session for a while. Standing: never merge a PR or into main without explicit instruction.
+
+## Git checkpoint
+- Work branch `feat/c-c-c-d-native-cancellation-dec2026`, head `c50c41d` (pushed, remote verified). Draft PR #148 now carries C-c **and** C-d; its title still says C-c only.
+- `main` = `66a6b77`, ahead of the branch (the branch holds `main` as of `6ffe057`). Trial merge at `30f7de4` was clean and the new commits touch no C-d file. Not re-merged.
+- Nothing was merged into `main`. Draft PR #131 (C-b) still lands with C-d.
+
+## Requirement ledger
+| Item | Status | Evidence |
+|---|---|---|
+| Re-merge main into the work branch (step 1) | DONE at 6ffe057 | 93bbf1a |
+| C-c baseline-fail + mutation check | VERIFIED | 7/9 fail pre-C-c; 11/11 caught, 3.11 and 3.12 |
+| C-d single finalizer, monotonic graph, counters | VERIFIED | tests/test_workflow_cancellation.py (50) |
+| Registry completion signal, SSE termination T-E3a-c | VERIFIED (ASGI transport, not a real Uvicorn socket) | same file |
+| CD-5 retention + shutdown policy S2 | VERIFIED | same file, incl. real-process hang/no-hang pair |
+| T-R2/3/7-15, T-G4, T-B25, T-V1 | VERIFIED | same file |
+| T-G1, T-G2 | covered by C-b tests (not re-mapped one by one) | tests/test_watchdog_supervised_stop.py |
+| T-R4-R6, T-G5-G8 (token/cause semantics) | DEFERRED (C-g) | study |
+| C-d mutation check | VERIFIED | 17/17 caught, 3.11 and 3.12; (l) is caught as a TIMEOUT, not an assertion |
+
+## Decisions made during implementation (owner may overrule)
+- `execution.cancelled.cause = "unattributed"`: a native Task.cancel() carries no typed cause (typed cause is D-03, C-g).
+- A decided COMPLETED/FAILED outcome is kept; its missing terminal events are published with `cancelled: true`.
+- PENDING and BLOCKED nodes are not relabelled. No checkpoint is written on cancel.
+- `main.py` keeps its CRLF endings (notes: preserve), although the standing repo preference is LF for edited files.
+- Forced termination at shutdown uses exit code 1 after flushing config and state.
+
+## Failed attempts / pitfalls
+- `pytest tests/test_main_shutdown_e2e.py` cannot pass in this sandbox: startup needs huggingface.co (blocked), also in HF offline mode. Run it in CI. Running it together with other suites exceeds the 300 s tool limit.
+- `pkill -f <path>` from the tool shell matches and kills the shell itself.
+- A watchdog child that has not started yet is cancelled without running; T-B25 lets it start first.
+
+## Verification
+- Local, both interpreters: the C-d file 50 passed. Related suites before CD-5: only the 6 `test_audit_fixes` failures from a missing chromadb (also present without the change).
+- CI (full suite, both versions) green at ecc8b63 and 30f7de4; at c50c41d 3.12 green, 3.11 was still running when this was written.
+
+## Known limitations
+- A cancel that lands during the append of a terminal event can yield that event twice (at-least-once).
+- Job logs were not readable from the sandbox; CI evidence is the job conclusion plus the fact that neither C-d test file is on the known-failure list.
+
+## Next steps
+1. Confirm CI 3.11 at `c50c41d`.
+2. With the owner's say-so: re-merge `main` into the work branch.
+3. Independent review of the C-d diff (not done), retitle/redescribe PR #148 to C-c + C-d.
+4. Update the project state docs for #105 when the PRs land. Land #131 with C-d only on explicit instruction.
+
+## Transfer status
+TRANSFER READY (all work committed and pushed). The GitHub token in the user's preferences has appeared in transcripts and should be rotated.
+
+---
+
+# Previous checkpoint
+
 # Session Handoff — stage C-c + C-d (native cancellation), remaining work
 
 ## 1. Handoff Metadata
