@@ -3,7 +3,7 @@
 `DEBT-039 + F6 → C2 → NETWORK_ALLOWLIST → A1`
 
 - **Date:** October 3 2026
-- **Status:** **ACCEPTED as the baseline specification of the workstream `sandbox-network-isolation`** (user ruling OD-1, October 4 2026, after one editorial correction: the claim that port 3128 is "less common" was removed). **Decision gates DG-1 (mechanism) and DG-2 (`NamespaceBackend`) are preserved and not pre-decided.** This is a specification, not an implementation: nothing here is IMPLEMENTED or VERIFIED by it. **No repository code, test, capability or contract was changed**; the branch adds this file only.
+- **Status:** **ACCEPTED as the baseline specification of the workstream `sandbox-network-isolation`** (user ruling OD-1, October 4 2026, after one editorial correction: the claim that port 3128 is "less common" was removed). **Decision gates DG-1 (mechanism) and DG-2 (`NamespaceBackend`) are preserved and not pre-decided.** *(Update 2026-12-16: both gates are now decided, DG-1(a) T-FW and DG-2(a) remediate; see [the decision record](sandbox-network-isolation-decision-record.md). The text below is otherwise unchanged.)* This is a specification, not an implementation: nothing here is IMPLEMENTED or VERIFIED by it. **No repository code, test, capability or contract was changed**; the branch adds this file only.
 - **Rulings of October 4 2026 (OD-1 to OD-9):** recorded in section 19 and applied where they change the text below (port, canary image, provisioning path, capacity, evidence protocol, file boundary, DEBT-041 schedule, firewall-manager scope, TC-04 fixture).
 - **Base:** `study/b3-host-firewall-supplement` at `34f4b38`, which sits on `study/sandbox-network-redesign` (`ee525d9`) and `sandbox-fabric` (`1b829fc`). Branch: `spec/sandbox-network-isolation-master`.
 - **Authority order for this document:** the user's rulings (section 2; they interpret and do not amend the frozen base prompt, addendum and checklist, which are not modified), then those frozen documents, then the two studies (`docs/architecture/sandbox-network-redesign-study.md`, `docs/architecture/sandbox-b3-host-firewall-supplement-study.md`; findings F1 to F28), over this specification.
@@ -137,6 +137,12 @@ D1 says a firewall supplement is a valid B3 mechanism **only when S1 to S7 are s
 - **The other branch of the ruling** ("prove equivalent IPv6 isolation") is a later batch (B14) that needs an IPv6-capable host: an `ip6tables` equivalent of the section 4.1 rules plus a test that a `::`-bound host listener is unreachable. Until it exists and passes, the refuse branch is the only supported behavior and IPv6 isolation is UNVERIFIED.
 - **Network option.** Sandbox networks are created with IPv6 disabled and the topology validation asserts it.
 
+**Amendment 2026-12-16 (decision record DR-4 and DR-5; register Q34-2 and Q34-3). Additive; nothing above is removed.**
+1. *An absent `ipv6` directory.* `/proc/sys/net/ipv6` being absent counts as off only if `/proc/sys/net` is itself readable. Otherwise the state is unknown and creation is refused. This is what `_sandbox_network.py` implements.
+2. *The detection above is a precheck, not proof.* `disable_ipv6` = 1 for `all` and `default`, read in the controller's network namespace, does not show that IPv6 is off for a sandbox's bridge or namespace (register section 3). It refuses obvious IPv6 hosts. It must not be cited as evidence that IPv6 isolation holds.
+3. *Further layers are PROPOSED, not built.* Register section 4 (Q34-3) proposes: `ip6tables` `DROP` rules on the sandbox-bridge prefix where the host has IPv6 (B10); reading the created bridge's own `disable_ipv6` and the network's `EnableIPv6` (B11); an optional per-container sysctl; a minimum Engine version. Each is VERIFIED only by its own test. None is claimed until that test has run.
+4. B14 remains the only way to support an IPv6-enabled host.
+
 ## 10. Lifecycle and failure model (D10, D11)
 
 Order of acquisition in `create()` for a networked sandbox, and the reverse for unwinding and `destroy()`:
@@ -154,6 +160,8 @@ Order of acquisition in `create()` for a networked sandbox, and the reverse for 
 | Controller crash | Networks and containers carrying the label outlive it (rules are not per-sandbox, so no rule leaks, unlike per-sandbox rules, F18). A **reaper** at start-up removes labeled networks and containers that no live handle owns, and nothing else |
 
 D11: the existing per-handle lock covers `destroy()`; the capacity limiter is a single lock-protected counter; concurrent create/destroy must neither exceed the limit nor leak (TC-10, TC-13). The static rules make D11 simpler than per-sandbox rules: there is no rule state to race.
+
+**Amendment 2026-12-16 (decision record DR-6; register Q34-4).** "No live handle owns" must not mean "no handle in this process". With more than one controller process, either one process owns sandbox-network creation and reaping, or each network carries an owner label and one lock, keyed on the Docker daemon's ID, covers count, reserve and create together; the reaper removes only networks whose owner's lease it can take. The capacity count is derived from the daemon plus reservations in flight. B11 designs this; TC-13 runs against a real daemon.
 
 ## 11. The gate chain
 
@@ -182,6 +190,8 @@ A capability is added to `_CAPS` only in the batch that records its evidence. `N
 - **The distinction the ruling requires.** Two different statements are kept apart everywhere: **advertised** (the backend lists the capability) and **contract-verified** (the shared conformance suite, `tests/core/sandbox/test_network_isolation_contract.py`, passes for that backend on a provisioned host). The contract-verified status is recorded per backend in the reconciliation document and evidenced by the suite; it is not a new public enum value (the addendum allows new `SandboxCapability` values only with a demonstrated cross-backend need, and none is needed to express this).
 - **Process.** B04 runs the shared conformance cases against `NamespaceBackend` with strict expected-failure markers that name DEBT-040, so CI stays green while the gap is open and the marker fails the build the moment the gap closes without the marker being removed. Whether the remediation is the same pattern (a prefix-keyed rule on the host veth, by analogy; NOT TESTED) or a withdrawal of the claim from `NamespaceBackend` is **decision gate DG-2**, after B04. Withdrawing the claim changes behavior on `main` (admission would reject `allowed_hosts` requests) and reopens the DEBT-023 closure, so it is a user decision, not an engineering default.
 - **Non-blocking.** The ruling says the F6 exposure "need not automatically block unrelated redesign work": batches for `DockerBackend` do not wait for DG-2.
+
+**Correction 2026-12-16 (decision record section 2).** "It advertises `NETWORK_ALLOWLIST` on `main`" is wrong for `main` at `41cf1f3`: `main`'s `NamespaceBackend` does not list the capability (and passes `env=request.env or None`, so an empty `env` inherits the host's). The statement describes the stack lineage (`sandbox-network-isolation/b01-base`), which is the code B04 tested. The same applies to the sentence in DG-2 below that withdrawal "changes behavior on `main`": it changes the stack lineage and whatever later reaches `main`.
 
 ## 13. H2 comparative study (ruling D3)
 
@@ -385,9 +395,13 @@ Every batch also runs `python3 scripts/check_drift.py` and keeps it green.
 
 Inputs: the B3 study, this specification, B05, B01. Outcomes: (a) T-FW proceeds to P2; (b) H2 is selected and a supplement specification replaces sections 4, 7, 10 before P2; (c) a hybrid is specified. Criteria to apply: privilege and provisioning burden; lifecycle risk under D10/D11; IPv4/IPv6 behavior; complexity; evidence strength. Nothing in P2 starts before this decision.
 
+**Decision (recorded 2026-12-16, [DR-1](sandbox-network-isolation-decision-record.md)): outcome (a), T-FW.** Selected by the owner on 2026-12-05 and confirmed on review on 2026-12-16. ACCEPTED, not VERIFIED.
+
 #### DG-2. `NamespaceBackend` disposition (user decision)
 
 Inputs: B04. Outcomes: (a) remediate to the isolation contract (B30); (b) withdraw `NETWORK_ALLOWLIST` from `NamespaceBackend` and reopen DEBT-023, as a deliberate behavior change on `main`; (c) leave advertised-but-unproven with DEBT-040 open and the strict markers in place, as an explicit, time-limited exception. DG-2 does not gate `DockerBackend` work.
+
+**Decision (recorded 2026-12-16, [DR-2](sandbox-network-isolation-decision-record.md)): outcome (a), remediate through B30.** Owner ruling of 2026-12-11 (F6 reproduced), confirmed on review on 2026-12-16. ACCEPTED, not started.
 
 ### Phase P2: T-FW implementation (only after DG-1(a))
 
@@ -614,7 +628,7 @@ Inputs: B04. Outcomes: (a) remediate to the isolation contract (B30); (b) withdr
 
 ## 20. What this specification does not claim
 
-- That any design here has been built, or that T-FW is the final choice (DG-1).
+- That any design here has been built or verified. T-FW is the selected mechanism (DG-1(a), 2026-12-16 record); no run on a provisioned host exists yet.
 - That IPv6 isolation works (UNVERIFIED).
 - That the legacy iptables variant, a firewall-manager reload or a reboot preserves the rules (not tested).
 - That a forged *session* (as opposed to the first packets, F16 and F28) is possible or impossible.
