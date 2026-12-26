@@ -1000,19 +1000,23 @@ def _replay(doc: dict[str, Any], *, skip: str = "", drop: str = "", outcome: dic
     return cases + [tc("tests.unrelated", "test_x")]
 
 
-def test_real_manifest_has_the_known_gap_xfail_and_the_eight_b01_xfails() -> None:
+def test_real_manifest_has_the_known_gap_xfail_and_the_b01_contract_entries() -> None:
     manifest, _ = cm.load_manifest(REAL_MANIFEST)
     assert manifest is not None
     xf = [e for e in manifest.entries if e.expected == "XFAIL"]
-    assert len(xf) == 9
+    assert len(xf) == 5
     gap = [e for e in xf if e.classname != B01]
     assert [(e.classname, e.name) for e in gap] == [(XF_CLASS, XF_NAME)]
     b01 = [e for e in xf if e.classname == B01]
-    assert len(b01) == 8
+    assert len(b01) == 4
     assert all(e.condition == B01_CONDITION and e.criticality == "known_gap" and e.required for e in b01)
     by_tc = {tag: sum(e.name.startswith(f"test_{tag}_") for e in b01) for tag in ("tc01", "tc02", "tc03", "tc04")}
-    assert by_tc == {"tc01": 1, "tc02": 1, "tc03": 4, "tc04": 2}
+    assert by_tc == {"tc01": 1, "tc02": 1, "tc03": 0, "tc04": 2}
     assert all("[docker" in e.name for e in b01)
+    # TC-03 passes since B11 (per-sandbox networks): mandatory, unconditional passes
+    earned = [e for e in manifest.entries if e.classname == B01 and e.expected == "PASS"]
+    assert len(earned) == 4 and all(e.name.startswith("test_tc03_") for e in earned)
+    assert all(e.criticality == "security_contract" and e.condition is None and e.required for e in earned)
 
 
 def test_real_manifest_has_no_pending_block() -> None:
@@ -1032,11 +1036,11 @@ def test_real_manifest_enrols_the_observed_docker_runtime_identities() -> None:
     assert {e.classname for e in runtime} == {DOCKER}
     assert all(e.expected == "PASS" and e.required and e.condition is None for e in runtime)
     assert all(A9 != e.name for e in runtime), "A9 is a security_contract entry, never a plain runtime one"
-    # the whole manifest: A9 + 76 runtime passes, 18 approved skips + 8 B04 skips + 5 B10 skips, 9 xfails
+    # the whole manifest: A9 + 76 runtime passes, 18 approved skips + 8 B04 skips + 5 B10 skips, 5 xfails, 4 TC-03 passes
     assert len(manifest.entries) == 117
-    assert sum(e.expected == "PASS" for e in manifest.entries) == 77
+    assert sum(e.expected == "PASS" for e in manifest.entries) == 81
     # every enrolled identity names where it was observed
-    assert all("run 45584825671" in e.provenance for e in manifest.entries if e.id.startswith(("docker-runtime:", "b01-xfail:")))
+    assert all("run 45584825671" in e.provenance for e in manifest.entries if e.id.startswith(("docker-runtime:", "b01-xfail:", "b01-contract:")))
 
 
 def test_real_manifest_replay_is_green_and_every_entry_is_checked(h: Harness) -> None:
@@ -1072,13 +1076,15 @@ def test_a_b01_xfail_that_passes_or_fails_is_red_and_the_condition_is_enforced(h
     b01 = [e for e in doc["entries"] if e["junit_classname"] == B01]
     assert len(b01) == 8
     for e in b01:
-        for kind in ("pass", "failure", "skip"):
+        # a strict xfail that passes is red; an earned pass (TC-03) is red only if it stops passing
+        kinds = ("pass", "failure", "skip") if e["expected_outcome"] == "XFAIL" else ("xfail", "failure", "skip")
+        for kind in kinds:
             ev = h.run(_replay(doc, outcome={e["id"]: kind}), doc)
             assert not ev.green, (e["id"], kind)
     # the declared condition no longer holding (the isolation is provisioned) is red, not a quiet pass
     ev = h.run(_replay(doc), doc, environ={"OCBRAIN_SANDBOX_NETWORK_PROVISIONED": "1"})
     assert not ev.green
-    assert sum("declared condition" in e.why for e in ev.red_entries) == 8
+    assert sum("declared condition" in e.why for e in ev.red_entries) == 4
 
 
 def test_no_approved_skip_accepts_a_missing_docker_daemon_or_image() -> None:

@@ -27,11 +27,14 @@ What is tested, and what is not
     exercised for mechanics only (the session host has no IPv6 stack): the IPv6 layer
     is PROPOSED (register Q34-3) and NOT VERIFIED against a real IPv6 kernel here.
 
-Deliberate pin (replace in B11, do not delete)
-    ``test_the_backend_defines_neither_shared_constant_yet``. S4 and TC-05 require the
-    script's PORT and interface prefix to equal the backend's. Nothing in ``core/``
-    defines either yet. When batch B11 adds them this pin fails, and B11 must replace
-    it with the equality assertion.
+Shared constants (S4, TC-05 equality)
+    The script's interface prefix equals the backend's: B11 defined it once, as
+    ``SANDBOX_BRIDGE_PREFIX`` in ``core/sandbox/backends/_sandbox_network.py``, and
+    ``test_s4_the_backends_bridge_prefix_equals_the_scripts`` compares the two.
+    The PORT is still defined nowhere in ``core/`` (batch B12 adds the fixed proxy
+    port): ``test_the_backend_does_not_define_the_proxy_port_yet`` is the deliberate pin
+    that fails when it does, and B12 must replace it with the same kind of equality
+    assertion, not delete it.
 """
 from __future__ import annotations
 
@@ -330,16 +333,35 @@ def test_tc05_a_corrupted_constant_is_refused(tmp_path: Path) -> None:
         assert done.returncode == 1, (new, done.stdout, done.stderr)
 
 
-def test_the_backend_defines_neither_shared_constant_yet() -> None:
-    """DELIBERATE PIN (spec S4, TC-05 equality). The script's PORT and prefix must equal the
-    backend's, and no backend module defines them yet. When batch B11 adds them, this test
-    fails: replace it with an assertion that the backend's values equal the script's."""
-    offenders: list[str] = []
-    for path in (ROOT / "core").rglob("*.py"):
-        text = path.read_text(encoding="utf-8")
-        if PREFIX in text or re.search(rf"\b{PORT}\b", text):
-            offenders.append(str(path.relative_to(ROOT)))
-    assert not offenders, f"{offenders} now define the prefix or the port; replace this pin with the equality test (S4)"
+def _script_constant(name: str) -> str:
+    match = re.search(rf"^{name}=(\S+)$", SCRIPT.read_text(encoding="utf-8"), re.MULTILINE)
+    assert match is not None, f"{name} is not assigned in the script"
+    return match.group(1)
+
+
+def test_s4_the_backends_bridge_prefix_equals_the_scripts() -> None:
+    """Spec S4 and TC-05 equality, now that B11 defines the prefix: one value, written
+    once in the backend's guard module, and the script's must be the same. Also pins
+    that no other file in ``core/`` carries the literal (one source of truth)."""
+    from core.sandbox.backends._sandbox_network import SANDBOX_BRIDGE_PREFIX
+
+    assert SANDBOX_BRIDGE_PREFIX == _script_constant("OCB_SANDBOX_BRIDGE_PREFIX") == PREFIX
+    holders = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "core").rglob("*.py") if PREFIX in p.read_text(encoding="utf-8"))
+    assert holders == ["core/sandbox/backends/_sandbox_network.py"], holders
+
+
+def test_the_backend_does_not_define_the_proxy_port_yet() -> None:
+    """DELIBERATE PIN (spec S4, TC-05 equality). The script's PORT must equal the
+    backend's, and no backend module defines it yet: the fixed port is batch B12's.
+    When B12 adds it this test fails: replace it with an assertion that the backend's
+    value equals the script's (as ``test_s4_the_backends_bridge_prefix_equals_the_scripts``
+    now does for the prefix)."""
+    offenders = [
+        str(path.relative_to(ROOT))
+        for path in (ROOT / "core").rglob("*.py")
+        if re.search(rf"\b{PORT}\b", path.read_text(encoding="utf-8"))
+    ]
+    assert not offenders, f"{offenders} now define the port; replace this pin with the equality test (S4)"
 
 
 # ======================================================================

@@ -69,6 +69,20 @@ remains unaddressed. `USER_NAMESPACE` is absent because this daemon has no
 userns-remap configured — claiming it would misrepresent the host, not
 just this code.
 
+B11 (workstream `sandbox-network-isolation`, reconciliation section 25):
+a sandbox with `allowed_hosts` now gets a Docker network of its own (spec
+section 4.1) instead of the one shared network, which is retired and never
+touched. The create/destroy paths acquire and release, in the order of spec
+section 10: IPv6 guard, capacity slot, the network (claimed by slot name, so
+the daemon arbitrates across processes), the proxy on that network's gateway,
+the container; and the reverse, with a slot released only after its network's
+removal is confirmed. Every container carries an owner label and every
+networked backend instance holds an owner lease, so `reap_orphans()` can
+remove what a provably dead controller left and nothing else. NOT here: the
+fixed proxy port, the canary and every firewall check (B12, B13), and any
+capability claim (B21): `NETWORK_ALLOWLIST` stays withdrawn and per-sandbox
+egress enforcement is still not demonstrated.
+
 Scope discipline (addendum B4 / base prompt Definition of Done): this
 file, its own small private helpers, tests/core/sandbox/
 test_docker_backend.py, and additive-only SandboxCapability entries in
@@ -82,15 +96,50 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import json
+import logging
 import os
 import shutil
 import tempfile
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from core.sandbox.backend import SandboxBackend
 from core.sandbox.backends._net_proxy import AllowlistProxy
+from core.sandbox.backends._sandbox_network import (
+    LABEL_HANDLE,
+    LABEL_OWNER,
+    LABEL_PROBE,
+    LABEL_SANDBOX,
+    LABEL_SANDBOX_VALUE,
+    MAX_CONCURRENT_SANDBOX_NETWORKS,
+    PROBE_NAME_PREFIX,
+    BridgeIpv6Facts,
+    Ipv6Sources,
+    NetworkSlot,
+    NetworkSlotLimiter,
+    OwnerLease,
+    SandboxIPv6RefusedError,
+    SandboxNetworkCapacityError,
+    SandboxNetworkGuardError,
+    SandboxNetworkTopologyError,
+    bridge_ipv6_problem,
+    bridge_name_for_handle,
+    default_state_dir,
+    effective_limit,
+    emit_network_event,
+    enforce_ipv6_guard,
+    lease_dir_for_daemon,
+    list_lease_owner_ids,
+    network_labels,
+    proc_ipv6_sources,
+    read_bridge_ipv6_facts,
+    slot_network_name,
+    try_take_dead_lease,
+    validate_network_topology,
+)
 from core.sandbox.contracts import (
     ArtifactManifest,
     RuntimeCapabilities,
@@ -136,6 +185,9 @@ from core.sandbox.contracts import (
 #       gateway (DEBT-039, DEBT-040), and nothing here means a sandbox
 #       cannot reach the host or another sandbox. It does not make
 #       NETWORK_ALLOWLIST or C2 true; do not cite it for either.
+#       (B11 has since given each networked sandbox a network of its own,
+#       and that is a topology change, not enforcement evidence: no claim
+#       here changes until B13/B21 earn it.)
 #
 # Deliberately NOT claimed:
 #   NETWORK_ALLOWLIST -- WITHDRAWN (it was claimed as of §16). §17:
@@ -204,6 +256,9 @@ _check_a1_paired_capability_invariant(_CAPS)
 # assumption PI LAW 4 (Determinism Over Magic) rules out.
 _IMAGE_REF_ENV_VAR = "OCBRAIN_SANDBOX_DOCKER_IMAGE"
 
+# B11: the label that names the controller instance that made a container.
+_CONTAINER_OWNER_LABEL = "ocbrain.owner"
+
 # The container-visible mountpoint for SandboxPolicy.workspace_dir.
 _WORKSPACE_MOUNT = "/workspace"
 
@@ -216,6 +271,19 @@ class DockerBackendError(RuntimeError):
     SandboxResult to carry them, matching where NamespaceBackend lets
     exceptions propagate rather than swallowing them (PI's "no silent
     exception swallowing")."""
+
+
+class DockerBackendCapacityError(DockerBackendError):
+    """No sandbox network can be had: the effective limit is reached, every
+    slot is held by a live owner, or the daemon's address pools are
+    exhausted (INV-7, spec section 8). Raised before any resource of the
+    refused sandbox exists. Retrying later may succeed."""
+
+
+class DockerBackendIPv6RefusedError(DockerBackendError):
+    """A networked sandbox was refused on IPv6 grounds (INV-8, spec
+    section 9): the host reading is not "off", or the created bridge's own
+    IPv6 state is not. Retrying will not help until the host changes."""
 
 
 # --------------------------------------------------------------------
@@ -270,6 +338,7 @@ def _build_create_args(
     memory_limit_mb: int,
     max_pids: int,
     network_mode: str = "none",
+    owner_id: str | None = None,
 ) -> list[str]:
     """`docker create` argv. Addendum A6 / D2 / D3 / D4 — and A5's
     decision is structural here, not a comment: `SandboxPolicy.
@@ -284,7 +353,7 @@ def _build_create_args(
     `--cap-add`, `--device`, any Docker/container-runtime socket mount.
     `network_mode` defaults to `"none"` — the caller must explicitly ask
     for anything else; `create()` only does so when `allowed_hosts` is
-    set (see `_ensure_sandbox_network()`).
+    set, and then names the sandbox's own network (B11).
     D3 — image root filesystem stays read-only (`--read-only`); the
     workspace bind mount is the one explicit writable path.
     D2 — each `read_only_paths` entry becomes its own `:ro` bind at the
@@ -313,6 +382,13 @@ def _build_create_args(
         f"ocbrain.container_name={container_name}",
         "--label",
         f"ocbrain.request_id={request_id}",
+    ]
+    if owner_id is not None:
+        # B11 (decision record DR-6): which controller instance made this
+        # container, so a reaper can tell a dead owner's containers from a
+        # live peer's. Without it a container is never reaped.
+        args += ["--label", f"{_CONTAINER_OWNER_LABEL}={owner_id}"]
+    args += [
         "--read-only",
         "--network",
         network_mode,
@@ -406,92 +482,62 @@ def _lsm_active() -> bool:
     return False
 
 
+# RETIRED by B11 (DEC-4, spec section 4.1): the one network every networked
+# sandbox used to share. No sandbox uses it any more and nothing here creates
+# it. The name is kept only so that a pre-existing instance can be recognised
+# and LEFT ALONE: the controller does not delete it without a ruling.
 _SANDBOX_NETWORK_NAME = "ocbrain-sandbox-net"
 # How often run() re-sends `docker kill` once a cancel has been requested and the
 # container has not died yet (it may not have started: reconciliation §19.2).
 _CANCEL_ENFORCE_INTERVAL_SEC = 0.05
+# `docker network rm` can lose a race with the endpoint teardown of a container
+# that was just removed; a bounded retry makes "removed" an observed fact.
+_NETWORK_REMOVE_ATTEMPTS = 4
+_NETWORK_REMOVE_RETRY_SEC = 0.15
+# How long a cancelled create() keeps waiting for its own unwind. The unwind is
+# never cancelled; past this bound the caller stops waiting and the unwind
+# finishes on its own (see `_run_unwind`).
+_UNWIND_WAIT_SEC = 60.0
+_logger = logging.getLogger("ocbrain.sandbox.network")
 
 
-async def _ensure_sandbox_network() -> str:
-    """Addendum C2 / base prompt Phase 5. Creates (idempotently) the
-    shared, `--internal` Docker network every sandboxed container's
-    `allowed_hosts` traffic goes through, and returns its gateway IP —
-    a real address on the host once the network exists, reachable from
-    inside a container attached to it without any route to the
-    internet.
-
-    `--internal` is what gives "no default route out": Docker adds no
-    NAT/masquerade rule for an internal network, so a container on it
-    can reach the gateway (the host's own bridge interface — a direct
-    L2/L3 hop, not something NAT forwards onward) and nothing beyond
-    it. `enable_icc=false` additionally blocks sandbox containers from
-    reaching each other directly on the same bridge — the addendum's
-    "another reachable container acting as a bridge" concern — since
-    every sandbox created with `allowed_hosts` set lands on this one
-    shared network.
-
-    Verified directly (see reconciliation §14): a container on this
-    network reaches the gateway; reaches nothing else (`ENETUNREACH`);
-    cannot reach a sibling container on the same network (ICC).
-
-    Idempotent: "already exists" from `docker network create` is
-    treated as success, not an error — concurrent create() calls are
-    expected to race here.
-    """
-    inspect = await asyncio.create_subprocess_exec(
-        "docker",
-        "network",
-        "inspect",
-        _SANDBOX_NETWORK_NAME,
-        "--format",
-        "{{(index .IPAM.Config 0).Gateway}}",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+async def _docker(*args: str) -> tuple[int, str, str]:
+    """Run ``docker <args>`` and return (exit code, stdout, stderr). The one
+    place the B11 network code talks to the CLI, through
+    ``asyncio.create_subprocess_exec`` so the D10 tests can inject failures at
+    this boundary. If the awaiting task is cancelled or fails, the client
+    process is killed and reaped before the exception leaves (it must not
+    outlive the cleanup that follows). A missing CLI is an ``OSError``."""
+    proc = await asyncio.create_subprocess_exec(
+        "docker", *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
     )
-    stdout, _ = await inspect.communicate()
-    if inspect.returncode == 0:
-        gateway = stdout.decode("utf-8", errors="replace").strip()
-        if gateway:
-            return gateway
-
-    create = await asyncio.create_subprocess_exec(
-        "docker",
-        "network",
-        "create",
-        "--internal",
-        "-o",
-        "com.docker.network.bridge.enable_icc=false",
-        _SANDBOX_NETWORK_NAME,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+    try:
+        stdout, stderr = await proc.communicate()
+    except BaseException:
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
+        raise
+    return (
+        proc.returncode if proc.returncode is not None else 1,
+        stdout.decode("utf-8", errors="replace"),
+        stderr.decode("utf-8", errors="replace"),
     )
-    _, create_stderr = await create.communicate()
-    if create.returncode != 0 and b"already exists" not in create_stderr:
-        raise DockerBackendError(
-            f"could not create {_SANDBOX_NETWORK_NAME!r}: "
-            f"{create_stderr.decode('utf-8', errors='replace').strip()}"
-        )
 
-    inspect2 = await asyncio.create_subprocess_exec(
-        "docker",
-        "network",
-        "inspect",
-        _SANDBOX_NETWORK_NAME,
-        "--format",
-        "{{(index .IPAM.Config 0).Gateway}}",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout2, stderr2 = await inspect2.communicate()
-    if inspect2.returncode != 0:
-        raise DockerBackendError(
-            f"created {_SANDBOX_NETWORK_NAME!r} but could not inspect it: "
-            f"{stderr2.decode('utf-8', errors='replace').strip()}"
-        )
-    gateway = stdout2.decode("utf-8", errors="replace").strip()
-    if not gateway:
-        raise DockerBackendError(f"{_SANDBOX_NETWORK_NAME!r} has no gateway in its IPAM config")
-    return gateway
+
+def _is_name_conflict(stderr: str) -> bool:
+    """``docker network create`` refused because that name is taken (a peer
+    claimed the slot first). The attempt created nothing."""
+    text = stderr.lower()
+    return "network with name" in text and "already exists" in text
+
+
+def _is_pool_exhausted(stderr: str) -> bool:
+    """The daemon has no address range left for another network (study F8):
+    the host's real capacity, as opposed to any other failure."""
+    text = stderr.lower()
+    return "address pool" in text or "fully subnetted" in text
 
 
 # --------------------------------------------------------------------
@@ -524,6 +570,52 @@ class _DockerRunState:
     # enforcement from then on, so a cancel that lands while `docker start`
     # is still in flight cannot be escaped by the workload starting later.
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
+    # B11 (spec section 10): the sandbox's own network and the capacity slot
+    # held for it. Both are None for a sandbox without ``allowed_hosts``. The
+    # slot is released only after the network's removal is confirmed.
+    network_name: str | None = None
+    network_slot: NetworkSlot | None = None
+
+
+@dataclass
+class _NetworkAcquisition:
+    """What ``create()`` has taken for a networked sandbox so far (D10). One
+    object filled step by step, so the single unwind path knows exactly what
+    to give back, whatever step failed."""
+
+    handle_id: str
+    limiter: NetworkSlotLimiter | None = None
+    slot: NetworkSlot | None = None
+    # Set BEFORE the create command is sent: from then on a network carrying
+    # this handle's label may exist, even if the command was cancelled or its
+    # outcome is unknown.
+    network_attempted: bool = False
+    network_name: str | None = None
+    gateway: str | None = None
+
+
+@dataclass
+class _StrandedNetwork:
+    """A network whose removal could not be confirmed after a failed
+    ``create()``, so no handle exists to retain it. The slot stays held; every
+    later networked create retries the removal before it takes a slot (the
+    reaper does not: it only reaps other, dead owners)."""
+
+    container_name: str
+    limiter: NetworkSlotLimiter | None
+    slot: NetworkSlot | None
+
+
+@dataclass
+class ReapReport:
+    """What one ``reap_orphans()`` pass did (TC-11 asserts on it)."""
+
+    reaped_owners: list[str] = field(default_factory=list)
+    removed_containers: int = 0
+    removed_networks: int = 0
+    alive_owners: int = 0
+    unknown_owner_networks: list[str] = field(default_factory=list)
+    failures: list[str] = field(default_factory=list)
 
 
 class DockerBackend(SandboxBackend):
@@ -535,11 +627,27 @@ class DockerBackend(SandboxBackend):
     withdrawn in §17 and stays withdrawn, and A9's seccomp bypass is
     real and unmitigated (`_lsm_active()`)."""
 
-    def __init__(self, image_ref: str | None = None) -> None:
+    def __init__(
+        self,
+        image_ref: str | None = None,
+        *,
+        ipv6_sources: Ipv6Sources | None = None,
+        capacity_probe: Callable[[], Awaitable[int]] | None = None,
+        state_dir: str | None = None,
+        bridge_facts: Callable[[str], BridgeIpv6Facts] | None = None,
+    ) -> None:
         """`image_ref` is backend-private configuration (addendum A3),
         never read from SandboxRequest. Fails at construction time if no
         image is configured, rather than silently deferring the failure
-        to the first create() call."""
+        to the first create() call.
+
+        The four keyword-only arguments are injection points for tests of the
+        B11 network guards; production passes none of them, and each default
+        is the real thing: the host's procfs for ``ipv6_sources``, a probe that
+        creates networks on the daemon for ``capacity_probe``, a private
+        directory under the temporary directory (or
+        ``$OCBRAIN_SANDBOX_STATE_DIR``) for ``state_dir``, the host's sysfs and
+        procfs for ``bridge_facts``. None of them is read from a request."""
         resolved_ref = image_ref or os.environ.get(_IMAGE_REF_ENV_VAR)
         if not resolved_ref:
             raise ValueError(
@@ -549,6 +657,31 @@ class DockerBackend(SandboxBackend):
         self._image_ref: str = resolved_ref
         self._resolved_digest: str | None = None
         self._handles: dict[str, _DockerRunState] = {}
+        # B11. This instance's identity for labels and for the lease: 32 hex
+        # digits, never reused. Every container and network it makes carries it.
+        self._owner_id: str = uuid.uuid4().hex
+        self._ipv6_sources = ipv6_sources
+        self._capacity_probe = capacity_probe
+        self._state_dir = state_dir
+        self._bridge_facts = bridge_facts
+        self._daemon_id: str | None = None
+        self._lease: OwnerLease | None = None
+        self._lease_dir: str | None = None
+        self._limiter: NetworkSlotLimiter | None = None
+        # Taken only across the one-time initialisation (lease, reaper, probe);
+        # never while a handle lock is held, and never by the reaper itself.
+        self._net_init_lock = asyncio.Lock()
+        self._reaper_lock = asyncio.Lock()
+        # A leaf: serialises taking the lease, which the reaper and the first
+        # networked create both do. Nothing is awaited under it but the daemon
+        # id, and nothing takes another lock while holding it.
+        self._lease_lock = asyncio.Lock()
+        # Unwinds of cancelled creates that outlived their caller's patience.
+        self._detached_unwinds: set[asyncio.Task[None]] = set()
+        # Handle ids of networked creates that have reserved or may reserve a
+        # slot but have not produced a handle yet, and of unconfirmed removals.
+        self._creating: set[str] = set()
+        self._stranded: dict[str, _StrandedNetwork] = {}
 
     @property
     def capabilities(self) -> RuntimeCapabilities:
@@ -599,6 +732,511 @@ class DockerBackend(SandboxBackend):
         self._resolved_digest = digest
         return digest
 
+    # -- B11: per-sandbox networks (spec sections 4.1, 8, 9, 10) -----
+    #
+    # Who is the arbiter. A sandbox network is a daemon object named by SLOT
+    # (`slot_network_name(i)`, i below the limit), so creating it is an atomic
+    # claim on the Docker daemon: a second claimant of the name is refused by
+    # the daemon. Count, reservation and creation are therefore one operation
+    # shared by every process that talks to the daemon (decision record DR-6).
+    # The in-process `NetworkSlotLimiter` is a local fast gate and the record
+    # of which handle holds which slot; it is not the source of truth.
+    #
+    # Locks, and why none of them can deadlock: the limiter's lock is a
+    # threading.Lock around O(1) code with no I/O and no await; the claim scan
+    # takes no lock at all; `_net_init_lock` is held across the one-time
+    # initialisation and nothing inside it takes a handle lock;
+    # `_reaper_lock` is taken inside it and never the other way round;
+    # `_lease_lock` is a leaf taken inside either of those and holds nothing
+    # else; the per-handle lock is taken only by destroy(), which takes none of
+    # the others. There is no cycle.
+
+    async def _daemon_id_of(self) -> str:
+        if self._daemon_id is not None:
+            return self._daemon_id
+        try:
+            code, out, err = await _docker("info", "--format", "{{.ID}}")
+        except OSError as exc:
+            raise DockerBackendError(f"could not ask docker for the daemon id: {exc}") from exc
+        daemon_id = out.strip()
+        if code != 0 or not daemon_id:
+            raise DockerBackendError(f"could not read the docker daemon id: {err.strip() or 'empty answer'}")
+        self._daemon_id = daemon_id
+        return daemon_id
+
+    async def _ensure_lease(self) -> str:
+        """Hold this instance's owner lease (once) and return its directory.
+        Without a lease no peer can ever prove this controller dead, so
+        networked sandboxes are refused (fail closed)."""
+        if self._lease is not None and self._lease.held and self._lease_dir is not None:
+            return self._lease_dir
+        async with self._lease_lock:
+            # Re-checked under the lock: the reaper and the first networked
+            # create can both arrive here, and the second must find the lease
+            # the first took rather than try to take it again.
+            if self._lease is not None and self._lease.held and self._lease_dir is not None:
+                return self._lease_dir
+            daemon_id = await self._daemon_id_of()
+            try:
+                lease_dir = lease_dir_for_daemon(self._state_dir or default_state_dir(), daemon_id)
+                self._lease = OwnerLease.acquire(lease_dir=lease_dir, owner_id=self._owner_id)
+            except SandboxNetworkGuardError as exc:
+                raise DockerBackendError(f"networked sandboxes refused: {exc}") from exc
+            self._lease_dir = lease_dir
+            emit_network_event(
+                logging.INFO, "sandbox_network_lease_held", owner=self._owner_id, daemon=daemon_id, lease_dir=lease_dir
+            )
+            return lease_dir
+
+    async def _enforce_ipv6_guard(self, handle_id: str) -> None:
+        """Spec section 10, step 2, run first (see create()). A pure read of
+        procfs, so it runs in a thread: a cancelled await leaves nothing
+        behind. The reading is a precheck, not proof (decision record DR-5)."""
+        sources = self._ipv6_sources if self._ipv6_sources is not None else proc_ipv6_sources()
+        try:
+            await asyncio.to_thread(enforce_ipv6_guard, sources)
+        except SandboxIPv6RefusedError as exc:
+            raise DockerBackendIPv6RefusedError(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - any guard failure refuses the sandbox; the cause is chained
+            raise DockerBackendError(f"the IPv6 guard failed for {handle_id}: {type(exc).__name__}: {exc}") from exc
+
+    async def _ensure_network_limiter(self) -> NetworkSlotLimiter:
+        """One-time: lease, reaper, capacity probe, limiter. Nothing is cached
+        on failure, so the next networked create tries again."""
+        if self._limiter is not None:
+            return self._limiter
+        async with self._net_init_lock:
+            if self._limiter is not None:
+                return self._limiter
+            await self._ensure_lease()
+            await self.reap_orphans()
+            try:
+                if self._capacity_probe is not None:
+                    raw: object = await self._capacity_probe()
+                else:
+                    raw = await self._probe_capacity()
+                limit = effective_limit(raw)
+            except SandboxNetworkGuardError as exc:
+                raise DockerBackendError(f"networked sandboxes refused: {exc}") from exc
+            except DockerBackendError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - an injected probe or a daemon call failed: refuse, cause chained
+                raise DockerBackendError(
+                    f"networked sandboxes refused: the capacity probe failed: {type(exc).__name__}: {exc}"
+                ) from exc
+            self._limiter = NetworkSlotLimiter(limit)
+            emit_network_event(
+                logging.INFO,
+                "sandbox_network_limiter_ready",
+                owner=self._owner_id,
+                probe_result=raw,
+                ceiling=MAX_CONCURRENT_SANDBOX_NETWORKS,
+                effective_limit=limit,
+            )
+            return self._limiter
+
+    async def _probe_capacity(self) -> int:
+        """The real capacity probe (spec section 8): the number of sandbox
+        networks the daemon holds now plus the number of further internal
+        networks it will actually create, up to the ceiling. Probe networks
+        carry the probe label (never the sandbox label) and are removed, and
+        their removal confirmed, before the result is returned. A failure of
+        any kind other than the daemon running out of address ranges is an
+        error: a limit measured through a failing daemon is not assumed."""
+        existing = await self._labeled_network_ids(f"{LABEL_SANDBOX}={LABEL_SANDBOX_VALUE}")
+        if existing is None:
+            raise DockerBackendError("capacity probe: could not list the existing sandbox networks")
+        created = 0
+        probe_label = f"{LABEL_PROBE}={self._owner_id}"
+        try:
+            for index in range(max(0, MAX_CONCURRENT_SANDBOX_NETWORKS - len(existing))):
+                name = f"{PROBE_NAME_PREFIX}{self._owner_id[:8]}-{index:02d}"
+                code, _out, err = await _docker("network", "create", "--internal", "--label", probe_label, name)
+                if code != 0:
+                    if _is_pool_exhausted(err):
+                        break
+                    raise DockerBackendError(f"capacity probe: could not create a probe network: {err.strip()}")
+                created += 1
+        finally:
+            removed = await asyncio.shield(self._remove_labeled_networks_confirmed(probe_label))
+        if not removed:
+            raise DockerBackendError(
+                "capacity probe: its temporary networks could not be confirmed removed "
+                "(they carry the probe label and the reaper will remove them)"
+            )
+        result = len(existing) + created
+        emit_network_event(
+            logging.INFO,
+            "sandbox_network_capacity_probed",
+            owner=self._owner_id,
+            existing=len(existing),
+            created=created,
+            result=result,
+        )
+        return result
+
+    def _live_slot_owners(self) -> set[str]:
+        return set(self._creating) | set(self._handles) | set(self._stranded)
+
+    def _reserve_slot(self, limiter: NetworkSlotLimiter, handle_id: str) -> NetworkSlot:
+        """Take a local slot. Called directly, never through a thread: a
+        cancelled caller must not leave a slot it never received. If the local
+        limiter is full, slots whose owner is no longer live are returned once
+        (B03's reservation window, closed) before the refusal stands."""
+        try:
+            try:
+                return limiter.reserve(handle_id)
+            except SandboxNetworkCapacityError:
+                if limiter.reclaim_unowned(self._live_slot_owners()) == 0:
+                    raise
+                return limiter.reserve(handle_id)
+        except SandboxNetworkCapacityError as exc:
+            raise DockerBackendCapacityError(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - e.g. a logging hook that raises: the slot was already given back
+            raise DockerBackendError(f"the capacity guard failed for {handle_id}: {type(exc).__name__}: {exc}") from exc
+
+    async def _acquire_sandbox_network(self, acq: _NetworkAcquisition) -> None:
+        """Spec section 10, steps 1 to 3, in this order: IPv6 guard, local
+        capacity slot, network claimed by slot name and validated. (The spec
+        lists capacity first; both refusals happen before any resource of the
+        sandbox exists, and checking IPv6 first spares a host that will refuse
+        anyway the probe's temporary networks. Recorded in reconciliation
+        section 25.) On any failure what was taken so far is in ``acq`` and
+        the caller's unwind gives it back."""
+        await self._enforce_ipv6_guard(acq.handle_id)
+        limiter = await self._ensure_network_limiter()
+        acq.limiter = limiter
+        await self._retry_stranded_networks()
+        acq.slot = self._reserve_slot(limiter, acq.handle_id)
+        await self._claim_network(acq, limiter)
+        await self._validate_claimed_network(acq)
+
+    async def _existing_network_names(self) -> set[str]:
+        try:
+            code, out, err = await _docker("network", "ls", "--format", "{{.Name}}")
+        except OSError as exc:
+            raise DockerBackendError(f"could not list docker networks: {exc}") from exc
+        if code != 0:
+            raise DockerBackendError(f"could not list docker networks: {err.strip()}")
+        return set(out.split())
+
+    async def _claim_network(self, acq: _NetworkAcquisition, limiter: NetworkSlotLimiter) -> None:
+        """Claim the first free slot below the limit by creating the network
+        under its name. A name the daemon refuses as taken was claimed by a
+        peer an instant earlier: nothing was created, try the next. If none is
+        free, dead owners' networks are reaped once and the scan repeats."""
+        bridge = bridge_name_for_handle(acq.handle_id)
+        labels = network_labels(handle_id=acq.handle_id, owner_id=self._owner_id)
+        reaped = False
+        last_pass = ReapReport()
+        while True:
+            taken = await self._existing_network_names()
+            free = [slot_network_name(i) for i in range(limiter.limit) if slot_network_name(i) not in taken]
+            for name in free:
+                acq.network_attempted = True
+                argv = [
+                    "network",
+                    "create",
+                    "--driver",
+                    "bridge",
+                    "--internal",
+                    "--ipv6=false",
+                    "-o",
+                    "com.docker.network.bridge.enable_icc=false",
+                    "-o",
+                    f"com.docker.network.bridge.name={bridge}",
+                ]
+                for key, value in labels.items():
+                    argv += ["--label", f"{key}={value}"]
+                argv.append(name)
+                try:
+                    code, _out, err = await _docker(*argv)
+                except OSError as exc:
+                    raise DockerBackendError(f"docker network create could not run: {exc}") from exc
+                if code == 0:
+                    acq.network_name = name
+                    emit_network_event(
+                        logging.INFO,
+                        "sandbox_network_created",
+                        handle=acq.handle_id,
+                        network=name,
+                        bridge=bridge,
+                        owner=self._owner_id,
+                    )
+                    return
+                if _is_name_conflict(err):
+                    continue
+                if _is_pool_exhausted(err):
+                    raise DockerBackendCapacityError(
+                        f"the docker daemon has no address range left for another sandbox network ({err.strip()})"
+                    )
+                raise DockerBackendError(f"docker network create failed: {err.strip()}")
+            if reaped:
+                break
+            reaped = True
+            last_pass = await self.reap_orphans()
+        in_use = await self._labeled_network_ids(f"{LABEL_SANDBOX}={LABEL_SANDBOX_VALUE}")
+        refusal = SandboxNetworkCapacityError(
+            limit=limiter.limit, in_use=len(in_use) if in_use is not None else limiter.in_use, owner=acq.handle_id
+        )
+        emit_network_event(
+            logging.WARNING,
+            "sandbox_network_capacity_refused_by_daemon",
+            handle=acq.handle_id,
+            limit=limiter.limit,
+            in_use=refusal.in_use,
+            unknown_owner_networks=last_pass.unknown_owner_networks,
+        )
+        message = str(refusal)
+        if last_pass.unknown_owner_networks:
+            # Not provably dead, so never removed here; but an operator must be
+            # able to see why a host that runs nothing refuses sandboxes.
+            message += (
+                f"; {len(last_pass.unknown_owner_networks)} of the held slots belong to networks whose owner left no "
+                f"lease ({', '.join(last_pass.unknown_owner_networks)}): the reaper cannot show their owner dead and "
+                "never removes them; if no controller still uses them, remove them with `docker network rm`"
+            )
+        raise DockerBackendCapacityError(message) from refusal
+
+    async def _validate_claimed_network(self, acq: _NetworkAcquisition) -> None:
+        """TC-08: nothing starts on a network that is not the one section 4.1
+        describes. Reads what the daemon reports, then the bridge's own IPv6
+        state in the controller's namespace (register Q34-3, layer 3)."""
+        assert acq.network_name is not None
+        bridge = bridge_name_for_handle(acq.handle_id)
+        labels = network_labels(handle_id=acq.handle_id, owner_id=self._owner_id)
+        try:
+            code, out, err = await _docker("network", "inspect", acq.network_name)
+        except OSError as exc:
+            raise DockerBackendError(f"docker network inspect could not run: {exc}") from exc
+        if code != 0:
+            raise DockerBackendError(f"could not inspect {acq.network_name!r}: {err.strip()}")
+        try:
+            parsed = json.loads(out)
+        except ValueError as exc:
+            raise DockerBackendError(f"docker network inspect returned unreadable output: {exc}") from exc
+        element = parsed[0] if isinstance(parsed, list) and len(parsed) == 1 else None
+        try:
+            gateway = validate_network_topology(
+                element, network_name=acq.network_name, bridge_name=bridge, labels=labels
+            )
+        except SandboxNetworkTopologyError as exc:
+            emit_network_event(
+                logging.ERROR,
+                "sandbox_network_topology_rejected",
+                handle=acq.handle_id,
+                network=acq.network_name,
+                problems=exc.problems,
+            )
+            raise DockerBackendError(str(exc)) from exc
+        reader = self._bridge_facts if self._bridge_facts is not None else read_bridge_ipv6_facts
+        try:
+            facts = await asyncio.to_thread(reader, bridge)
+        except Exception as exc:  # noqa: BLE001 - an unreadable bridge state refuses the sandbox
+            raise DockerBackendError(f"could not read the IPv6 state of bridge {bridge!r}: {exc}") from exc
+        problem = bridge_ipv6_problem(facts)
+        if problem is not None:
+            emit_network_event(
+                logging.ERROR, "sandbox_network_bridge_ipv6_rejected", handle=acq.handle_id, bridge=bridge, reason=problem
+            )
+            error_type = DockerBackendIPv6RefusedError if facts.visible else DockerBackendError
+            raise error_type(f"sandbox network {acq.network_name!r} rejected: {problem}")
+        acq.gateway = gateway
+        emit_network_event(
+            logging.DEBUG,
+            "sandbox_network_topology_ok",
+            handle=acq.handle_id,
+            network=acq.network_name,
+            gateway=gateway,
+        )
+
+    async def _labeled_network_ids(self, label: str) -> list[str] | None:
+        """Ids of every network carrying ``label`` (``key=value``), or None
+        when that could not be determined: "nothing there" and "could not
+        look" are never confused (D10)."""
+        try:
+            code, out, _err = await _docker("network", "ls", "-q", "--no-trunc", "--filter", f"label={label}")
+        except OSError:
+            return None
+        if code != 0:
+            return None
+        return out.split()
+
+    async def _remove_labeled_networks_confirmed(self, label: str) -> bool:
+        """Remove every network carrying ``label`` and return True only if a
+        later listing shows none left. ``docker network rm``'s own exit status
+        is not what decides that (D10)."""
+        for attempt in range(_NETWORK_REMOVE_ATTEMPTS):
+            ids = await self._labeled_network_ids(label)
+            if ids is None:
+                return False
+            if not ids:
+                return True
+            for network_id in ids:
+                with contextlib.suppress(OSError):
+                    await _docker("network", "rm", network_id)
+            ids = await self._labeled_network_ids(label)
+            if ids == []:
+                return True
+            if attempt + 1 < _NETWORK_REMOVE_ATTEMPTS:
+                await asyncio.sleep(_NETWORK_REMOVE_RETRY_SEC)
+        return False
+
+    async def _remove_network_confirmed(self, handle_id: str) -> bool:
+        return await self._remove_labeled_networks_confirmed(f"{LABEL_HANDLE}={handle_id}")
+
+    async def _release_acquisition(self, acq: _NetworkAcquisition, *, container_name: str) -> None:
+        """Give back what ``create()`` took, in the order of spec section 10's
+        teardown: network removed and confirmed, THEN the slot released. If the
+        removal cannot be confirmed there is no handle to retain, so the
+        network is recorded as stranded and the slot stays held until a later
+        pass removes it."""
+        gone = True
+        if acq.network_attempted:
+            gone = await self._remove_network_confirmed(acq.handle_id)
+        if gone:
+            if acq.slot is not None and acq.limiter is not None:
+                acq.limiter.release(acq.slot)
+            return
+        self._stranded[acq.handle_id] = _StrandedNetwork(container_name, acq.limiter, acq.slot)
+        emit_network_event(
+            logging.ERROR,
+            "sandbox_network_stranded",
+            handle=acq.handle_id,
+            network=acq.network_name,
+            note="removal could not be confirmed; the slot stays held and the removal is retried",
+        )
+
+    async def _retry_stranded_networks(self) -> None:
+        for handle_id, stranded in list(self._stranded.items()):
+            if not await self._remove_container(stranded.container_name):
+                continue
+            if not await self._remove_network_confirmed(handle_id):
+                continue
+            self._stranded.pop(handle_id, None)
+            if stranded.slot is not None and stranded.limiter is not None:
+                stranded.limiter.release(stranded.slot)
+            emit_network_event(logging.INFO, "sandbox_network_stranded_cleared", handle=handle_id)
+
+    async def reap_orphans(self) -> ReapReport:
+        """The reaper (spec section 10, TC-11): remove the containers and
+        networks of controller instances that are provably dead, and nothing
+        else.
+
+        Proof of death is the owner's lease: its lock is free. An owner whose
+        lease is held is alive and untouched; one with no lease file is
+        unknown and untouched (it may live on another host's filesystem);
+        this instance's own resources are never touched; a network or
+        container without an owner label, and the retired shared network, are
+        never touched. Runs once when the first networked sandbox is
+        created, again when no slot is free, and on demand. A failure to
+        remove something is reported and logged, not raised: the next pass
+        retries."""
+        report = ReapReport()
+        async with self._reaper_lock:
+            lease_dir = await self._ensure_lease()
+            try:
+                lease_owners = list_lease_owner_ids(lease_dir)
+            except SandboxNetworkGuardError as exc:
+                raise DockerBackendError(f"the reaper could not list the leases: {exc}") from exc
+            for owner in lease_owners:
+                if owner == self._owner_id:
+                    continue
+                fd = try_take_dead_lease(lease_dir, owner)
+                if fd is None:
+                    report.alive_owners += 1
+                    continue
+                try:
+                    if await self._reap_owner(owner, report):
+                        with contextlib.suppress(OSError):
+                            os.unlink(os.path.join(lease_dir, owner + ".lease"))
+                        report.reaped_owners.append(owner)
+                finally:
+                    os.close(fd)
+            try:
+                known = set(list_lease_owner_ids(lease_dir))
+            except SandboxNetworkGuardError as exc:
+                raise DockerBackendError(f"the reaper could not list the leases: {exc}") from exc
+            owners = await self._network_owner_labels()
+            for name, owner in owners.items():
+                if owner != self._owner_id and owner not in known:
+                    report.unknown_owner_networks.append(name)
+        level = logging.WARNING if (report.failures or report.unknown_owner_networks) else logging.INFO
+        emit_network_event(
+            level,
+            "sandbox_network_reaper_pass",
+            owner=self._owner_id,
+            reaped_owners=report.reaped_owners,
+            removed_containers=report.removed_containers,
+            removed_networks=report.removed_networks,
+            alive_owners=report.alive_owners,
+            unknown_owner_networks=report.unknown_owner_networks,
+            failures=report.failures,
+        )
+        return report
+
+    async def _network_owner_labels(self) -> dict[str, str]:
+        """Network name -> owner label, for sandbox networks. Empty if the
+        daemon cannot be asked (the unknown-owner list is informational)."""
+        try:
+            code, out, _err = await _docker(
+                "network",
+                "ls",
+                "--filter",
+                f"label={LABEL_SANDBOX}={LABEL_SANDBOX_VALUE}",
+                "--format",
+                '{{.Name}} {{.Label "' + LABEL_OWNER + '"}}',
+            )
+        except OSError:
+            return {}
+        if code != 0:
+            return {}
+        pairs: dict[str, str] = {}
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                pairs[parts[0]] = parts[1]
+        return pairs
+
+    async def _reap_owner(self, owner: str, report: ReapReport) -> bool:
+        """Remove everything a dead ``owner`` left, containers first. True only
+        if both listings are empty afterwards."""
+        container_label = f"{_CONTAINER_OWNER_LABEL}={owner}"
+        ids = await self._labeled_container_ids(container_label)
+        if ids is None:
+            report.failures.append(f"{owner}: containers could not be listed")
+            return False
+        for container_id in ids:
+            with contextlib.suppress(OSError):
+                await _docker("rm", "-f", container_id)
+        remaining = await self._labeled_container_ids(container_label)
+        if remaining != []:
+            report.failures.append(f"{owner}: containers could not be confirmed removed")
+            return False
+        report.removed_containers += len(ids)
+        ok = True
+        for label in (f"{LABEL_OWNER}={owner}", f"{LABEL_PROBE}={owner}"):
+            network_ids = await self._labeled_network_ids(label)
+            if network_ids is None:
+                report.failures.append(f"{owner}: networks could not be listed")
+                return False
+            if await self._remove_labeled_networks_confirmed(label):
+                report.removed_networks += len(network_ids)
+            else:
+                report.failures.append(f"{owner}: networks could not be confirmed removed")
+                ok = False
+        return ok
+
+    async def _labeled_container_ids(self, label: str) -> list[str] | None:
+        try:
+            code, out, _err = await _docker("ps", "-a", "-q", "--no-trunc", "--filter", f"label={label}")
+        except OSError:
+            return None
+        if code != 0:
+            return None
+        return out.split()
+
+
     # -- SandboxBackend interface -----------------------------------
 
     async def create(self, request: SandboxRequest) -> SandboxHandle:
@@ -606,11 +1244,21 @@ class DockerBackend(SandboxBackend):
         the full create()/run()/inspect()/destroy() lifecycle and
         failure-path cleanup (D10). A request with `allowed_hosts` is
         NOT admitted through AdmissionGate — NETWORK_ALLOWLIST is
-        withdrawn (§17: one sandbox can use another's egress proxy) —
-        so calling create() directly with `allowed_hosts` bypasses that
-        gate and runs a network path whose per-sandbox enforcement is
-        not demonstrated. See the module docstring for what's still
-        open (A9)."""
+        withdrawn (§17) — so calling create() directly with
+        `allowed_hosts` bypasses that gate. Since B11 such a sandbox gets
+        a network of its own (spec section 4.1) and the guards of
+        sections 8 to 10 run first; the proxy-port, canary and firewall
+        halves (B12, B13) are not here yet, so per-sandbox egress
+        enforcement is still NOT demonstrated and the capability stays
+        withdrawn. See the module docstring for what's still open (A9).
+
+        For a networked sandbox the order is spec section 10's, except that
+        the IPv6 guard runs before the capacity slot (both refuse before
+        any resource exists): IPv6 guard, capacity slot, network claimed
+        and validated, proxy started on that network's own gateway, then
+        the container. Teardown (the `except` below, and destroy()) goes
+        in reverse, and the slot is released only after the network's
+        removal is confirmed."""
         handle_id = f"docker-{uuid.uuid4().hex[:12]}"
         container_name = f"ocbrain-sandbox-{handle_id}"
         workspace_dir = request.policy.workspace_dir
@@ -618,79 +1266,94 @@ class DockerBackend(SandboxBackend):
         # fails; a caller-owned, pre-existing workspace is never touched.
         workspace_created_here = not os.path.exists(workspace_dir)
         proxy: AllowlistProxy | None = None
+        acquisition: _NetworkAcquisition | None = None
+        if request.policy.allowed_hosts:
+            acquisition = _NetworkAcquisition(handle_id)
+            # Registered before the first await that can reserve a slot, so
+            # `_live_slot_owners()` never sees this create's slot as unowned.
+            self._creating.add(handle_id)
 
         # D10 invariant: every resource acquired below is either cleaned
         # immediately (the except branch) or, on success, retained in a
         # handle that stays destroyable (`self._handles`). Never neither.
         try:
-            os.makedirs(workspace_dir, exist_ok=True)
-
-            image_digest = await self._resolve_image_digest()
-
-            proxy_url: str | None = None
-            network_mode = "none"
-            if request.policy.allowed_hosts:
-                # Addendum B3: the EXISTING AllowlistProxy, never a parallel
-                # proxy or policy mechanism. NETWORK_ALLOWLIST is WITHDRAWN
-                # from _CAPS (reconciliation §17), so AdmissionGate does not
-                # admit requests that reach this branch; it stays reachable
-                # only by calling create() directly. Every sandbox's proxy
-                # binds the one shared gateway, so per-sandbox egress
-                # enforcement is NOT demonstrated under concurrency (§17).
-                gateway_ip = await _ensure_sandbox_network()
-                proxy = AllowlistProxy(bind_ip=gateway_ip, allowed_hosts=request.policy.allowed_hosts)
-                port = proxy.start()
-                proxy_url = f"http://{gateway_ip}:{port}"
-                network_mode = _SANDBOX_NETWORK_NAME
-
-            env = _build_container_env(request.env, proxy_url=proxy_url)
-            args = _build_create_args(
-                container_name=container_name,
-                request_id=request.request_id,
-                image_digest=image_digest,
-                command=request.command,
-                env=env,
-                workspace_dir=workspace_dir,
-                read_only_paths=request.policy.read_only_paths,
-                memory_limit_mb=request.policy.memory_limit_mb,
-                max_pids=request.policy.max_pids,
-                network_mode=network_mode,
-            )
-
-            proc = await asyncio.create_subprocess_exec(
-                *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-            )
             try:
-                stdout, stderr = await proc.communicate()
-            except BaseException:
-                # Cancelled or failed mid-create: don't leave the docker
-                # client running (it could still finish creating the
-                # container after the cleanup below has looked for it).
-                if proc.returncode is None:
-                    with contextlib.suppress(ProcessLookupError):
-                        proc.kill()
-                    await proc.wait()
-                raise
-            if proc.returncode != 0:
-                raise DockerBackendError(
-                    f"docker create failed: {stderr.decode('utf-8', errors='replace').strip()}"
-                )
-            container_id = stdout.decode("utf-8", errors="replace").strip()
-        except BaseException:
-            await self._abort_create(
-                container_name=container_name,
-                proxy=proxy,
-                created_workspace=workspace_dir if workspace_created_here else None,
-            )
-            raise
+                os.makedirs(workspace_dir, exist_ok=True)
 
-        self._handles[handle_id] = _DockerRunState(
-            container_id=container_id,
-            container_name=container_name,
-            workspace_dir=workspace_dir,
-            state=SandboxState.PROVISIONING,
-            proxy=proxy,
-        )
+                image_digest = await self._resolve_image_digest()
+
+                proxy_url: str | None = None
+                network_mode = "none"
+                if acquisition is not None:
+                    # Addendum B3: the EXISTING AllowlistProxy, never a parallel
+                    # proxy or policy mechanism. It binds the gateway of THIS
+                    # sandbox's own network (B11), on an ephemeral port until B12
+                    # fixes the port.
+                    await self._acquire_sandbox_network(acquisition)
+                    assert acquisition.gateway is not None and acquisition.network_name is not None
+                    proxy = AllowlistProxy(bind_ip=acquisition.gateway, allowed_hosts=request.policy.allowed_hosts)
+                    port = proxy.start()
+                    proxy_url = f"http://{acquisition.gateway}:{port}"
+                    network_mode = acquisition.network_name
+
+                env = _build_container_env(request.env, proxy_url=proxy_url)
+                args = _build_create_args(
+                    container_name=container_name,
+                    request_id=request.request_id,
+                    image_digest=image_digest,
+                    command=request.command,
+                    env=env,
+                    workspace_dir=workspace_dir,
+                    read_only_paths=request.policy.read_only_paths,
+                    memory_limit_mb=request.policy.memory_limit_mb,
+                    max_pids=request.policy.max_pids,
+                    network_mode=network_mode,
+                    owner_id=self._owner_id,
+                )
+
+                proc = await asyncio.create_subprocess_exec(
+                    *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                )
+                try:
+                    stdout, stderr = await proc.communicate()
+                except BaseException:
+                    # Cancelled or failed mid-create: don't leave the docker
+                    # client running (it could still finish creating the
+                    # container after the cleanup below has looked for it).
+                    if proc.returncode is None:
+                        with contextlib.suppress(ProcessLookupError):
+                            proc.kill()
+                        await proc.wait()
+                    raise
+                if proc.returncode != 0:
+                    raise DockerBackendError(
+                        f"docker create failed: {stderr.decode('utf-8', errors='replace').strip()}"
+                    )
+                container_id = stdout.decode("utf-8", errors="replace").strip()
+            except BaseException:
+                await self._run_unwind(
+                    self._abort_create(
+                        container_name=container_name,
+                        proxy=proxy,
+                        created_workspace=workspace_dir if workspace_created_here else None,
+                        acquisition=acquisition,
+                    )
+                )
+                raise
+
+            # No await from here to the end of the block: the handle is
+            # registered, and the create is no longer "in flight", in one step.
+            self._handles[handle_id] = _DockerRunState(
+                container_id=container_id,
+                container_name=container_name,
+                workspace_dir=workspace_dir,
+                state=SandboxState.PROVISIONING,
+                proxy=proxy,
+                network_name=acquisition.network_name if acquisition is not None else None,
+                network_slot=acquisition.slot if acquisition is not None else None,
+            )
+        finally:
+            self._creating.discard(handle_id)
         return SandboxHandle(
             handle_id=handle_id,
             request_id=request.request_id,
@@ -843,7 +1506,18 @@ class DockerBackend(SandboxBackend):
                     f"could not confirm removal of container {state.container_name!r}; "
                     "the handle is retained -- call destroy() again once docker is reachable"
                 )
-            self._handles.pop(handle.handle_id, None)  # only now: the container is confirmed gone
+            if state.network_name is not None and not await self._remove_network_confirmed(handle.handle_id):
+                # B11 (spec section 10): an unconfirmed network removal retains the
+                # handle and keeps the slot held, exactly as an unconfirmed container
+                # removal does. A later destroy() retries both.
+                raise DockerBackendError(
+                    f"could not confirm removal of network {state.network_name!r}; "
+                    "the handle is retained and its capacity slot stays held -- "
+                    "call destroy() again once docker is reachable"
+                )
+            self._handles.pop(handle.handle_id, None)  # only now: container and network are confirmed gone
+            if state.network_slot is not None:
+                state.network_slot.limiter.release(state.network_slot)  # no await between the pop and this
             shutil.rmtree(state.workspace_dir, ignore_errors=True)
 
     async def inspect(self, handle: SandboxHandle) -> SandboxState:
@@ -915,18 +1589,76 @@ class DockerBackend(SandboxBackend):
             pass  # not a decision point: confirmation below settles it
         return await self._container_ids_for(container_name) == []
 
+    async def _run_unwind(self, unwind: Awaitable[None]) -> None:
+        """Run a create()'s cleanup so that a further cancellation of the
+        caller cannot cut it short. The cleanup runs as its own task and the
+        caller waits for it; a cancel that arrives meanwhile is remembered and
+        raised once the cleanup has finished, so no network, slot or container
+        is left behind by a second cancel. The wait is bounded
+        (``_UNWIND_WAIT_SEC``): if the daemon hangs, the caller stops waiting,
+        the cleanup carries on in the background (held in
+        ``_detached_unwinds``) and the cancel is raised. An exception of the
+        cleanup itself propagates, as before."""
+        task = asyncio.ensure_future(unwind)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _UNWIND_WAIT_SEC
+        cancelled = False
+        while not task.done():
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                break
+            try:
+                await asyncio.wait({task}, timeout=remaining)
+            except asyncio.CancelledError:
+                cancelled = True
+        if task.done():
+            task.result()
+        else:
+            self._detached_unwinds.add(task)
+            task.add_done_callback(self._detached_unwind_finished)
+            emit_network_event(
+                logging.ERROR,
+                "sandbox_create_unwind_detached",
+                owner=self._owner_id,
+                note=f"the cleanup of a failed create() did not finish within {_UNWIND_WAIT_SEC:.0f}s and continues in the background",
+            )
+        if cancelled:
+            raise asyncio.CancelledError
+
+    def _detached_unwind_finished(self, task: asyncio.Task[None]) -> None:
+        self._detached_unwinds.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            emit_network_event(
+                logging.ERROR,
+                "sandbox_create_unwind_failed",
+                owner=self._owner_id,
+                error=f"{type(task.exception()).__name__}: {task.exception()}",
+            )
+
     async def _abort_create(
-        self, *, container_name: str, proxy: AllowlistProxy | None, created_workspace: str | None
+        self,
+        *,
+        container_name: str,
+        proxy: AllowlistProxy | None,
+        created_workspace: str | None,
+        acquisition: _NetworkAcquisition | None = None,
     ) -> None:
-        """Best-effort unwind of a create() that failed part-way (D10).
+        """Best-effort unwind of a create() that failed part-way (D10), in the
+        reverse of the acquisition order: proxy, container, then (B11) the
+        network, whose removal must be confirmed before its slot is released.
         Residual limit, stated rather than hidden: if the daemon is
         unreachable during this unwind itself, a container that was
         already created cannot be confirmed removed and has no handle to
         retain it in -- it stays enumerable through the
-        `ocbrain.sandbox=true` label, which is what D4 put it there for."""
+        `ocbrain.sandbox=true` label, which is what D4 put it there for.
+        A network in the same position is recorded as stranded (slot held,
+        removal retried by later creates), and carries the owner label the
+        reaper uses."""
         if proxy is not None:
             proxy.stop()
         await self._remove_container(container_name)
+        if acquisition is not None:
+            await self._release_acquisition(acquisition, container_name=container_name)
         if created_workspace is not None:
             shutil.rmtree(created_workspace, ignore_errors=True)
 

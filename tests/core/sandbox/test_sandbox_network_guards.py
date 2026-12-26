@@ -8,12 +8,15 @@ Architecture sources:
     section 22.
     core/sandbox/backends/_sandbox_network.py
 
-Scope: unit tests of two INERT primitives. Nothing here needs Docker, root, a
-firewall or the network, and none of it is evidence that the product enforces
-INV-7 or INV-8: the guards are not wired into ``DockerBackend.create()`` (the
-pin below fails if someone does that without replacing it with the wiring
-batch's own tests). TC-13 (capacity against a real daemon) and TC-15 (IPv6 on
-a real host) belong to later batches and are not claimed here.
+Scope: unit tests of the guard primitives and (B11) of the pure parts that
+``DockerBackend`` uses for per-sandbox networks: names, topology validation,
+the bridge's IPv6 reading, the owner lease and the limiter's reclaim. Nothing
+here needs Docker, root, a firewall or the network, and none of it is evidence
+that the product enforces INV-7 or INV-8. Since B11 the guards ARE wired into
+``DockerBackend.create()``; the wiring tests (fake and real daemon) are in
+test_docker_backend.py, and the structural pin below now asserts the wiring
+exists instead of asserting its absence. TC-15 (IPv6 on a real host) and the
+firewall halves belong to later batches and are not claimed here.
 
 Coverage:
     - structure: the module is a leaf (standard library imports only, so it
@@ -39,6 +42,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import copy
+import fcntl
 import gc
 import logging
 import os
@@ -46,13 +50,14 @@ import pickle
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import warnings
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -182,18 +187,38 @@ def _guard_references(path: Path) -> list[int]:
     return lines
 
 
-def test_nothing_in_the_repository_imports_the_guard_module_yet() -> None:
-    """Inertness pin (B03: 'not wired into create()'). B11 replaces this test
-    with its wiring tests in the same change that wires the guards."""
+def test_only_the_docker_backend_imports_the_guard_module_and_it_uses_every_guard() -> None:
+    """B11 replaced B03's inertness pin ('not wired into create()') with this one:
+    the guard module has exactly one production importer, ``docker_backend.py``, and
+    that file names each guard it must call. It is a structural check that the wiring
+    exists; whether it behaves is tested against a fake and a real daemon in
+    test_docker_backend.py."""
     scanned = 0
-    offenders: list[str] = []
+    importers: list[str] = []
     for path in _production_python_files():
         scanned += 1
         if path == MODULE_PATH:
             continue
-        offenders += [f"{path.relative_to(REPO_ROOT)}:{line}" for line in _guard_references(path)]
+        if _guard_references(path):
+            importers.append(str(path.relative_to(REPO_ROOT)))
     assert scanned > 100, f"the scan found only {scanned} files, so it is looking in the wrong place"
-    assert not offenders, f"the B03 guards must stay inert until B11 wires them; referenced at {offenders}"
+    assert importers == ["core/sandbox/backends/docker_backend.py"], importers
+    backend = (REPO_ROOT / "core" / "sandbox" / "backends" / "docker_backend.py").read_text(encoding="utf-8")
+    tree = ast.parse(backend)
+    names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)} | {
+        node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)
+    }
+    for required in (
+        "enforce_ipv6_guard",
+        "NetworkSlotLimiter",
+        "effective_limit",
+        "validate_network_topology",
+        "bridge_ipv6_problem",
+        "slot_network_name",
+        "OwnerLease",
+        "try_take_dead_lease",
+    ):
+        assert required in names, f"docker_backend.py does not use {required}"
 
 
 def test_the_pin_sees_a_reference_in_a_file_outside_core(tmp_path: Path) -> None:
@@ -1327,3 +1352,559 @@ def test_all_lists_every_public_name_the_module_defines() -> None:
     public = {name for name in defined if not name.startswith("_")} - {"logger", "__all__"}
     assert public == set(sn.__all__)
     assert len(sn.__all__) == len(set(sn.__all__)), "__all__ lists a name twice"
+
+
+# ======================================================================
+# B11 -- the pure parts DockerBackend uses for per-sandbox networks
+# (spec section 4.1, TC-08; decision record DR-6; register Q34-3 and Q34-4)
+# ======================================================================
+
+import json  # noqa: E402
+import signal  # noqa: E402
+import stat  # noqa: E402
+
+_HANDLE = "docker-0123456789ab"
+_OWNER = "0123456789abcdef0123456789abcdef"
+_BRIDGE = "ocbsbx01234567"
+_SLOT = "ocbrain-sbxnet-03"
+
+
+def _labels() -> dict[str, str]:
+    return sn.network_labels(handle_id=_HANDLE, owner_id=_OWNER)
+
+
+def _inspected() -> dict[str, object]:
+    """One element of ``docker network inspect`` for a correctly built network."""
+    return {
+        "Name": _SLOT,
+        "Driver": "bridge",
+        "Internal": True,
+        "EnableIPv6": False,
+        "Options": {
+            "com.docker.network.bridge.enable_icc": "false",
+            "com.docker.network.bridge.name": _BRIDGE,
+        },
+        "Labels": _labels(),
+        "IPAM": {"Driver": "default", "Config": [{"Subnet": "172.20.0.0/16", "Gateway": "172.20.0.1"}]},
+        "Containers": {},
+    }
+
+
+def _validate(element: object) -> str:
+    return sn.validate_network_topology(element, network_name=_SLOT, bridge_name=_BRIDGE, labels=_labels())
+
+
+# -------------------------------------------------------------- names
+
+
+def test_slot_names_are_distinct_two_digit_and_cover_exactly_the_ceiling() -> None:
+    names = [sn.slot_network_name(i) for i in range(sn.MAX_CONCURRENT_SANDBOX_NETWORKS)]
+    assert len(set(names)) == 29
+    assert names[0] == "ocbrain-sbxnet-00" and names[28] == "ocbrain-sbxnet-28"
+    assert all(name.startswith(sn.SLOT_NAME_PREFIX) for name in names)
+
+
+@pytest.mark.parametrize("index", [-1, 29, 100])
+def test_a_slot_index_outside_the_ceiling_is_refused(index: int) -> None:
+    with pytest.raises(ValueError):
+        sn.slot_network_name(index)
+
+
+@pytest.mark.parametrize("index", [True, 1.0, "3", None])
+def test_a_slot_index_that_is_not_an_int_is_refused(index: object) -> None:
+    with pytest.raises(TypeError):
+        sn.slot_network_name(index)  # type: ignore[arg-type]
+
+
+def test_the_bridge_name_is_the_prefix_plus_eight_hex_digits_of_the_handle() -> None:
+    name = sn.bridge_name_for_handle(_HANDLE)
+    assert name == _BRIDGE
+    assert name.startswith(sn.SANDBOX_BRIDGE_PREFIX) and len(name) == 14 <= 15
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["", "docker", "docker-", "docker-0123456789a", "docker-0123456789AB", "DOCKER-0123456789ab", "docker-0123456789ab; x", "../docker-0123456789ab", "0123456789ab"],
+)
+def test_a_malformed_handle_id_cannot_name_a_bridge(bad: str) -> None:
+    with pytest.raises(ValueError):
+        sn.bridge_name_for_handle(bad)
+
+
+def test_the_slot_name_never_collides_with_the_retired_shared_network_or_the_bridge_prefix() -> None:
+    assert not any(sn.slot_network_name(i) == "ocbrain-sandbox-net" for i in range(29))
+    assert not sn.SLOT_NAME_PREFIX.startswith(sn.SANDBOX_BRIDGE_PREFIX)
+    assert not sn.PROBE_NAME_PREFIX.startswith(sn.SLOT_NAME_PREFIX)
+
+
+def test_labels_carry_the_marker_the_handle_and_the_owner() -> None:
+    assert _labels() == {"ocbrain.sandbox": "1", "ocbrain.sandbox.handle": _HANDLE, "ocbrain.sandbox.owner": _OWNER}
+    assert sn.LABEL_PROBE not in _labels(), "the probe label must never mark a sandbox network"
+
+
+# -------------------------------------------------------------- topology (TC-08)
+
+
+def test_a_correct_network_is_accepted_and_yields_its_gateway() -> None:
+    assert _validate(_inspected()) == "172.20.0.1"
+
+
+def _without(key: str) -> dict[str, object]:
+    element = _inspected()
+    del element[key]
+    return element
+
+
+def _with(**changes: object) -> dict[str, object]:
+    element = _inspected()
+    element.update(changes)
+    return element
+
+
+def _options(**changes: str | None) -> dict[str, object]:
+    options = dict(cast("dict[str, str]", _inspected()["Options"]))
+    for key, value in changes.items():
+        full = f"com.docker.network.bridge.{key}"
+        if value is None:
+            options.pop(full, None)
+        else:
+            options[full] = value
+    return _with(Options=options)
+
+
+@pytest.mark.parametrize(
+    ("element", "fragment"),
+    [
+        (_with(Internal=False), "Internal"),
+        (_without("Internal"), "Internal"),
+        (_with(Internal="true"), "Internal"),
+        (_with(EnableIPv6=True), "EnableIPv6"),
+        (_without("EnableIPv6"), "EnableIPv6"),
+        (_with(EnableIPv6="false"), "EnableIPv6"),
+        (_with(EnableIPv6=None), "EnableIPv6"),
+        (_with(Driver="host"), "driver"),
+        (_with(Driver="macvlan"), "driver"),
+        (_with(Name="somebody-elses"), "name is"),
+        (_options(enable_icc="true"), "enable_icc"),
+        (_options(enable_icc=None), "enable_icc"),
+        (_options(name="docker0"), "bridge name"),
+        (_options(name=None), "bridge name"),
+        (_without("Options"), "Options is missing"),
+        (_with(Options=[]), "Options is missing"),
+        (_without("Labels"), "Labels is missing"),
+        (_with(Labels={**_labels(), "ocbrain.sandbox.owner": "someone-else"}), "ocbrain.sandbox.owner"),
+        (_with(Labels={k: v for k, v in _labels().items() if k != "ocbrain.sandbox"}), "label ocbrain.sandbox "),
+        (_with(Containers={"abc": {}}), "already has containers"),
+        (_without("IPAM"), "IPAM is missing"),
+        (_with(IPAM={"Config": []}), "no configuration"),
+        (_with(IPAM={"Config": None}), "no configuration"),
+        (_with(IPAM={"Config": [{"Subnet": "fd00::/64", "Gateway": "fd00::1"}]}), "non-IPv4"),
+        (_with(IPAM={"Config": [{"Subnet": "172.20.0.0/16", "Gateway": "172.20.0.1"}, {"Subnet": "fd00::/64"}]}), "non-IPv4"),
+        (_with(IPAM={"Config": [{"Subnet": "172.20.0.0/16", "Gateway": "10.0.0.1"}]}), "outside its subnet"),
+        (_with(IPAM={"Config": [{"Subnet": "172.20.0.0/16"}]}), "no IPv4 gateway"),
+        (_with(IPAM={"Config": [{"Subnet": "not-a-subnet", "Gateway": "172.20.0.1"}]}), "not an address range"),
+        (_with(IPAM={"Config": [{"Subnet": "172.20.0.0/16", "Gateway": "nonsense"}]}), "not an address"),
+        (_with(IPAM={"Config": ["junk"]}), "no subnet"),
+    ],
+)
+def test_every_deviation_from_the_specified_topology_is_rejected(element: dict[str, object], fragment: str) -> None:
+    with pytest.raises(sn.SandboxNetworkTopologyError) as info:
+        _validate(element)
+    assert any(fragment in problem for problem in info.value.problems), info.value.problems
+
+
+@pytest.mark.parametrize("not_an_object", [None, [], "x", 3, [_inspected()]])
+def test_inspect_output_that_is_not_one_json_object_is_rejected(not_an_object: object) -> None:
+    with pytest.raises(sn.SandboxNetworkTopologyError):
+        _validate(not_an_object)
+
+
+def test_every_problem_is_listed_not_just_the_first() -> None:
+    bad = _inspected()
+    bad.update(Internal=False, EnableIPv6=True, Driver="host")
+    with pytest.raises(sn.SandboxNetworkTopologyError) as info:
+        _validate(bad)
+    assert len(info.value.problems) >= 3
+
+
+def test_a_json_round_trip_of_a_real_inspect_shape_is_accepted() -> None:
+    assert _validate(json.loads(json.dumps(_inspected()))) == "172.20.0.1"
+
+
+def test_a_topology_refusal_survives_pickle_and_copy() -> None:
+    error = sn.SandboxNetworkTopologyError(["a", "b"])
+    for clone in (pickle.loads(pickle.dumps(error)), copy.copy(error), copy.deepcopy(error)):
+        assert isinstance(clone, sn.SandboxNetworkTopologyError)
+        assert clone.problems == ["a", "b"] and str(clone) == str(error)
+    assert isinstance(error, sn.SandboxNetworkGuardError) and isinstance(error, RuntimeError)
+
+
+# -------------------------------------------------------------- the bridge's own IPv6 state (Q34-3 layer 3)
+
+
+def _tree(tmp_path: Path, *, bridge_visible: bool = True, ipv6: bool = True, disable: str | None = "1") -> tuple[str, str]:
+    sys_class_net = tmp_path / "sys" / "class" / "net"
+    sysctl_net = tmp_path / "proc" / "sys" / "net"
+    sys_class_net.mkdir(parents=True)
+    sysctl_net.mkdir(parents=True)
+    if bridge_visible:
+        (sys_class_net / _BRIDGE).mkdir()
+    if ipv6:
+        conf = sysctl_net / "ipv6" / "conf" / _BRIDGE
+        conf.mkdir(parents=True)
+        if disable is not None:
+            (conf / "disable_ipv6").write_text(disable + "\n", encoding="ascii")
+    return str(sys_class_net), str(sysctl_net)
+
+
+def _facts(tmp_path: Path, **kwargs: object) -> sn.BridgeIpv6Facts:
+    sys_class_net, sysctl_net = _tree(tmp_path, **kwargs)  # type: ignore[arg-type]
+    return sn.read_bridge_ipv6_facts(_BRIDGE, sys_class_net=sys_class_net, sysctl_net=sysctl_net)
+
+
+def test_a_bridge_with_disable_ipv6_one_passes(tmp_path: Path) -> None:
+    facts = _facts(tmp_path)
+    assert facts == sn.BridgeIpv6Facts(True, True, True, "1", None)
+    assert sn.bridge_ipv6_problem(facts) is None
+
+
+@pytest.mark.parametrize("value", ["0", "2", "", "on"])
+def test_a_bridge_whose_disable_ipv6_is_not_exactly_one_is_refused(tmp_path: Path, value: str) -> None:
+    problem = sn.bridge_ipv6_problem(_facts(tmp_path, disable=value))
+    assert problem is not None and "disable_ipv6" in problem
+
+
+def test_a_host_without_an_ipv6_stack_has_nothing_to_read_and_nothing_to_refuse(tmp_path: Path) -> None:
+    facts = _facts(tmp_path, ipv6=False)
+    assert facts.ipv6_stack is False and facts.disable_ipv6 is None
+    assert sn.bridge_ipv6_problem(facts) is None
+
+
+def test_a_bridge_the_controller_cannot_see_is_refused(tmp_path: Path) -> None:
+    problem = sn.bridge_ipv6_problem(_facts(tmp_path, bridge_visible=False))
+    assert problem is not None and "not visible" in problem
+
+
+def test_an_unreadable_procfs_is_a_refusal_not_a_pass(tmp_path: Path) -> None:
+    sys_class_net, _ = _tree(tmp_path)
+    facts = sn.read_bridge_ipv6_facts(_BRIDGE, sys_class_net=sys_class_net, sysctl_net=str(tmp_path / "nowhere"))
+    problem = sn.bridge_ipv6_problem(facts)
+    assert problem is not None and "not readable" in problem
+
+
+def test_a_missing_per_interface_file_on_an_ipv6_host_is_a_refusal(tmp_path: Path) -> None:
+    facts = _facts(tmp_path, disable=None)
+    assert facts.error is not None
+    problem = sn.bridge_ipv6_problem(facts)
+    assert problem is not None and "could not be read" in problem
+
+
+# -------------------------------------------------------------- the owner lease (Q34-4)
+
+
+def _lease_dir(tmp_path: Path, daemon: str = "daemon-1") -> str:
+    return sn.lease_dir_for_daemon(str(tmp_path / "state"), daemon)
+
+
+def test_a_lease_is_an_exclusive_lock_on_a_private_file(tmp_path: Path) -> None:
+    directory = _lease_dir(tmp_path)
+    lease = sn.OwnerLease.acquire(lease_dir=directory, owner_id=_OWNER)
+    try:
+        assert lease.held and lease.path == os.path.join(directory, _OWNER + ".lease")
+        assert stat.S_IMODE(os.stat(lease.path).st_mode) == 0o600
+        assert stat.S_IMODE(os.stat(directory).st_mode) == 0o700
+        assert sn.list_lease_owner_ids(directory) == [_OWNER]
+        assert sn.try_take_dead_lease(directory, _OWNER) is None, "a held lease is a live owner"
+        with pytest.raises(sn.SandboxNetworkLeaseError):
+            sn.OwnerLease.acquire(lease_dir=directory, owner_id=_OWNER)
+    finally:
+        lease.release()
+
+
+def test_a_lease_that_is_dropped_is_released(tmp_path: Path) -> None:
+    """Holding the lease is holding the object: dropping it frees the lock, so a
+    backend that loses its lease object can never keep appearing alive."""
+    directory = _lease_dir(tmp_path)
+    sn.OwnerLease.acquire(lease_dir=directory, owner_id=_OWNER)
+    gc.collect()
+    fd = sn.try_take_dead_lease(directory, _OWNER)
+    assert fd is not None
+    os.close(fd)
+
+
+def test_releasing_a_lease_removes_the_file_and_is_idempotent(tmp_path: Path) -> None:
+    directory = _lease_dir(tmp_path)
+    lease = sn.OwnerLease.acquire(lease_dir=directory, owner_id=_OWNER)
+    lease.release()
+    lease.release()
+    assert not lease.held and sn.list_lease_owner_ids(directory) == []
+    assert sn.try_take_dead_lease(directory, _OWNER) is None, "no file proves nothing"
+
+
+def test_a_lease_is_never_listed_until_it_is_locked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The window the review found: a lease file that exists but is not locked yet
+    looks like a dead owner's, so a peer's reaper could remove it from under its
+    owner. The file is therefore published (``link``) only after it is locked."""
+    directory = _lease_dir(tmp_path)
+    real_link = os.link
+    seen: list[tuple[list[str], bool]] = []
+
+    def spy(src: str, dst: str, **kwargs: Any) -> None:
+        listed = sn.list_lease_owner_ids(directory)
+        probe = os.open(src, os.O_RDWR)
+        try:
+            try:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = False
+                fcntl.flock(probe, fcntl.LOCK_UN)
+            except BlockingIOError:
+                locked = True
+        finally:
+            os.close(probe)
+        seen.append((listed, locked))
+        real_link(src, dst, **kwargs)
+
+    monkeypatch.setattr(os, "link", spy)
+    lease = sn.OwnerLease.acquire(lease_dir=directory, owner_id=_OWNER)
+    try:
+        assert seen == [([], True)], "published before it was locked, or listed before it was published"
+        assert sn.list_lease_owner_ids(directory) == [_OWNER]
+    finally:
+        lease.release()
+
+
+def test_acquiring_leaves_no_staging_file_behind(tmp_path: Path) -> None:
+    directory = _lease_dir(tmp_path)
+    lease = sn.OwnerLease.acquire(lease_dir=directory, owner_id=_OWNER)
+    try:
+        with pytest.raises(sn.SandboxNetworkLeaseError, match="already exists"):
+            sn.OwnerLease.acquire(lease_dir=directory, owner_id=_OWNER)
+        assert sorted(os.listdir(directory)) == [_OWNER + ".lease"]
+    finally:
+        lease.release()
+    assert os.listdir(directory) == []
+
+
+def test_a_failure_to_publish_closes_and_removes_what_it_made(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    directory = _lease_dir(tmp_path)
+
+    def refuse(src: str, dst: str, **kwargs: Any) -> None:
+        raise PermissionError("simulated: hard links are not allowed here")
+
+    monkeypatch.setattr(os, "link", refuse)
+    with pytest.raises(sn.SandboxNetworkLeaseError, match="cannot lock and publish"):
+        sn.OwnerLease.acquire(lease_dir=directory, owner_id=_OWNER)
+    assert os.listdir(directory) == []
+
+
+def test_a_lease_directory_that_cannot_be_listed_is_an_error_not_an_empty_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = _lease_dir(tmp_path)
+
+    def deny(_path: str) -> list[str]:
+        raise PermissionError("simulated")
+
+    monkeypatch.setattr(os, "listdir", deny)
+    with pytest.raises(sn.SandboxNetworkLeaseError, match="cannot list"):
+        sn.list_lease_owner_ids(directory)
+
+
+@pytest.mark.parametrize("bad", ["", "abc", _OWNER.upper(), _OWNER + "0", "../" + _OWNER, "x" * 32])
+def test_a_malformed_owner_id_is_refused_everywhere(tmp_path: Path, bad: str) -> None:
+    directory = _lease_dir(tmp_path)
+    with pytest.raises(sn.SandboxNetworkLeaseError):
+        sn.OwnerLease.acquire(lease_dir=directory, owner_id=bad)
+    assert sn.try_take_dead_lease(directory, bad) is None
+
+
+def test_listing_ignores_names_that_are_not_leases(tmp_path: Path) -> None:
+    directory = _lease_dir(tmp_path)
+    for name in ("junk", "x.lease", _OWNER + ".lock", "not-hex-" + "0" * 24 + ".lease"):
+        Path(directory, name).write_text("", encoding="ascii")
+    Path(directory, "f" * 32 + ".lease").write_text("", encoding="ascii")
+    assert sn.list_lease_owner_ids(directory) == ["f" * 32]
+    assert sn.list_lease_owner_ids(str(tmp_path / "missing")) == []
+
+
+_HOLDER = (
+    "import os, sys, time\n"
+    "from core.sandbox.backends._sandbox_network import OwnerLease\n"
+    "lease = OwnerLease.acquire(lease_dir=sys.argv[1], owner_id=sys.argv[2])  # kept referenced: a dropped lease is released\n"
+    "print('held', flush=True)\n"
+    "time.sleep(120)\n"
+)
+
+
+def _spawn_holder(directory: str, owner: str) -> subprocess.Popen[str]:
+    env = {**os.environ, "PYTHONPATH": str(REPO_ROOT)}
+    proc = subprocess.Popen(
+        [sys.executable, "-c", _HOLDER, directory, owner],
+        stdout=subprocess.PIPE,
+        text=True,
+        env=env,
+        cwd=REPO_ROOT,
+    )
+    assert proc.stdout is not None and proc.stdout.readline().strip() == "held"
+    return proc
+
+
+def test_a_peer_process_is_alive_until_it_dies_and_then_provably_dead(tmp_path: Path) -> None:
+    """The point of the lease: the kernel, not a pid, says when the owner is gone.
+    A killed holder (SIGKILL: no cleanup code runs) leaves its file behind with the
+    lock free, which is exactly the proof the reaper needs."""
+    directory = _lease_dir(tmp_path)
+    peer = _spawn_holder(directory, _OWNER)
+    try:
+        assert sn.try_take_dead_lease(directory, _OWNER) is None, "the holder is alive"
+        peer.send_signal(signal.SIGKILL)
+        peer.wait(timeout=30)
+        assert os.path.exists(os.path.join(directory, _OWNER + ".lease")), "a killed owner cannot clean up"
+        fd = sn.try_take_dead_lease(directory, _OWNER)
+        assert fd is not None, "the lock must be free once the holder is dead"
+        try:
+            # while we hold it nobody else can also claim the owner is dead
+            assert sn.try_take_dead_lease(directory, _OWNER) is None
+        finally:
+            os.close(fd)
+    finally:
+        if peer.poll() is None:
+            peer.kill()
+            peer.wait(timeout=30)
+
+
+def test_a_child_process_does_not_inherit_the_lease(tmp_path: Path) -> None:
+    """The descriptor is close-on-exec: a docker CLI child started with
+    subprocess must not keep a dead controller's lease alive."""
+    directory = _lease_dir(tmp_path)
+    lease = sn.OwnerLease.acquire(lease_dir=directory, owner_id=_OWNER)
+    try:
+        listing = subprocess.run(["ls", "-l", f"/proc/{os.getpid()}/fd"], capture_output=True, text=True, check=False)
+        child = subprocess.run(
+            [sys.executable, "-c", "import os; print(sorted(os.listdir('/proc/self/fd')))"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert listing.returncode == 0
+        fd = lease._fd  # the descriptor number in THIS process
+        assert fd is not None and f"'{fd}'" not in child.stdout, child.stdout
+    finally:
+        lease.release()
+
+
+def test_lease_directories_are_keyed_on_the_daemon_and_sanitised(tmp_path: Path) -> None:
+    one = _lease_dir(tmp_path, "daemon-1")
+    two = _lease_dir(tmp_path, "daemon-2")
+    odd = _lease_dir(tmp_path, "../../etc:passwd")
+    assert len({one, two, odd}) == 3
+    state = str(tmp_path / "state")
+    assert all(os.path.dirname(path) == state for path in (one, two, odd)), "no daemon id can leave the state directory"
+    for bad in ("", "///", ":::"):
+        with pytest.raises(sn.SandboxNetworkLeaseError):
+            sn.lease_dir_for_daemon(state, bad)
+
+
+def test_an_unsafe_state_directory_is_refused(tmp_path: Path) -> None:
+    open_dir = tmp_path / "open"
+    open_dir.mkdir()
+    os.chmod(open_dir, 0o777)
+    with pytest.raises(sn.SandboxNetworkLeaseError, match="writable by others"):
+        sn.lease_dir_for_daemon(str(open_dir), "d")
+    target = tmp_path / "target"
+    target.mkdir(mode=0o700)
+    link = tmp_path / "link"
+    link.symlink_to(target)
+    with pytest.raises(sn.SandboxNetworkLeaseError):
+        sn.lease_dir_for_daemon(str(link), "d")
+    a_file = tmp_path / "file"
+    a_file.write_text("x", encoding="ascii")
+    with pytest.raises(sn.SandboxNetworkLeaseError):
+        sn.lease_dir_for_daemon(str(a_file), "d")
+
+
+def test_the_default_state_directory_honours_the_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv(sn.STATE_DIR_ENV, str(tmp_path / "chosen"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    assert sn.default_state_dir() == str(tmp_path / "chosen"), "the explicit setting wins over everything"
+
+
+def test_the_default_state_directory_is_persistent_not_temporary(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Docker keeps its networks across a reboot; a temporary directory does not
+    keep the leases that say who owned them (section 25.5)."""
+    monkeypatch.delenv(sn.STATE_DIR_ENV, raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    assert sn.default_state_dir() == str(tmp_path / "xdg" / "ocbrain" / "sandbox")
+    monkeypatch.delenv("XDG_STATE_HOME")
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    assert sn.default_state_dir() == str(home / ".local" / "state" / "ocbrain" / "sandbox")
+    for value in ("relative/xdg", ""):  # a relative or empty XDG_STATE_HOME is ignored, as the XDG specification says
+        monkeypatch.setenv("XDG_STATE_HOME", value)
+        assert sn.default_state_dir() == str(home / ".local" / "state" / "ocbrain" / "sandbox")
+    assert not str(home).startswith(tempfile.gettempdir() + os.sep + "ocbrain-sandbox-state-")
+
+
+def test_the_temporary_directory_is_only_the_last_resort(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv(sn.STATE_DIR_ENV, raising=False)
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "no-such-home"))
+    chosen = sn.default_state_dir()
+    assert os.path.dirname(chosen) == tempfile.gettempdir()
+    assert os.path.basename(chosen).startswith("ocbrain-sandbox-state-")
+
+
+# -------------------------------------------------------------- the limiter's reclaim (B03's reservation window)
+
+
+def test_reclaim_returns_only_slots_whose_owner_is_not_live() -> None:
+    limiter = sn.NetworkSlotLimiter(3)
+    kept = limiter.reserve("live-handle")
+    limiter.reserve("lost-1")
+    limiter.reserve("lost-2")
+    assert limiter.held_owners() == {"live-handle", "lost-1", "lost-2"}
+    with pytest.raises(sn.SandboxNetworkCapacityError):
+        limiter.reserve("one-too-many")
+    assert limiter.reclaim_unowned({"live-handle"}) == 2
+    assert limiter.in_use == 1 and limiter.held_owners() == {"live-handle"}
+    assert limiter.reclaim_unowned({"live-handle"}) == 0, "idempotent"
+    assert limiter.release(kept) is True
+    limiter.reserve("fits-now")
+
+
+def test_a_reclaimed_slot_cannot_be_released_a_second_time() -> None:
+    limiter = sn.NetworkSlotLimiter(1)
+    slot = limiter.reserve("lost")
+    assert limiter.reclaim_unowned(set()) == 1
+    assert limiter.release(slot) is False
+    assert limiter.in_use == 0
+
+
+def test_a_slot_reserved_and_never_received_is_recoverable() -> None:
+    """The window B03 documented: reserve() returned, then the caller was
+    interrupted before it held the slot. Nobody can release a slot they never
+    saw, so without reclaim the capacity is gone for the life of the process."""
+    limiter = sn.NetworkSlotLimiter(1)
+    limiter.reserve("docker-aaaaaaaaaaaa")  # the return value is thrown away on purpose
+    with pytest.raises(sn.SandboxNetworkCapacityError):
+        limiter.reserve("docker-bbbbbbbbbbbb")
+    assert limiter.reclaim_unowned(set()) == 1
+    limiter.reserve("docker-bbbbbbbbbbbb")
+
+
+def test_reclaim_is_logged_with_structured_fields(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, logger="ocbrain.sandbox.network")
+    limiter = sn.NetworkSlotLimiter(2)
+    limiter.reserve("lost")
+    limiter.reclaim_unowned(set())
+    (record,) = _events(caplog, "sandbox_network_slot_reclaimed")
+    assert record.levelno == logging.WARNING
+    assert record.sandbox_network_event["owner"] == "lost"  # type: ignore[attr-defined]
+
+
+def test_the_public_emit_writes_the_same_record_shape(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, logger="ocbrain.sandbox.network")
+    sn.emit_network_event(logging.INFO, "sandbox_network_probe_event", answer=7)
+    (record,) = _events(caplog, "sandbox_network_probe_event")
+    assert record.sandbox_network_event["answer"] == 7  # type: ignore[attr-defined]
