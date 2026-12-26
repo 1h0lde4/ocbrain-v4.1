@@ -72,7 +72,7 @@ def test_log_and_redact_returns_opaque_uuid_and_logs_real_detail(caplog):
 @pytest.mark.asyncio
 async def test_query_endpoint_redacts_exception_details(monkeypatch):
     class ExplodingOrchestrator:
-        async def handle(self, *a, **kw):
+        async def handle_result(self, *a, **kw):
             raise RuntimeError(
                 "psycopg2: connection to 10.0.0.5 failed, password=hunter2"
             )
