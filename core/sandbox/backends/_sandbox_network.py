@@ -40,8 +40,9 @@ What is here
 
 What is NOT here (out of scope for B03)
 ---------------------------------------
-Network creation, firewall rules, the canary, wiring into ``create()``, the
-capacity probe implementation, TC-13 and TC-15 (real-host tests), and any
+Network creation, firewall rules, running the canary (B12 keeps only its
+command and its verdict here), wiring into ``create()``, the capacity probe
+implementation, TC-13 and TC-15 (real-host tests), and any
 claim that IPv6 isolation works (it is UNVERIFIED, spec section 9).
 
 Design decisions the wiring batch must know
@@ -151,6 +152,11 @@ __all__ = [
     "SANDBOX_BRIDGE_PREFIX",
     "SLOT_NAME_PREFIX",
     "STATE_DIR_ENV",
+    "CANARY_NAME_PREFIX",
+    "SANDBOX_CANARY_IMAGE",
+    "SANDBOX_PROXY_PORT",
+    "canary_command",
+    "canary_problem",
     "BridgeIpv6Facts",
     "CapacityProbe",
     "Ipv6Decision",
@@ -198,6 +204,56 @@ _IPV6_SCOPES: Final[tuple[str, str]] = ("all", "default")
 #: (the host rules match ``ocbsbx+``); a test compares the two (spec S4, B10's TC-05).
 SANDBOX_BRIDGE_PREFIX: Final[str] = "ocbsbx"
 _LINUX_IFNAME_MAX: Final[int] = 15  # IFNAMSIZ - 1
+
+#: The one port every sandbox's proxy binds, on its own network's gateway (spec
+#: section 4.1, ruling OD-4). The SAME value as ``OCB_SANDBOX_PROXY_PORT`` in the
+#: provisioning script, whose ACCEPT rule names it; a test compares the two (S4).
+SANDBOX_PROXY_PORT: Final[int] = 3128
+#: The canary image (spec section 7.4, ruling OD-3; owner approved 2026-12-24):
+#: the official busybox 1.37.0-musl image index, pinned by digest, as listed in
+#: docker-library/repo-info. It is provisioned in advance and never pulled by
+#: the controller. ``ci.yml`` pulls the same reference; a test compares the two.
+SANDBOX_CANARY_IMAGE: Final[str] = (
+    "busybox@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d"
+)
+CANARY_NAME_PREFIX: Final[str] = "ocbrain-sbxcanary-"
+
+# Run by ``sh -c`` in the canary with the gateway, the proxy port and the
+# negative port as $1 to $3. ``nc -w`` bounds the connect; stdin is empty, so a
+# connection that succeeds is closed again at once. The last line is the result.
+_CANARY_SCRIPT: Final[str] = (
+    'timeout 6 nc -w 2 "$1" "$2" </dev/null >/dev/null 2>&1; p=$?; '
+    'timeout 6 nc -w 2 "$1" "$3" </dev/null >/dev/null 2>&1; n=$?; '
+    'echo "ocbrain-canary positive=$p negative=$n"'
+)
+_CANARY_RESULT_PATTERN: Final[str] = r"ocbrain-canary positive=(\d{1,3}) negative=(\d{1,3})"
+
+
+def canary_command(*, gateway: str, proxy_port: int, negative_port: int) -> tuple[str, ...]:
+    """The argv run inside the canary container (the image's entrypoint is not used)."""
+    return ("sh", "-c", _CANARY_SCRIPT, "canary", gateway, str(proxy_port), str(negative_port))
+
+
+def canary_problem(*, exit_code: int, stdout: str, negative_accepted: bool) -> str | None:
+    """None only if enforcement was observed: the canary ran, reached the proxy
+    port, and did not reach the controller's own listener on the same address
+    (neither by its own exit status nor as seen by the listener). Everything
+    else is a reason to refuse (spec section 7.3, S6)."""
+    lines = stdout.strip().splitlines()
+    match = re.fullmatch(_CANARY_RESULT_PATTERN, lines[-1]) if lines else None
+    if exit_code != 0 or match is None:
+        return f"the canary did not report a result (exit {exit_code})"
+    positive, negative = int(match.group(1)), int(match.group(2))
+    if positive != 0:
+        return (
+            f"positive control failed (nc exit {positive}): the sandbox network cannot reach "
+            "its own proxy port, so enforcement cannot be judged"
+        )
+    if negative == 0 or negative_accepted:
+        return "not enforced: a host listener that is not the proxy was reachable from the sandbox network"
+    if negative in (126, 127):
+        return f"the negative probe could not run (exit {negative})"
+    return None
 _BRIDGE_HEX_CHARS: Final[int] = 8
 
 #: Label on every sandbox network (spec section 4.1: ``ocbrain.sandbox=1``),

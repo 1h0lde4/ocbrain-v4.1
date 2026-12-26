@@ -182,6 +182,16 @@ jobs:
           path: /tmp/docker-preflight.json
           if-no-files-found: error
 
+      - name: Provision sandbox network isolation on this throwaway runner
+        # B12 (owner approved 2026-12-24): a networked sandbox is refused unless its canary
+        # shows the host rules hold.  This pulls the pinned canary image (the controller never
+        # pulls) and installs the two INPUT rules of the B10 script on the ephemeral hosted
+        # runner only.  The digest is the one in _sandbox_network.py; a test compares them.
+        run: |
+          docker pull busybox@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+          sudo sh scripts/sandbox/provision_network_isolation.sh install
+          sudo sh scripts/sandbox/provision_network_isolation.sh verify
+
       - name: Turn IPv6 off for the networked-sandbox tests
         # Specification section 9 (ruling D5): a networked sandbox is refused while
         # IPv6 is on, because IPv6 isolation is unverified. GitHub's runners boot

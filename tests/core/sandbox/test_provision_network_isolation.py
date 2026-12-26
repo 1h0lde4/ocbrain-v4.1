@@ -31,10 +31,8 @@ Shared constants (S4, TC-05 equality)
     The script's interface prefix equals the backend's: B11 defined it once, as
     ``SANDBOX_BRIDGE_PREFIX`` in ``core/sandbox/backends/_sandbox_network.py``, and
     ``test_s4_the_backends_bridge_prefix_equals_the_scripts`` compares the two.
-    The PORT is still defined nowhere in ``core/`` (batch B12 adds the fixed proxy
-    port): ``test_the_backend_does_not_define_the_proxy_port_yet`` is the deliberate pin
-    that fails when it does, and B12 must replace it with the same kind of equality
-    assertion, not delete it.
+    The proxy PORT is likewise defined once, as ``SANDBOX_PROXY_PORT`` (B12), and
+    ``test_s4_the_backends_proxy_port_equals_the_scripts`` compares the two.
 """
 from __future__ import annotations
 
@@ -350,18 +348,17 @@ def test_s4_the_backends_bridge_prefix_equals_the_scripts() -> None:
     assert holders == ["core/sandbox/backends/_sandbox_network.py"], holders
 
 
-def test_the_backend_does_not_define_the_proxy_port_yet() -> None:
-    """DELIBERATE PIN (spec S4, TC-05 equality). The script's PORT must equal the
-    backend's, and no backend module defines it yet: the fixed port is batch B12's.
-    When B12 adds it this test fails: replace it with an assertion that the backend's
-    value equals the script's (as ``test_s4_the_backends_bridge_prefix_equals_the_scripts``
-    now does for the prefix)."""
-    offenders = [
-        str(path.relative_to(ROOT))
-        for path in (ROOT / "core").rglob("*.py")
-        if re.search(rf"\b{PORT}\b", path.read_text(encoding="utf-8"))
-    ]
-    assert not offenders, f"{offenders} now define the port; replace this pin with the equality test (S4)"
+def test_s4_the_backends_proxy_port_equals_the_scripts() -> None:
+    """Spec S4, TC-05 equality: the ACCEPT rule opens the port the proxy binds,
+    and no other file in ``core/`` carries the literal (one source of truth)."""
+    from core.sandbox.backends._sandbox_network import SANDBOX_PROXY_PORT
+
+    assert str(SANDBOX_PROXY_PORT) == _script_constant("OCB_SANDBOX_PROXY_PORT") == PORT
+    holders = sorted(
+        str(p.relative_to(ROOT)) for p in (ROOT / "core").rglob("*.py")
+        if re.search(rf"\b{PORT}\b", p.read_text(encoding="utf-8"))
+    )
+    assert holders == ["core/sandbox/backends/_sandbox_network.py"], holders
 
 
 # ======================================================================
