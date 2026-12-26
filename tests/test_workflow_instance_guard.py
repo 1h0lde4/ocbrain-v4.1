@@ -53,6 +53,7 @@ from core.events.fencing import Fence, FencedOutError, FencingUnsupportedError
 from core.workflow.instance_guard import (
     AcquireOutcome,
     ClaimError,
+    ClaimHandle,
     ClaimInfo,
     ClaimScope,
     ClaimUnavailableError,
@@ -77,12 +78,32 @@ class _Clock:
 
     def __init__(self, start: float = 1000.0) -> None:
         self.now = start
+        self.calls = 0
 
     def __call__(self) -> float:
+        self.calls += 1
         return self.now
 
     def advance(self, seconds: float) -> None:
         self.now += seconds
+
+
+class _DeadlineClock:
+    """Controllable monotonic/wall pair for ClaimHandle deadline interleavings."""
+
+    def __init__(self, monotonic: float = 50.0, wall: float = 1000.0) -> None:
+        self.monotonic_now = monotonic
+        self.wall_now = wall
+
+    def monotonic(self) -> float:
+        return self.monotonic_now
+
+    def time(self) -> float:
+        return self.wall_now
+
+    def advance(self, seconds: float) -> None:
+        self.monotonic_now += seconds
+        self.wall_now += seconds
 
 
 class _ScriptedStore:
@@ -522,6 +543,177 @@ class TestSqliteClaimStore:
         assert await store.renew(
             "i", holder_id="A", fencing_token=out.fencing_token, ttl_s=10) is False
 
+    async def test_renew_waiting_for_writer_samples_clock_after_reservation(
+        self, tmp_path, monkeypatch
+    ):
+        """A renewal queued behind another writer must not reuse its call-entry time."""
+        db = str(tmp_path / "c.db")
+        clock = _Clock()
+        event_store = SQLiteEventStore(db, clock=clock)
+        store = SqliteClaimStore.from_event_store(event_store)
+        out = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
+        clock.advance(5)  # renew/verify while the original 10-second lease is still live
+        calls_before = clock.calls
+
+        blocker = sqlite3.connect(db, timeout=5.0, isolation_level=None)
+        blocker.execute("BEGIN IMMEDIATE")
+        first_statement = []
+        statement_seen = threading.Event()
+        connect = store._connect
+
+        def traced_connect():
+            conn = connect()
+            def trace(sql):
+                if not first_statement:
+                    first_statement.append(sql)
+                    statement_seen.set()
+            conn.set_trace_callback(trace)
+            return conn
+
+        monkeypatch.setattr(store, "_connect", traced_connect)
+        renewal = asyncio.create_task(store.renew(
+            "i", holder_id="A", fencing_token=out.fencing_token, ttl_s=10
+        ))
+        assert await asyncio.to_thread(statement_seen.wait, 2.0)
+        calls_while_waiting = clock.calls
+        try:
+            clock.advance(6)  # cross the original expiry while renewal waits for the writer
+        finally:
+            blocker.execute("ROLLBACK")
+            blocker.close()
+
+        renewed = await renewal
+        assert first_statement[0].strip().upper().startswith("BEGIN IMMEDIATE")
+        assert calls_while_waiting == calls_before
+        assert renewed is False
+        assert await store.verify("i", holder_id="A", fencing_token=out.fencing_token) is False
+
+    async def test_renew_rolls_back_when_expiry_crosses_after_clock_sample_before_update(self, tmp_path, monkeypatch):
+        """A pause after the first clock sample but before UPDATE must roll the write back."""
+        db = str(tmp_path / "c.db")
+        clock = _Clock()
+        event_store = SQLiteEventStore(db, clock=clock)
+        store = SqliteClaimStore.from_event_store(event_store)
+        out = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
+        clock.advance(5)  # renew/verify while the original 10-second lease is still live
+
+        update_seen = threading.Event()
+        continue_update = threading.Event()
+        connect = store._connect
+
+        def traced_connect():
+            conn = connect()
+            def trace(sql):
+                if sql.lstrip().upper().startswith("UPDATE WORKFLOW_INSTANCE_CLAIMS"):
+                    update_seen.set()
+                    if not continue_update.wait(2.0):
+                        raise RuntimeError("test barrier timed out before UPDATE")
+            conn.set_trace_callback(trace)
+            return conn
+
+        monkeypatch.setattr(store, "_connect", traced_connect)
+        renewal = asyncio.create_task(store.renew(
+            "i", holder_id="A", fencing_token=out.fencing_token, ttl_s=10
+        ))
+        assert await asyncio.to_thread(update_seen.wait, 2.0)
+        try:
+            clock.advance(6)  # cross expiry before the UPDATE executes
+        finally:
+            continue_update.set()
+
+        assert await renewal is False
+        assert await store.verify("i", holder_id="A", fencing_token=out.fencing_token) is False
+
+    async def test_renew_rolls_back_when_expiry_crosses_after_update_before_commit(
+        self, tmp_path, monkeypatch
+    ):
+        """An UPDATE executed before expiry must be rolled back if the guarded check is late."""
+        db = str(tmp_path / "c.db")
+        clock = _Clock()
+        event_store = SQLiteEventStore(db, clock=clock)
+        store = SqliteClaimStore.from_event_store(event_store)
+        out = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
+        clock.advance(5)
+
+        update_applied = threading.Event()
+        continue_after_update = threading.Event()
+        connect = store._connect
+
+        class GateConnection:
+            def __init__(self, inner):
+                self.inner = inner
+
+            def execute(self, sql, params=()):
+                cursor = self.inner.execute(sql, params)
+                if sql.lstrip().upper().startswith("UPDATE WORKFLOW_INSTANCE_CLAIMS"):
+                    update_applied.set()
+                    if not continue_after_update.wait(2.0):
+                        raise RuntimeError("test barrier timed out after UPDATE")
+                return cursor
+
+            def close(self):
+                self.inner.close()
+
+        def gated_connect():
+            return GateConnection(connect())
+
+        monkeypatch.setattr(store, "_connect", gated_connect)
+        renewal = asyncio.create_task(store.renew(
+            "i", holder_id="A", fencing_token=out.fencing_token, ttl_s=10
+        ))
+        assert await asyncio.to_thread(update_applied.wait, 2.0)
+        try:
+            clock.advance(6)  # the UPDATE has run, but the transaction is not committed
+        finally:
+            continue_after_update.set()
+
+        assert await renewal is False
+        assert await store.verify("i", holder_id="A", fencing_token=out.fencing_token) is False
+
+    async def test_verify_waiting_for_writer_samples_clock_after_reservation(
+        self, tmp_path, monkeypatch
+    ):
+        """A verifier must join the claim-writer order before sampling authority time."""
+        db = str(tmp_path / "c.db")
+        clock = _Clock()
+        event_store = SQLiteEventStore(db, clock=clock)
+        store = SqliteClaimStore.from_event_store(event_store)
+        out = await store.acquire("i", holder_id="A", operation="execute", ttl_s=10)
+        clock.advance(5)  # renew/verify while the original 10-second lease is still live
+        calls_before = clock.calls
+
+        blocker = sqlite3.connect(db, timeout=5.0, isolation_level=None)
+        blocker.execute("BEGIN IMMEDIATE")
+        first_statement = []
+        statement_seen = threading.Event()
+        connect = store._connect
+
+        def traced_connect():
+            conn = connect()
+            def trace(sql):
+                if not first_statement:
+                    first_statement.append(sql)
+                    statement_seen.set()
+            conn.set_trace_callback(trace)
+            return conn
+
+        monkeypatch.setattr(store, "_connect", traced_connect)
+        verification = asyncio.create_task(store.verify(
+            "i", holder_id="A", fencing_token=out.fencing_token
+        ))
+        assert await asyncio.to_thread(statement_seen.wait, 2.0)
+        calls_while_waiting = clock.calls
+        try:
+            clock.advance(6)
+        finally:
+            blocker.execute("ROLLBACK")
+            blocker.close()
+
+        held = await verification
+        assert first_statement[0].strip().upper().startswith("BEGIN IMMEDIATE")
+        assert calls_while_waiting == calls_before
+        assert held is False
+
     async def test_renew_extends_and_release_frees(self, tmp_path):
         clock = _Clock()
         store = SqliteClaimStore(str(tmp_path / "c.db"), clock=clock)
@@ -583,6 +775,68 @@ class TestClaimHandle:
             assert "deadline" in handle.lost_reason
         assert len(reasons) == 1 and "deadline" in reasons[0]
 
+    async def test_verify_rechecks_local_deadline_after_delayed_store_success(self, monkeypatch):
+        import core.workflow.instance_guard as guard_module
+
+        clock = _DeadlineClock()
+        monkeypatch.setattr(guard_module, "time", clock)
+        started = asyncio.Event()
+        finish = asyncio.Event()
+
+        class DelayedStore:
+            async def verify(self, instance_id, *, holder_id, fencing_token):
+                started.set()
+                await finish.wait()
+                return True
+
+        class GuardStub:
+            _store = DelayedStore()
+
+        handle = ClaimHandle(
+            GuardStub(), "i", "A", scope=ClaimScope.HOST,
+            fencing_token=7, ttl_s=10, on_lost=None,
+        )
+        handle._arm(clock.monotonic_now, clock.wall_now)
+        verification = asyncio.create_task(handle.verify())
+        await started.wait()
+        clock.advance(11)  # the store response arrives after both local deadlines
+        finish.set()
+
+        assert await verification is False
+        assert handle.lost is True
+        assert "deadline" in handle.lost_reason
+
+    async def test_verify_rechecks_local_deadline_after_store_becomes_unavailable(self, monkeypatch):
+        import core.workflow.instance_guard as guard_module
+
+        clock = _DeadlineClock()
+        monkeypatch.setattr(guard_module, "time", clock)
+        started = asyncio.Event()
+        finish = asyncio.Event()
+
+        class DelayedUnavailableStore:
+            async def verify(self, instance_id, *, holder_id, fencing_token):
+                started.set()
+                await finish.wait()
+                raise OSError("store unavailable")
+
+        class GuardStub:
+            _store = DelayedUnavailableStore()
+
+        handle = ClaimHandle(
+            GuardStub(), "i", "A", scope=ClaimScope.HOST,
+            fencing_token=7, ttl_s=10, on_lost=None,
+        )
+        handle._arm(clock.monotonic_now, clock.wall_now)
+        verification = asyncio.create_task(handle.verify())
+        await started.wait()
+        clock.advance(11)
+        finish.set()
+
+        assert await verification is False
+        assert handle.lost is True
+        assert "deadline" in handle.lost_reason
+
     async def test_an_unreachable_store_cannot_extend_a_lease(self):
         store = _ScriptedStore(renew_results=[OSError("db locked")] * 50,
                                verify_results=[OSError("db locked")] * 50)
@@ -618,6 +872,38 @@ class TestClaimHandle:
             await _wait_until(lambda: handle.lost)
             assert handle.lost is True
             assert handle._deadline_mono == before
+
+    async def test_a_delayed_successful_renewal_cannot_arm_an_expired_local_deadline(
+        self, monkeypatch
+    ):
+        import core.workflow.instance_guard as guard_module
+
+        clock = _DeadlineClock()
+        monkeypatch.setattr(guard_module, "time", clock)
+        started = asyncio.Event()
+        finish = asyncio.Event()
+
+        class DelayedRenewStore:
+            async def renew(self, instance_id, *, holder_id, fencing_token, ttl_s):
+                started.set()
+                await finish.wait()
+                return True
+
+        guard = InstanceGuard(DelayedRenewStore(), ttl_s=10, renew_interval_s=0.01)
+        handle = ClaimHandle(
+            guard, "i", "A", scope=ClaimScope.HOST,
+            fencing_token=7, ttl_s=10, on_lost=None,
+        )
+        handle._arm(clock.monotonic_now, clock.wall_now)
+        heartbeat = asyncio.create_task(guard._renew_loop(handle))
+        await started.wait()
+        clock.advance(11)  # store response returns after renewal-start + TTL
+        finish.set()
+
+        await asyncio.wait_for(heartbeat, timeout=1.0)
+        assert handle.lost is True
+        assert "while renewal was in progress" in handle.lost_reason
+        assert handle._deadline_mono == 60.0  # it did not arm a new, already-expired deadline
 
     async def test_the_heartbeat_renews_with_the_claims_own_fencing_token(self):
         class Spy(_ScriptedStore):
