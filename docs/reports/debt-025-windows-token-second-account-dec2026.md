@@ -46,12 +46,10 @@ On `1551f8a` a loosened token was also repaired, accepted, and the API answered 
 - The only change ever made to an accepted file is `icacls /inheritance:d` when it still inherits:
   it keeps the current entries and grants nothing. `/reset` and `/grant:r` are no longer used.
 - **A token file other principals can reach is refused, not repaired:** startup fails and requests
-  get 503, the message names the principals, and the file is left exactly as found. It is refused
-  while the exposing entry remains; `ocbrain token --rotate` is the supported recovery. Tightening
-  the ACL by hand also ends the refusal but does not invalidate a copy that may already exist.
-  Securing the file ourselves first would erase the only record of the exposure, so the next start
-  would accept the leaked token. After rotation the old token gets 401, the new one 200 (checked
-  through the real middleware on the runner).
+  get 503, the message names the principals, and the file is left exactly as found. **The exposure is
+  recorded (Policy B, below): the token stays refused after the ACL is tightened by hand and after a
+  restart, until it is replaced.** `ocbrain token --rotate` is the supported recovery. After rotation the
+  old token gets 401, the new one 200 (checked through the real middleware on the runner).
 - An entry the SDDL parser cannot read now fails closed. A conditional entry used to hide every
   entry after it.
 - POSIX is covered by a separate change: see "POSIX" below.
@@ -94,8 +92,9 @@ directories (file replacement, reparse points).
   seconds (`RECHECK_WAIT_S`), then are refused; none can rely on the previous verification while it runs.
   **Any failure to inspect (a timeout, undecodable output, an unexpected exception) is a refusal**, set
   before the inspection starts and replaced only by its result; `KeyboardInterrupt`, `SystemExit` and
-  cancellation still propagate. A refusal is remembered, the file is left untouched, and it ends with a
-  successful inspection or a rotation. The first load and a rotation still inspect inline (once, not per
+  cancellation still propagate. A refusal is remembered and the file is left untouched. A refusal because an
+  inspection merely *failed* ends with a successful inspection; a refusal because the exposure was
+  *observed* is recorded (Policy B) and ends only when the token is replaced. The first load and a rotation still inspect inline (once, not per
   request).
 - **Ownership is not checked, and access masks are not inspected.** An account that can create files
   in the token directory before OCBrain does could create a token file it knows, with an ACL naming
@@ -125,19 +124,45 @@ exactly as found: the launcher stops at start, a bare ASGI server answers 503, a
 **Effect on existing installs:** a token file that is not owner-only is refused after upgrading. That
 includes one a user created by hand with `0644`, and a container or orchestrator secret mounted with a
 group or other bit (mount it `0400`). The previous code tightened writable ones silently and failed on
-read-only mounts. A running server notices a mode change on its next request. Tightening the mode by
-hand ends the refusal without invalidating a copy that may already exist.
+read-only mounts. A running server notices a mode change on its next request, and the exposure is
+recorded (Policy B): tightening the mode by hand does not restore the token.
 
-## Decision (owner, December 14, 2026): Policy A now, Policy B in the future
+## Policy B: exposure means compromise (implemented December 2026)
 
-The implementation follows **Policy A, current-state privacy**: a token is accepted whenever its file
-is currently private. So if the file is tightened by hand, or the server is restarted after that, the
-**same token is accepted again**, even though it may have been copied while it was exposed. Only a
-rotation invalidates it. **Policy B, exposure means compromise,** would refuse that token until it is
-rotated, including across restarts; it needs durable exposure state (or equivalent revocation) that does
-not exist. **The owner chose Policy A for now and Policy B as the future direction** (December 14, 2026). Until B
-exists, the documentation keeps warning that a manual permission fix, or a restart after one, does not invalidate
-a copy that may already exist, and rotation is the only revocation.
+History: the owner chose Policy A first (a token is accepted whenever its file is currently private) and
+Policy B as the direction, then asked for B. Under A a hand fix, or a restart after one, accepted the same
+token again although it may have been copied while exposed. **Under B a token that was ever observed exposed
+stays refused until it is replaced**, after a hand fix and after a restart. **Policy B is now the policy of record;
+Policy A is superseded** (the owner's instruction to adopt B as the main policy, after a review of this change).
+
+**Design (a record of the choices, for review).** The durable state is a small private sidecar file,
+`<token file>.revoked`, in the token file's directory: JSON with a version and a list of
+`{sha256, at, reason}`. It holds the **SHA-256 fingerprint of the exposed token, never the token**; it is created
+owner-only from its first instant, flushed to disk and then replaced atomically, and bounded to the newest 100 entries.
+Within a process every read and write of it is under one lock (on Windows `os.replace` fails while a reader has the
+file open).
+- *Why a fingerprint, not a flag or marker file:* a marker goes stale: delete the token file, restart, and a
+  fresh token would be refused. A fingerprint binds the revocation to the token's value, so replacing the
+  token by any means ends it, and putting the old value back is refused again.
+- *Why not the EventStream:* its default path is relative to the working directory, and history overriding
+  current configuration is a precedence problem (the reviews that closed finding 112-01 as deferred).
+- *Why not inside the token file:* clients read the raw token from it.
+
+**What counts as exposure.** Exposure *observed* when the token file is created or loaded, or by the running-server
+re-check (POSIX mode, Windows ACL). A failed verification (a timeout, an unexpected exception) is a refusal but
+is **not evidence of exposure** and records nothing. Nothing is repaired or rewritten in the token file.
+
+**Failure handling.** An unreadable or corrupt record refuses until the token is rotated; rotation rewrites it
+(an unreadable one is replaced by a valid one; if it is not a regular file, the message says to delete it). If the
+record cannot be written, the token is still refused for the life of the process. The refusal message says the token was recorded as exposed, when and how, and that it
+stays refused until `ocbrain token --rotate`; `ocbrain token` also warns on stderr (stdout stays the token alone).
+
+**Limits.** Tokens exposed *before* this change were never recorded: rotate them if in doubt. Someone who can
+delete files in the token's directory can erase the record (the open directory-control issue). The
+read-modify-write is not safe across several server processes (a single instance is assumed). The fingerprint
+of a random 256-bit token reveals nothing; a hand-chosen weak token could be guessed offline if the record
+leaked, which is why the record is private and tokens must be at least 32 characters. Existing installs need no
+migration: nothing is recorded until an exposure is observed.
 
 ## Evidence boundaries
 
