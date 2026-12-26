@@ -2,6 +2,12 @@
 
 Where this update and v8 disagree, this update is newer. Re-verify against the remote before acting.
 
+
+## Since v22 (verified from GitHub server timestamps)
+- **PR #157 OPEN, NOT merged: release note and date corrections.** `CHANGELOG.md` gets an Unreleased security section for the token changes (user-facing wording: the owner should read it before merging). Three dates corrected (POSIX acceptance Dec 16, 112-01 deferral Dec 17).
+- **Verified merge dates (UTC):** #133 Dec 12; #115, #123, #118, #112, #139 Dec 13; #143 Dec 14; #145 (with #144) Dec 16; #150 Dec 17; #152 (Policy B) Dec 21. Earlier entries in this file that give other days are imprecise; these are authoritative.
+- The session sandbox was reset after #157 was opened; nothing was lost (all work was pushed).
+
 ## December 14 delta (read before v13)
 - **#143 MERGED** (`18db156`): the Oct report now records the owner's Firefox-on-Ubuntu click-through. The owner also merged #142 (DEBT-007) meanwhile.
 - **#145 MERGED (`41cf1f3`, reviewed head `4d574c8`), carrying #144 (GitHub marked #144 merged too), on the owner's explicit instruction** ("Policy A for now, in the future Policy B. Merge #145 since #144 is included inside it"). `main` = `41cf1f3`, all 9 checks green on it. Contents: POSIX refuse-not-chmod (a token file with any group/other permission bit is refused and left untouched until `ocbrain token --rotate`; effect on existing installs: a hand-made 0644 file or a container secret mounted with a group/other bit is refused after upgrading, mount it 0400) and the running-server privacy re-check (POSIX per request; Windows request-driven, worker thread, one shared flight, `RECHECK_WAIT_S` 2 s then refused; any inspection failure is a remembered refusal). The external reviews' findings were reproduced and fixed first (see the v16 text in git history: a failed inspection used to leave the cached token usable; the inspection used to run on the event loop). Evidence: 17 targeted tests, eight sabotage checks all caught, real POSIX running-server run, Windows runner (one inspection 13-24 ms; event-loop gap 14 ms off the loop vs 264 ms on it; injected timeout 503, 503, then 200). NOT established: a full `main.py` run (chromadb absent); the 1 ms figure is POSIX only.
