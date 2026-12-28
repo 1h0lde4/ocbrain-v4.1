@@ -63,6 +63,11 @@ from core.orchestrator import Orchestrator
 REQ = "write a 1000 words story"
 DESC = "Write a story of about 1000 words"          # K4.2-H1: description == the request
 OLD_ECHO = "Here's how I read your request"
+# The two PRE-EXISTING generic failure responses of the K4.2 path (not introduced by C-plus).
+GENERIC_REJECTION = ("I'm sorry, I wasn't able to prepare your request for execution. "
+                     "Please try rephrasing or simplifying your request.")
+GENERIC_OUTER_FAILURE = ("I'm sorry, something went wrong while processing your request. "
+                         "Please try again.")
 
 
 # ── helpers ─────────────────────────────────────────────────────────────
@@ -247,6 +252,11 @@ class TestEmptyAndMissingPlan:
         assert "surprise me" not in answer and OLD_ECHO not in answer
         assert "orchestrator.clarification_requested" not in _types(orch)
         orch._workflow_runtime.execute.assert_not_called()
+        # actual outcome: compile() rejects the structure BEFORE the C-plus renderer is reached,
+        # so the pre-existing generic compilation-failure response and event apply
+        assert answer == GENERIC_REJECTION
+        (p,) = _payload(orch, "orchestrator.query_failed")
+        assert (p["error_type"], p["error"]) == ("CompilationRejected", "rejected_precheck")
 
     @pytest.mark.asyncio
     async def test_real_path_missing_plan_yields_no_detector_question(self):
@@ -258,6 +268,10 @@ class TestEmptyAndMissingPlan:
         assert "surprise me" not in answer and "should the story be about" not in answer
         assert "orchestrator.clarification_requested" not in _types(orch)
         orch._workflow_runtime.execute.assert_not_called()
+        # actual outcome: compile() raises; the pre-existing outer handler contains it
+        assert answer == GENERIC_OUTER_FAILURE
+        (p,) = _payload(orch, "orchestrator.query_failed")
+        assert p["error_type"] not in ("CompilationRejected", "ClarificationPairingUnavailable")
 
 
 # ── 4. malformed or unusable step data ──────────────────────────────────
@@ -288,10 +302,13 @@ class TestMalformedSteps:
         assert answer == SAFE_FAILURE_MESSAGE
         assert "orchestrator.clarification_requested" not in _types(orch)
         orch._workflow_runtime.execute.assert_not_called()
+        (p,) = _payload(orch, "orchestrator.query_failed")
+        assert p["error_type"] == "ClarificationPairingUnavailable"
+        assert ca.FAILURE_NO_USABLE_PLAN in p["error"]
 
     @pytest.mark.asyncio
     async def test_real_path_step_without_a_description_yields_no_detector_question(self):
-        # Such a step is rejected by compile()'s pre-existing structural handling
+        # Such a step is rejected by compile()'s structural precheck
         # before the response is rendered; the property pinned is that nothing
         # unhandled escapes and no unpaired question is produced.
         plan = _plan(_steps("Write the story"))
@@ -302,6 +319,11 @@ class TestMalformedSteps:
         assert "surprise me" not in answer and "should the story be about" not in answer
         assert "orchestrator.clarification_requested" not in _types(orch)
         orch._workflow_runtime.execute.assert_not_called()
+        # DEBT-046 (A8): a non-PlanStep member is now a structural rejection by the
+        # early precheck, no longer an AttributeError contained by the outer handler.
+        assert answer == GENERIC_REJECTION
+        (p,) = _payload(orch, "orchestrator.query_failed")
+        assert (p["error_type"], p["error"]) == ("CompilationRejected", "rejected_precheck")
 
 
 # ── 5. absent, empty or unusable intent representation ──────────────────
@@ -711,3 +733,143 @@ class TestEventsAndOutcome:
         orch._event_stream.append = AsyncMock(side_effect=append)
         answer = await _handle(orch, make_plan())
         assert isinstance(answer, str) and expected in answer
+
+
+# ── Cases 3, 4 and 12: ONE contract table for every failure category ────
+#
+# A request that reaches the content-anchor path ends in exactly one of these outcomes.
+# They are the ACTUAL outcomes of the merged code, pinned so that an accidental change to
+# any of them fails a test.  Which response a category receives is a property of WHERE the
+# failure happens: inside compile() (pre-existing generic responses) or after compile()
+# escalated for the content-anchor reason (the C-plus safe-failure text).  ADR-KERNEL-07
+# section 10.5 documents the same four outcomes.
+
+_EXCEPTION = object()          # error_type is the raised exception's class name
+
+
+def _plan_empty_goal_id():
+    plan = _plan(_steps("A step"))
+    plan.goal_id = ""
+    return plan
+
+
+def _plan_duplicate_step_ids():
+    return _plan([PlanStep(step_id="s1", description="One", capability_type="llm_completion"),
+                  PlanStep(step_id="s1", description="Two", capability_type="llm_completion")])
+
+
+def _plan_step_without_step_id():
+    plan = _plan(_steps("A step"))
+    plan.steps = [object()]
+    return plan
+
+
+def _plan_none_description():
+    plan = _plan(_steps("Write the story"))
+    plan.steps[0].description = None
+    return plan
+
+
+_FAILURE_CATEGORIES = [
+    # (id, plan factory, expected response, error_type, expected error text)
+    ("compile_rejects_empty_steps", lambda: _plan([]),
+     GENERIC_REJECTION, "CompilationRejected", "rejected_precheck"),
+    ("compile_rejects_empty_goal_id", _plan_empty_goal_id,
+     GENERIC_REJECTION, "CompilationRejected", "rejected_precheck"),
+    ("compile_rejects_duplicate_step_ids", _plan_duplicate_step_ids,
+     GENERIC_REJECTION, "CompilationRejected", "rejected_precheck"),
+    # DEBT-046 (A8): READY without an ExecutionPlan is a Planner contract violation caught by
+    # the Orchestrator guard (generic response, never reaches compile()).
+    ("planner_contract_violation_none_plan", lambda: None,
+     GENERIC_OUTER_FAILURE, "PlannerContractViolation", "ExecutionPlan"),
+    ("planner_contract_violation_object_plan", lambda: object(),
+     GENERIC_OUTER_FAILURE, "PlannerContractViolation", "ExecutionPlan"),
+    ("planner_contract_violation_dict_plan", lambda: {},
+     GENERIC_OUTER_FAILURE, "PlannerContractViolation", "ExecutionPlan"),
+    # A step that is not a PlanStep is now a structural rejection inside compile().
+    ("compile_rejects_step_that_is_not_a_planstep", _plan_step_without_step_id,
+     GENERIC_REJECTION, "CompilationRejected", "rejected_precheck"),
+    ("pairing_unavailable_none_description", _plan_none_description,
+     SAFE_FAILURE_MESSAGE, "ClarificationPairingUnavailable", ca.FAILURE_NO_USABLE_PLAN),
+    ("pairing_unavailable_blank_descriptions", lambda: _plan(_steps("  ", "\t")),
+     SAFE_FAILURE_MESSAGE, "ClarificationPairingUnavailable", ca.FAILURE_NO_USABLE_PLAN),
+    ("pairing_unavailable_degraded_single_step", lambda: _plan(_steps(DESC)),
+     SAFE_FAILURE_MESSAGE, "ClarificationPairingUnavailable", ca.FAILURE_NO_USABLE_PLAN),
+]
+
+
+class TestFailureCategoryOutcomes:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "make_plan, response, error_type, error_text",
+        [c[1:] for c in _FAILURE_CATEGORIES], ids=[c[0] for c in _FAILURE_CATEGORIES])
+    async def test_actual_outcome_of_each_failure_category(
+            self, make_plan, response, error_type, error_text):
+        orch = _orch()
+        answer = await _handle(orch, make_plan())
+        # terminal outcome: the specific response for this category, never a detector question
+        assert answer == response
+        assert "surprise me" not in answer and OLD_ECHO not in answer
+        # events: exactly one failure event with the existing contract keys, no success event
+        types = _types(orch)
+        assert types.count("orchestrator.query_failed") == 1
+        assert "orchestrator.clarification_requested" not in types
+        assert "orchestrator.query_completed" not in types
+        (payload,) = _payload(orch, "orchestrator.query_failed")
+        assert {"interaction_id", "error", "error_type"} <= set(payload)
+        if error_type is _EXCEPTION:
+            # classified by the pre-existing outer handler as an unexpected exception
+            assert payload["error_type"] not in ("CompilationRejected", "ClarificationPairingUnavailable")
+            assert payload["error_type"].endswith(("Error", "Exception"))
+        else:
+            assert payload["error_type"] == error_type
+            assert error_text in payload["error"]
+        # nothing is executed and no substitute plan is run
+        orch._workflow_runtime.execute.assert_not_called()
+
+    def test_the_three_failure_responses_are_distinct_and_none_is_the_old_response(self):
+        assert len({GENERIC_REJECTION, GENERIC_OUTER_FAILURE, SAFE_FAILURE_MESSAGE}) == 3
+        for text in (GENERIC_REJECTION, GENERIC_OUTER_FAILURE, SAFE_FAILURE_MESSAGE):
+            assert OLD_ECHO not in text and "surprise me" not in text
+
+    @pytest.mark.asyncio
+    async def test_valid_pairing_is_the_only_outcome_with_a_clarification_event(self):
+        orch = _orch()
+        answer = await _handle(orch, _plan(_steps("Draft", "Revise")))
+        types = _types(orch)
+        assert types.count("orchestrator.clarification_requested") == 1
+        assert "orchestrator.query_failed" not in types
+        assert "orchestrator.query_completed" not in types
+        assert "Provisional draft plan" in answer and "surprise me" in answer
+        orch._workflow_runtime.execute.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_no_usable_intent_after_a_successful_compile_is_a_pairing_failure(self):
+        orch = _orch()
+        with patch.object(ca, "build_clarification_intent", return_value=None):
+            answer = await _handle(orch, _plan(_steps("Draft", "Revise")))
+        assert answer == SAFE_FAILURE_MESSAGE
+        (payload,) = _payload(orch, "orchestrator.query_failed")
+        assert payload["error_type"] == "ClarificationPairingUnavailable"
+        assert ca.FAILURE_NO_USABLE_INTENT in payload["error"]
+        assert "orchestrator.clarification_requested" not in _types(orch)
+
+
+class TestCompilerExceptionContainment:
+    """DEBT-046 (A8): the former AttributeError characterisation is gone -- a ``None`` plan is a
+    PlannerContractViolation and a non-PlanStep member is a structural rejection. What remains
+    pinned is that a GENUINELY UNRELATED exception raised inside compile() is still contained by
+    the Orchestrator's outer handler (generic response, ``query_failed`` with the exception class
+    name, nothing executes): the precheck must not turn every exception into REJECTED_PRECHECK."""
+
+    @pytest.mark.asyncio
+    async def test_unrelated_exception_in_compile_is_contained_unchanged(self):
+        orch = _orch()
+        with patch("core.cognitive.compiler.compile",
+                   new=AsyncMock(side_effect=RuntimeError("boom"))):
+            answer = await _handle(orch, _plan(_steps("Draft", "Revise")))
+        assert answer == GENERIC_OUTER_FAILURE
+        (payload,) = _payload(orch, "orchestrator.query_failed")
+        assert payload["error_type"] == "RuntimeError" and "boom" in payload["error"]
+        assert payload["error_type"] not in ("CompilationRejected", "PlannerContractViolation")
+        orch._workflow_runtime.execute.assert_not_called()

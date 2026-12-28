@@ -47,6 +47,11 @@ def run(show: bool = False, rotate: bool = False,
     if value is None:
         print(f"No token yet: OCBrain creates it when it first starts ({where}).", file=err)
         return 1
+    entry = None if from_env else auth.revoked_entry_for(value)
+    if entry is not None:  # stderr only: stdout stays the token alone
+        print(f"Warning: this token was recorded as exposed on {entry.get('at', 'an earlier date')} "
+              f"({entry.get('reason', 'reason not recorded')}); the server refuses it. "
+              "Replace it with: ocbrain token --rotate", file=err)
     if show:
         print(f"Token source: {where}", file=err)
         print(value, file=out)

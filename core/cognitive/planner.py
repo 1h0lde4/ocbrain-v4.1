@@ -249,10 +249,14 @@ class PlannerResult:
     determine are hopeless before even attempting decomposition (e.g.,
     a Goal whose hard Constraints are mutually contradictory)."
 
-    execution_plan is typed as Optional[Any] because ExecutionPlan is
-    produced by Planner completion (Packet 03 / K4.2.5) and does not
-    exist yet. This will be narrowed to Optional[ExecutionPlan] once
-    that packet is implemented.
+    execution_plan is Optional[ExecutionPlan] (DEBT-046). Contract, a
+    postcondition of plan() -- NOT enforced by this dataclass's
+    constructor: whenever plan() returns READY_FOR_COMPILATION,
+    execution_plan is an ExecutionPlan; every other status carries none.
+    PlannerResult() stays constructible (READY, no plan) for the locked
+    default shape, but that value is not valid for hand-off: the
+    Orchestrator rejects it with error_type "PlannerContractViolation"
+    before the Compiler is consulted.
 
     operation_id (K4.2-H1 D8, ADR-K4.2-H-08): the operation_id plan()
     generated for this invocation, surfaced back to the caller
@@ -262,7 +266,7 @@ class PlannerResult:
     ... generate[s] one," not the caller.
     """
     status: str = PlannerStatus.READY_FOR_COMPILATION
-    execution_plan: Optional[Any] = None
+    execution_plan: Optional[ExecutionPlan] = None
     impasse_detail: Optional[ImpasseRecord] = None
     operation_id: Optional[str] = None
 
