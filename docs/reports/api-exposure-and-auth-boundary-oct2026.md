@@ -176,7 +176,7 @@ Token required (30): `GET /status`, `/health`, `/modules`, `/config`, `/debug`, 
     would show no previous mode; (2) a single server instance, or a concurrency-safe transition, because reading the
     last mode and appending a transition is not atomic; (3) tests for restart from disabled to required and from
     required to disabled; (4) defined behaviour when the previous mode cannot be read.
-    **Decision (December 14, 2026): deferred, option A (preserve the current behaviour). The gap remains open.** This is
+    **Decision (December 17, 2026): deferred, option A (preserve the current behaviour). The gap remains open.** This is
     a known limitation, not a claim that the audit history is complete. **Do not treat the last `api.auth_enabled` or
     `api.auth_disabled` record as evidence of the current authentication mode:** after a restart it can be wrong (a
     disabled period that ends across a restart has no `api.auth_enabled`). Enforcement is not affected; only

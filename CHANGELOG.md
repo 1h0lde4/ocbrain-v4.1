@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Security: API token handling (DEBT-025). **Action may be required when you upgrade**
+
+- **The token file must be private.** On Linux/macOS any group or other permission bit on the file refuses it; on
+  Windows, access by anyone other than you, SYSTEM, Administrators or OWNER RIGHTS does. The file is never
+  "repaired" for you: the server does not serve requests (503), and the launcher stops at start, with a message
+  naming the cause.
+- **A token that was ever seen exposed stays refused** until it is replaced, even after you fix the permissions and
+  restart. Its SHA-256 fingerprint (never the token) is kept next to the token file in `<token file>.revoked`.
+- **Recover with `ocbrain token --rotate`.** Clients need the new token.
+- **Rotate once if your token may have been readable before upgrading** (for example a hand-made `0644` file or a
+  shared Windows folder). Exposures that happened before this change were not recorded.
+- **Containers and secret mounts:** mount the token `0400`. A mount with a group or other permission bit is refused.
+- A running server notices a permission change: on the next request on Linux/macOS, and on the first request after a
+  30-second interval on Windows.
+
 ## [4.2.0] — 2026-08 — K4.2 Cognitive Front-End Complete
 
 All 9 K4.2 implementation packets verified complete. Tag: `v4.2.0-k4.2-cognitive-frontend`.
