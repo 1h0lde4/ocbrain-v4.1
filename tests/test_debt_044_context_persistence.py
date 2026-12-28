@@ -101,7 +101,10 @@ async def test_c_k42_orchestrator_save_failure_keeps_mocked_success(caplog):
        memory=AsyncMock(),workflow_runtime=runtime,capability_registry=MagicMock(),use_k42_frontend=True)
     orch._emit_event=emit
     goal=MagicMock(resource_id="goal")
-    plan=MagicMock(resource_id="plan",confidence=0.9,steps=[MagicMock(capability_type="llm_completion")])
+    # DEBT-046: the Orchestrator now requires an ExecutionPlan on READY; spec= keeps this
+    # persistence test about persistence (the compiler is mocked below), not plan shape.
+    from core.cognitive.planner import ExecutionPlan
+    plan=MagicMock(spec=ExecutionPlan,resource_id="plan",confidence=0.9,steps=[MagicMock(capability_type="llm_completion")])
     compiled=MagicMock(status="compiled")
     compiled.workflow_definition=WorkflowDefinition(workflow_id="w")
     with patch("core.cognitive.intent.load_known_categories",AsyncMock(return_value=[])), \

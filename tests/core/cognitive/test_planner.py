@@ -1647,3 +1647,52 @@ class TestPlannerGovernanceIntegration:
             },
         ))
         assert governance_result.verdict == GovernanceVerdict.ESCALATE
+
+
+# ── DEBT-046 (A1): plan() honours the hand-off postcondition ─────────────
+
+class TestPlanHandoffPostcondition:
+    """READY_FOR_COMPILATION carries an ExecutionPlan; every other status
+    carries none. Asserted on actual plan() outputs (the older tests only
+    check `is not None`, or nothing, for the other statuses)."""
+
+    @pytest.mark.asyncio
+    async def test_ready_result_carries_an_execution_plan_instance(self):
+        registry = _make_registry()
+        goal = _make_goal(description="generate text from a prompt using a model")
+        request = PlannerRequest(goal_id=goal.resource_id, goal=goal, hints=[])
+        with patch("core.cognitive.planner.generate_with_fallback",
+                   new=AsyncMock(return_value="Generate text from a prompt.")):
+            result = await plan(request, registry, event_stream=AsyncMock())
+        assert result.status == PlannerStatus.READY_FOR_COMPILATION
+        assert isinstance(result.execution_plan, ExecutionPlan)
+        # review hardening: a real READY plan passes the Compiler's structural precheck
+        # with list steps (the plan() -> compile() hand-off holds on real output).
+        from core.cognitive.compiler import _validate_plan_structure
+        assert type(result.execution_plan.steps) is list
+        assert _validate_plan_structure(result.execution_plan) == []
+
+    @pytest.mark.asyncio
+    async def test_impasse_result_carries_no_execution_plan(self):
+        goal = _make_goal(description="book a flight to Tokyo")
+        request = PlannerRequest(goal_id=goal.resource_id, goal=goal, hints=[])
+        with patch("core.cognitive.planner.generate_with_fallback",
+                   new=AsyncMock(return_value="Book a flight to Tokyo.")):
+            result = await plan(request, CapabilityRegistry(), event_stream=AsyncMock())
+        assert result.status == PlannerStatus.IMPASSE
+        assert result.execution_plan is None
+
+    @pytest.mark.asyncio
+    async def test_rejected_precheck_result_carries_no_execution_plan(self):
+        goal = _make_goal(
+            description=(
+                "The report must use encryption for all stored data. "
+                "However, the legacy export step must not use "
+                "encryption, per the vendor contract."
+            ),
+        )
+        request = PlannerRequest(goal_id=goal.resource_id, goal=goal, hints=[])
+        with patch("core.cognitive.planner.generate_with_fallback", new=AsyncMock()):
+            result = await plan(request, _make_registry(), event_stream=AsyncMock())
+        assert result.status == PlannerStatus.REJECTED_PRECHECK
+        assert result.execution_plan is None

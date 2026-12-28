@@ -285,7 +285,10 @@ class UnifiedMemory:
                  db_prefix: str = ".data/memory",
                  governance: Optional["GovernanceKernel"] = None):
         self._l0      = _LRUWorkingMemory(maxsize=l0_maxsize)
-        self._storage = storage  or SQLiteStorageBackend(f"{db_prefix}/unified.db")
+        # D-9: this is the one place that creates and migrates the L1 schema (the main
+        # process). It says so explicitly; a process that must not migrate would use
+        # migrate=False. tests/test_g4_fts_delete_trigger_migration.py guards this.
+        self._storage = storage  or SQLiteStorageBackend(f"{db_prefix}/unified.db", migrate=True)
         self._vector  = vector   or InMemoryVectorBackend()
         self._graph:         Optional[GraphBackend] = None   # set via register_graph_backend()
         self._graph_indexer: Optional[GraphIndexer] = None   # Session 5.25

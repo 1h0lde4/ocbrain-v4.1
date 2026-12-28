@@ -131,6 +131,14 @@ class CompilationResult:
         return dataclasses.asdict(self)
 
 
+def _type_name(value: Any) -> str:
+    """Type name only -- never repr() or str() of caller-supplied data."""
+    try:
+        return type(value).__name__
+    except Exception:
+        return "<unknown type>"
+
+
 def _validate_plan_structure(plan: ExecutionPlan) -> List[str]:
     """Structural precheck, run before governance is ever consulted.
 
@@ -151,22 +159,87 @@ def _validate_plan_structure(plan: ExecutionPlan) -> List[str]:
     plan *content*, only about whether compilation can be attempted at
     all.
     """
+    # DEBT-046 (owner decisions D1-D9): this function is total over any
+    # object -- it never raises and never calls repr() on caller data. It
+    # implements the normative algorithm of the DEBT-046 acceptance
+    # criteria (A3): a closed, deterministic order, at most one diagnostic
+    # per item. The three pre-existing messages are preserved byte for byte.
+    if not isinstance(plan, ExecutionPlan):
+        return [f"ExecutionPlan must be an ExecutionPlan, received {_type_name(plan)}"]
     errors: List[str] = []
-    if not plan.goal_id:
+
+    # goal_id: a falsy value keeps today's message so inputs rejected
+    # before are rejected identically.
+    goal_id = plan.goal_id
+    try:
+        goal_falsy = not goal_id
+    except Exception:  # ambiguous truthiness (e.g. array-likes): not a str
         errors.append(
-            "ExecutionPlan.goal_id is required (K4 \u00a716: "
-            "\"every plan has a goal\")"
+            f"ExecutionPlan.goal_id must be a str, received {_type_name(goal_id)}"
         )
-    if not plan.steps:
+    else:
+        if goal_falsy:
+            errors.append(
+                "ExecutionPlan.goal_id is required (K4 \u00a716: "
+                "\"every plan has a goal\")"
+            )
+        elif not isinstance(goal_id, str):
+            errors.append(
+                f"ExecutionPlan.goal_id must be a str, received {_type_name(goal_id)}"
+            )
+        elif not str.strip(goal_id):
+            errors.append("ExecutionPlan.goal_id must not be blank")
+
+    steps = plan.steps
+    if not isinstance(steps, list):
+        # Container invalid: nothing is iterated, no emptiness or
+        # duplicate check (tuples are rejected on purpose).
+        errors.append(
+            f"ExecutionPlan.steps must be a list, received {_type_name(steps)}"
+        )
+        return errors
+    if not steps:
         errors.append(
             "ExecutionPlan.steps must be non-empty — an entry_node "
             "cannot be derived from zero steps"
         )
+        return errors
+
+    # Members, in list order. Only ids that are str, non-blank and
+    # hashable are eligible for duplicate detection.
+    eligible: List[str] = []
+    for index, step in enumerate(steps):
+        if not isinstance(step, PlanStep):
+            errors.append(
+                f"ExecutionPlan.steps[{index}] must be a PlanStep, "
+                f"received {_type_name(step)}"
+            )
+            continue
+        step_id = step.step_id
+        if not isinstance(step_id, str):
+            errors.append(
+                f"PlanStep.step_id at index {index} must be a str, "
+                f"received {_type_name(step_id)}"
+            )
+        elif not str.strip(step_id):
+            errors.append(f"PlanStep.step_id at index {index} must not be blank")
+        else:
+            try:
+                hash(step_id)
+            except TypeError:
+                errors.append(
+                    f"PlanStep.step_id at index {index} must be hashable"
+                )
+            else:
+                eligible.append(step_id)
+
+    # Duplicates last, over eligible ids only, one diagnostic per repeated
+    # occurrence in the order encountered (existing behaviour).
     seen_ids: set = set()
-    for step in plan.steps:
-        if step.step_id in seen_ids:
-            errors.append(f"Duplicate PlanStep.step_id: '{step.step_id}'")
-        seen_ids.add(step.step_id)
+    for step_id in eligible:
+        if step_id in seen_ids:
+            errors.append(f"Duplicate PlanStep.step_id: '{step_id}'")
+        seen_ids.add(step_id)
     return errors
 
 
