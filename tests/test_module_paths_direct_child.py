@@ -17,6 +17,7 @@ has pytest. Behaviour must be identical on every supported Python version.
 """
 import errno
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -252,8 +253,14 @@ def test_stat_probe_runs_only_on_the_validated_path(root, tmp_path, monkeypatch)
     seen = []
     real_stat = os.stat
 
+    me = threading.get_ident()
+
     def spy(path, *args, **kwargs):
-        seen.append(os.fspath(path))
+        # module_paths.os IS the global os module, so this patch is process-wide:
+        # record only this thread's probes (leaked Config._watch daemon threads
+        # from earlier tests also call os.stat and made this test intermittent).
+        if threading.get_ident() == me:
+            seen.append(os.fspath(path))
         return real_stat(path, *args, **kwargs)
 
     monkeypatch.setattr(module_paths.os, "stat", spy)
