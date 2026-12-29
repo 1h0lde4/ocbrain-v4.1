@@ -399,4 +399,5 @@ notices. This licensing transition is prospective. It does not revoke or modify
 permissions validly granted to recipients of earlier versions. For an earlier copy,
 consult the license notice supplied with that copy and the terms applicable to its
 distribution. See
-[the license history and transition record](docs/legal/LICENSE_HISTORY_AND_TRANSITION_RECORD.md).
+[the license history and transition record](docs/legal/LICENSE_HISTORY_AND_TRANSITION_RECORD.md),
+and [the intellectual-property and provenance policy](docs/legal/OCBRAIN_INTELLECTUAL_PROPERTY_AND_PROVENANCE_POLICY.md).
