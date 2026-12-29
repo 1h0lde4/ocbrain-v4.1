@@ -50,7 +50,7 @@ def build_deb():
     (pkg_dir / "DEBIAN" / "control").write_text(f"""Package: ocbrain
 Version: {VERSION}
 Architecture: amd64
-Maintainer: OCBrain Team <hello@ocbrain.io>
+Maintainer: Moncif <hello@ocbrain.io>
 Depends: python3 (>= 3.11)
 Description: OCBrain — local self-learning AI brain for OpenClaw
 """)
@@ -94,7 +94,7 @@ def build_rpm_spec():
 Version: {VERSION}
 Release: 1%{{?dist}}
 Summary: Local AI assistant with self-learning modules
-License: MIT
+License: Apache-2.0
 URL:     https://github.com/1h0lde4/OCBrain
 
 %description
@@ -108,7 +108,7 @@ install -m 755 ocbrain %{{buildroot}}/usr/local/bin/ocbrain
 /usr/local/bin/ocbrain
 
 %changelog
-* $(date '+%a %b %d %Y') OCBrain Team - {VERSION}-1
+* $(date '+%a %b %d %Y') Moncif - {VERSION}-1
 - Release {VERSION}
 """)
     print(f"[build] .spec written: {spec}")
@@ -118,14 +118,14 @@ def build_pkgbuild():
     """Generate PKGBUILD for AUR (Arch Linux)."""
     print("[build] Generating PKGBUILD for AUR...")
     pb = DIST / "PKGBUILD"
-    pb.write_text(f"""# Maintainer: OCBrain Team <hello@ocbrain.io>
+    pb.write_text(f"""# Maintainer: Moncif <hello@ocbrain.io>
 pkgname=ocbrain
 pkgver={VERSION}
 pkgrel=1
 pkgdesc="Local AI assistant with self-learning expert modules"
 arch=('x86_64')
 url="https://github.com/1h0lde4/OCBrain"
-license=('MIT')
+license=('Apache')
 depends=('python>=3.11')
 source=("https://github.com/1h0lde4/OCBrain/releases/download/v{VERSION}/ocbrain-linux-amd64")
 sha256sums=('SKIP')
@@ -307,7 +307,7 @@ def build_deb():
     (pkg_dir / "DEBIAN" / "control").write_text(f"""Package: ocbrain
 Version: {VERSION}
 Architecture: amd64
-Maintainer: OCBrain Team <hello@ocbrain.io>
+Maintainer: Moncif <hello@ocbrain.io>
 Depends: python3 (>= 3.11)
 Description: OCBrain — local self-learning AI brain for OpenClaw
 """)
@@ -351,7 +351,7 @@ def build_rpm_spec():
 Version: {VERSION}
 Release: 1%{{?dist}}
 Summary: Local AI assistant with self-learning modules
-License: MIT
+License: Apache-2.0
 URL:     https://github.com/1h0lde4/OCBrain
 
 %description
@@ -365,7 +365,7 @@ install -m 755 ocbrain %{{buildroot}}/usr/local/bin/ocbrain
 /usr/local/bin/ocbrain
 
 %changelog
-* $(date '+%a %b %d %Y') OCBrain Team - {VERSION}-1
+* $(date '+%a %b %d %Y') Moncif - {VERSION}-1
 - Release {VERSION}
 """)
     print(f"[build] .spec written: {spec}")
@@ -375,14 +375,14 @@ def build_pkgbuild():
     """Generate PKGBUILD for AUR (Arch Linux)."""
     print("[build] Generating PKGBUILD for AUR...")
     pb = DIST / "PKGBUILD"
-    pb.write_text(f"""# Maintainer: OCBrain Team <hello@ocbrain.io>
+    pb.write_text(f"""# Maintainer: Moncif <hello@ocbrain.io>
 pkgname=ocbrain
 pkgver={VERSION}
 pkgrel=1
 pkgdesc="Local AI assistant with self-learning expert modules"
 arch=('x86_64')
 url="https://github.com/1h0lde4/OCBrain"
-license=('MIT')
+license=('Apache')
 depends=('python>=3.11')
 source=("https://github.com/1h0lde4/OCBrain/releases/download/v{VERSION}/ocbrain-linux-amd64")
 sha256sums=('SKIP')
