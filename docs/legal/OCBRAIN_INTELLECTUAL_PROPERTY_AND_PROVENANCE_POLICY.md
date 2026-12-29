@@ -2,7 +2,7 @@
 
 **Status:** Draft policy proposed in PR #163; not a legal opinion, ownership instrument, contributor agreement, or governance act.  
 **Owner declaration:** Moncif (N4Z / 1h0lde4), dated 29 December 2026.  
-**Intended effective point:** Only for upstream distributions after this policy and the Apache licensing change are accepted and merged.
+**Intended effective point:** This public transition branch carries the proposed Apache 2.0 notice for the original materials described here; the default `main` branch changes only if and when the PR is merged. The draft PR status does not by itself suspend the license notice attached to a publicly accessible branch copy.
 
 ## 1. Purpose
 
@@ -35,7 +35,7 @@ The public license does not:
 - relicense third-party dependencies, assets, datasets, models, or other separately licensed materials;
 - guarantee exclusive commercial control over the Apache-licensed core.
 
-The operative change takes effect only when the relevant source changes are merged and distributed. A draft branch or pull request is not an effective license change.
+The proposed Apache notice accompanies the publicly accessible transition branch for the original materials described here. The default `main` branch and its future upstream releases change only if and when this PR is merged. The branch and PR do not alter or revoke prior grants made for earlier versions.
 
 ## 4. Historical licensing and previous grants
 
