@@ -66,7 +66,7 @@ Version: {VERSION}
 Architecture: amd64
 Maintainer: Moncif <hello@ocbrain.io>
 Depends: python3 (>= 3.11)
-Description: OCBrain — local self-learning AI brain for OpenClaw
+Description: OCBrain — local self-learning AI assistant
 """)
 
     # Binary
@@ -115,7 +115,7 @@ Source0: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/LICEN
 Source1: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/NOTICE
 
 %description
-OCBrain is a local self-learning AI brain for OpenClaw.
+OCBrain is a local self-learning AI assistant.
 
 %install
 mkdir -p %{{buildroot}}/usr/local/bin
@@ -357,7 +357,7 @@ Version: {VERSION}
 Architecture: amd64
 Maintainer: Moncif <hello@ocbrain.io>
 Depends: python3 (>= 3.11)
-Description: OCBrain — local self-learning AI brain for OpenClaw
+Description: OCBrain — local self-learning AI assistant
 """)
 
     # Binary
@@ -406,7 +406,7 @@ Source0: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/LICEN
 Source1: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/NOTICE
 
 %description
-OCBrain is a local self-learning AI brain for OpenClaw.
+OCBrain is a local self-learning AI assistant.
 
 %install
 mkdir -p %{{buildroot}}/usr/local/bin
