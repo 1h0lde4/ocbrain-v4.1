@@ -60,11 +60,11 @@ def test_empty_action_rejected():
 
 def test_write_and_read_file(safe_tmp_path):
     fpath = str(safe_tmp_path / "test.txt")
-    write_result = _write_file(fpath, "hello openclaw")
+    write_result = _write_file(fpath, "hello ocbrain")
     assert "created" in write_result.lower() or "File" in write_result
 
     read_result = _read_file(fpath)
-    assert "hello openclaw" in read_result
+    assert "hello ocbrain" in read_result
 
 
 def test_read_nonexistent_file():
