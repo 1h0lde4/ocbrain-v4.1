@@ -23,11 +23,11 @@ The initial commit is:
 - Root `LICENSE` existed in this commit.
 - Initial LICENSE blob: `33db9f61f0809de206601b6e40fe483584210c83`
 - License text: MIT License.
-- Copyright line in that file: `Copyright (c) 2025 OpenClaw`.
+- The initial LICENSE contained a copyright attribution to a separate third-party project. The exact attribution remains visible in the original Git object but is not reproduced in current project materials.
 - The initial README also identified MIT.
 - The initial `pyproject.toml` declared MIT.
 
-The declarant clarified on **29 December 2026** that **OpenClaw was the predecessor identity of the same personal project**, later renamed **OCBrain (OverClocked Brain)**, and did not denote a separate person, organization, or rights-holder. This is a declarant clarification, not an independently authenticated finding. The historical copyright line is preserved as evidence of the earlier project identity; it is not treated as evidence of a separate owner.
+The declarant's current clarification, dated **29 December 2026**, is that the project named in the historical copyright attribution is a separate project belonging to another party, not OCBrain and not an earlier identity of OCBrain. This is declarant-stated information, not independent authentication. No affiliation, succession, common ownership, permission, or source-code provenance is inferred from the historical attribution.
 
 ### 2.2 LICENSE deletion — 23 June 2026
 
@@ -73,13 +73,13 @@ The GitHub Releases API returned no release records during this retrieval. That 
 
 The declarant has stated that:
 
-- Moncif is the sole owner and sole human contributor to OpenClaw Brain and OCBrain.
-- The declarant clarified on 29 December 2026 that OpenClaw was the predecessor identity of this same project, later renamed OCBrain (OverClocked Brain), and did not denote a separate person, organization, or rights-holder.
+- Moncif declares himself the sole owner and sole human contributor to OCBrain.
+- The separate project named in the initial copyright attribution belongs to another party and is not OCBrain, a predecessor of OCBrain, or an OCBrain rights-holder.
 - `cd` was a shell command, not a person or collaborator.
 - AI tools/providers were used as development assistance, not as human collaborators or co-owners.
 - No external human collaboration, outside agreement, employment arrangement, contractual principal, or third-party governance authority existed as of the 29 December 2026 declaration.
 
-These are declarant statements. The historical LICENSE attribution `Copyright (c) 2025 OpenClaw` is clarified as the predecessor project identity. This clarification is not independent authentication of legal title in every file or component.
+These are declarant statements, not independently authenticated findings. The historical third-party attribution is not adopted as an OCBrain copyright notice and does not establish that any source code, documentation, assets, or other materials associated with that separate project may be included or relicensed by OCBrain.
 
 ## 5. Prospective licensing direction
 
@@ -106,9 +106,9 @@ The historical MIT and AGPL materials must be retained in repository history. Th
 
 ## 7. Remaining review items before merge and release
 
-The declarant's OpenClaw identity clarification has been received and recorded. Remaining review items are:
+The declarant's separation clarification has been received and recorded. The historical third-party attribution creates a provenance-review item. Remaining review items are:
 
-1. Review the repository for copied, vendored, or embedded third-party material and preserve its applicable licenses and notices. The Apache license applies only to original materials the relevant rights-holder is entitled to license.
+1. Complete a source-level provenance review, including any material potentially derived from the separate third-party project named in the historical attribution. Identify copied, adapted, generated, vendored, or embedded content and establish an applicable rights basis for each item. Do not apply Apache 2.0 to material unless the relevant rights-holder is entitled to grant it.
 2. Determine whether source or binary copies were distributed outside GitHub while MIT or AGPL notices were present, and preserve any associated grants. This is relevant to historical-rights analysis; the prospective Apache transition does not purport to revoke prior permissions.
 3. Before official releases, prepare a reasonably complete dependency and third-party notice inventory, including packaged assets and generated distributions.
 
