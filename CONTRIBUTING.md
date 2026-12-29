@@ -4,10 +4,14 @@ Thank you for considering a contribution.
 
 ## License for contributions
 
-The source in this repository is offered under the Apache License, Version 2.0.
-Under Section 5 of that license, contributions intentionally submitted for
-inclusion are submitted under Apache 2.0, unless a separate written agreement
-says otherwise.
+Original OCBrain project materials identified by the root copyright
+notice are offered under the Apache License, Version 2.0. Third-party materials
+and files carrying separate license or attribution notices remain subject to
+their own terms.
+
+Under Section 5 of Apache 2.0, contributions intentionally submitted for
+inclusion in the covered work are submitted under that license, unless a
+separate written agreement says otherwise.
 
 By submitting a pull request or other material specifically for inclusion,
 you confirm that:
