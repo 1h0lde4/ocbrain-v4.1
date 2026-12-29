@@ -14,6 +14,19 @@ VERSION = (ROOT / "version.txt").read_text().strip() if (ROOT / "version.txt").e
 DIST    = ROOT / "dist"
 
 
+def copy_license_documents(destination):
+    """Copy the project license and notice into a distributable artifact."""
+    destination = Path(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    for filename in ("LICENSE", "NOTICE"):
+        source = ROOT / filename
+        if not source.is_file():
+            raise FileNotFoundError(
+                f"Required licensing document is missing: {source}"
+            )
+        shutil.copy2(source, destination / filename)
+
+
 def clean(target="all"):
     if target == "all":
         if DIST.exists():
@@ -35,6 +48,7 @@ def build_binary():
         "--add-data", f"{ROOT / 'interface' / 'web'}{sep}interface/web",
         str(ROOT / "main.py"),
     ], check=True)
+    copy_license_documents(DIST)
     print("[build] Binary built.")
 
 
@@ -43,7 +57,7 @@ def build_deb():
     print("[build] Building .deb...")
     pkg_dir = DIST / f"ocbrain_{VERSION}_amd64"
     for sub in ["DEBIAN", "usr/local/bin", "lib/systemd/user",
-                "usr/share/applications"]:
+                "usr/share/applications", "usr/share/doc/ocbrain"]:
         (pkg_dir / sub).mkdir(parents=True, exist_ok=True)
 
     # Control file
@@ -82,6 +96,7 @@ Type=Application
 Categories=Utility;
 """)
 
+    copy_license_documents(pkg_dir / "usr/share/doc/ocbrain")
     subprocess.run(["dpkg-deb", "--build", str(pkg_dir)], check=True)
     print(f"[build] .deb built: {pkg_dir}.deb")
 
@@ -96,6 +111,8 @@ Release: 1%{{?dist}}
 Summary: Local AI assistant with self-learning modules
 License: Apache-2.0
 URL:     https://github.com/1h0lde4/OCBrain
+Source0: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/LICENSE
+Source1: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/NOTICE
 
 %description
 OCBrain is a local self-learning AI brain for OpenClaw.
@@ -103,9 +120,13 @@ OCBrain is a local self-learning AI brain for OpenClaw.
 %install
 mkdir -p %{{buildroot}}/usr/local/bin
 install -m 755 ocbrain %{{buildroot}}/usr/local/bin/ocbrain
+install -D -m 644 %{{SOURCE0}} %{{buildroot}}/usr/share/licenses/ocbrain/LICENSE
+install -D -m 644 %{{SOURCE1}} %{{buildroot}}/usr/share/licenses/ocbrain/NOTICE
 
 %files
 /usr/local/bin/ocbrain
+%license /usr/share/licenses/ocbrain/LICENSE
+%license /usr/share/licenses/ocbrain/NOTICE
 
 %changelog
 * $(date '+%a %b %d %Y') Moncif - {VERSION}-1
@@ -127,11 +148,17 @@ arch=('x86_64')
 url="https://github.com/1h0lde4/OCBrain"
 license=('Apache')
 depends=('python>=3.11')
-source=("https://github.com/1h0lde4/OCBrain/releases/download/v{VERSION}/ocbrain-linux-amd64")
-sha256sums=('SKIP')
+source=(
+  "ocbrain-linux-amd64::https://github.com/1h0lde4/OCBrain/releases/download/v{VERSION}/ocbrain-linux-amd64"
+  "LICENSE::https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/LICENSE"
+  "NOTICE::https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/NOTICE"
+)
+sha256sums=('SKIP' 'SKIP' 'SKIP')
 
 package() {{
   install -Dm755 "$srcdir/ocbrain-linux-amd64" "$pkgdir/usr/local/bin/ocbrain"
+  install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/ocbrain/LICENSE"
+  install -Dm644 "$srcdir/NOTICE" "$pkgdir/usr/share/licenses/ocbrain/NOTICE"
 }}
 """)
     print(f"[build] PKGBUILD written: {pb}")
@@ -140,6 +167,7 @@ package() {{
 def build_nsis():
     """Generate NSIS installer script for Windows."""
     print("[build] Generating NSIS script for Windows...")
+    copy_license_documents(DIST)
     nsi = DIST / "ocbrain_installer.nsi"
     nsi.write_text(f"""!define APP_NAME "OCBrain"
 !define APP_VERSION "{VERSION}"
@@ -153,6 +181,8 @@ RequestExecutionLevel admin
 Section "Install"
   SetOutPath "$INSTDIR"
   File "ocbrain.exe"
+  File "LICENSE"
+  File "NOTICE"
   CreateShortCut "$DESKTOP\\OCBrain.lnk" "$INSTDIR\\ocbrain.exe"
   WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "OCBrain" "$INSTDIR\\ocbrain.exe"
   WriteUninstaller "$INSTDIR\\uninstall.exe"
@@ -160,6 +190,8 @@ SectionEnd
 
 Section "Uninstall"
   Delete "$INSTDIR\\ocbrain.exe"
+  Delete "$INSTDIR\\LICENSE"
+  Delete "$INSTDIR\\NOTICE"
   Delete "$DESKTOP\\OCBrain.lnk"
   DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "OCBrain"
   RMDir "$INSTDIR"
@@ -190,6 +222,7 @@ def build_macos_pkg():
 </plist>
 """)
     print("[build] macOS LaunchAgent plist written.")
+    copy_license_documents(pkg_dir / "usr/share/doc/ocbrain")
 
     # Also build usr/local/bin structure for the binary if it was already built
     bin_dir = pkg_dir / "usr" / "local" / "bin"
@@ -225,6 +258,7 @@ def build_homebrew_formula():
   name "OCBrain"
   desc "Local AI assistant with self-learning expert modules"
   homepage "https://ocbrain.io"
+  license "Apache-2.0"
   app "OCBrain.app"
 end
 """)
@@ -271,6 +305,19 @@ VERSION = (ROOT / "version.txt").read_text().strip() if (ROOT / "version.txt").e
 DIST    = ROOT / "dist"
 
 
+def copy_license_documents(destination):
+    """Copy the project license and notice into a distributable artifact."""
+    destination = Path(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    for filename in ("LICENSE", "NOTICE"):
+        source = ROOT / filename
+        if not source.is_file():
+            raise FileNotFoundError(
+                f"Required licensing document is missing: {source}"
+            )
+        shutil.copy2(source, destination / filename)
+
+
 def clean(target="all"):
     if target == "all":
         if DIST.exists():
@@ -292,6 +339,7 @@ def build_binary():
         "--add-data", f"{ROOT / 'interface' / 'web'}{sep}interface/web",
         str(ROOT / "main.py"),
     ], check=True)
+    copy_license_documents(DIST)
     print("[build] Binary built.")
 
 
@@ -300,7 +348,7 @@ def build_deb():
     print("[build] Building .deb...")
     pkg_dir = DIST / f"ocbrain_{VERSION}_amd64"
     for sub in ["DEBIAN", "usr/local/bin", "lib/systemd/user",
-                "usr/share/applications"]:
+                "usr/share/applications", "usr/share/doc/ocbrain"]:
         (pkg_dir / sub).mkdir(parents=True, exist_ok=True)
 
     # Control file
@@ -339,6 +387,7 @@ Type=Application
 Categories=Utility;
 """)
 
+    copy_license_documents(pkg_dir / "usr/share/doc/ocbrain")
     subprocess.run(["dpkg-deb", "--build", str(pkg_dir)], check=True)
     print(f"[build] .deb built: {pkg_dir}.deb")
 
@@ -353,6 +402,8 @@ Release: 1%{{?dist}}
 Summary: Local AI assistant with self-learning modules
 License: Apache-2.0
 URL:     https://github.com/1h0lde4/OCBrain
+Source0: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/LICENSE
+Source1: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/NOTICE
 
 %description
 OCBrain is a local self-learning AI brain for OpenClaw.
@@ -360,9 +411,13 @@ OCBrain is a local self-learning AI brain for OpenClaw.
 %install
 mkdir -p %{{buildroot}}/usr/local/bin
 install -m 755 ocbrain %{{buildroot}}/usr/local/bin/ocbrain
+install -D -m 644 %{{SOURCE0}} %{{buildroot}}/usr/share/licenses/ocbrain/LICENSE
+install -D -m 644 %{{SOURCE1}} %{{buildroot}}/usr/share/licenses/ocbrain/NOTICE
 
 %files
 /usr/local/bin/ocbrain
+%license /usr/share/licenses/ocbrain/LICENSE
+%license /usr/share/licenses/ocbrain/NOTICE
 
 %changelog
 * $(date '+%a %b %d %Y') Moncif - {VERSION}-1
@@ -384,11 +439,17 @@ arch=('x86_64')
 url="https://github.com/1h0lde4/OCBrain"
 license=('Apache')
 depends=('python>=3.11')
-source=("https://github.com/1h0lde4/OCBrain/releases/download/v{VERSION}/ocbrain-linux-amd64")
-sha256sums=('SKIP')
+source=(
+  "ocbrain-linux-amd64::https://github.com/1h0lde4/OCBrain/releases/download/v{VERSION}/ocbrain-linux-amd64"
+  "LICENSE::https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/LICENSE"
+  "NOTICE::https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/NOTICE"
+)
+sha256sums=('SKIP' 'SKIP' 'SKIP')
 
 package() {{
   install -Dm755 "$srcdir/ocbrain-linux-amd64" "$pkgdir/usr/local/bin/ocbrain"
+  install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/ocbrain/LICENSE"
+  install -Dm644 "$srcdir/NOTICE" "$pkgdir/usr/share/licenses/ocbrain/NOTICE"
 }}
 """)
     print(f"[build] PKGBUILD written: {pb}")
@@ -397,6 +458,7 @@ package() {{
 def build_nsis():
     """Generate NSIS installer script for Windows."""
     print("[build] Generating NSIS script for Windows...")
+    copy_license_documents(DIST)
     nsi = DIST / "ocbrain_installer.nsi"
     nsi.write_text(f"""!define APP_NAME "OCBrain"
 !define APP_VERSION "{VERSION}"
@@ -410,6 +472,8 @@ RequestExecutionLevel admin
 Section "Install"
   SetOutPath "$INSTDIR"
   File "ocbrain.exe"
+  File "LICENSE"
+  File "NOTICE"
   CreateShortCut "$DESKTOP\\OCBrain.lnk" "$INSTDIR\\ocbrain.exe"
   WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "OCBrain" "$INSTDIR\\ocbrain.exe"
   WriteUninstaller "$INSTDIR\\uninstall.exe"
@@ -417,6 +481,8 @@ SectionEnd
 
 Section "Uninstall"
   Delete "$INSTDIR\\ocbrain.exe"
+  Delete "$INSTDIR\\LICENSE"
+  Delete "$INSTDIR\\NOTICE"
   Delete "$DESKTOP\\OCBrain.lnk"
   DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "OCBrain"
   RMDir "$INSTDIR"
@@ -447,6 +513,7 @@ def build_macos_pkg():
 </plist>
 """)
     print("[build] macOS LaunchAgent plist written.")
+    copy_license_documents(pkg_dir / "usr/share/doc/ocbrain")
 
     # Also build usr/local/bin structure for the binary if it was already built
     bin_dir = pkg_dir / "usr" / "local" / "bin"
@@ -482,6 +549,7 @@ def build_homebrew_formula():
   name "OCBrain"
   desc "Local AI assistant with self-learning expert modules"
   homepage "https://ocbrain.io"
+  license "Apache-2.0"
   app "OCBrain.app"
 end
 """)
