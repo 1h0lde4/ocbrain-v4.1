@@ -57,7 +57,7 @@ Per this project's own precedence rules, prior claims — including a pasted gov
 
 **What it is:** graph-native context/knowledge substrate for agent systems. Python, ~47MB, commit activity same-day. [FACT]
 
-**Architecture (verified):** `ingest → parse → normalize → split → extract → conflict-detect → dedupe → KG construction → {ontology, reasoning, provenance, context} → {vector, graph} storage → export/visualize/services`. [FACT] Core modules include `semantica/context` (`ContextGraph`, `AgentContext`, `DecisionRecorder`, `CausalChainAnalyzer`, `PolicyEngine`), `semantica/provenance` (`ProvenanceManager`, built on **W3C PROV-O**, not a bespoke schema), `semantica/conflicts` (`ConflictDetector`, `ConflictResolver`, `SourceTracker`), `semantica/reasoning` (`ReteEngine`, `DatalogReasoner`, `SPARQLReasoner`), and bitemporal facts (`BiTemporalFact` + `TemporalGraphQuery` — real point-in-time querying, not just timestamps). [FACT] Framework integrations exist for agno, crewai, google_adk, langchain, openclaw. [FACT]
+**Architecture (verified):** `ingest → parse → normalize → split → extract → conflict-detect → dedupe → KG construction → {ontology, reasoning, provenance, context} → {vector, graph} storage → export/visualize/services`. [FACT] Core modules include `semantica/context` (`ContextGraph`, `AgentContext`, `DecisionRecorder`, `CausalChainAnalyzer`, `PolicyEngine`), `semantica/provenance` (`ProvenanceManager`, built on **W3C PROV-O**, not a bespoke schema), `semantica/conflicts` (`ConflictDetector`, `ConflictResolver`, `SourceTracker`), `semantica/reasoning` (`ReteEngine`, `DatalogReasoner`, `SPARQLReasoner`), and bitemporal facts (`BiTemporalFact` + `TemporalGraphQuery` — real point-in-time querying, not just timestamps). [FACT] Framework integrations exist for agno, crewai, google_adk, langchain, and other agent harnesses. [FACT]
 
 **Notable mechanism:** the "Decision Intelligence Lifecycle" — `Record → Link → Query → Govern → Audit Export` — treats *why a decision was made* as a first-class, provenance-linked, exportable-for-audit object.
 
@@ -77,7 +77,7 @@ Per this project's own precedence rules, prior claims — including a pasted gov
 
 **Notable mechanism:** trajectory memory is injected at *specific execution points* — "top4 at the first user turn and top2 before write-like tool calls" — not just prepended once at session start. [FACT]
 
-**Limitation:** AGPLv3 — a real consideration if OCBrain ever wanted to depend on it directly rather than borrow the pattern. Also the sheer surface area (memory plugins for a dozen-plus agent harnesses: Claude Code, Codex, Cursor, opencode, openclaw, langchain...) suggests OpenViking is positioning as universal third-party memory infrastructure, which is a different product shape than an embedded subsystem.
+**Limitation:** AGPLv3 — a real consideration if OCBrain ever wanted to depend on it directly rather than borrow the pattern. Also the sheer surface area (memory plugins for a dozen-plus agent harnesses across coding agents, developer tools, and workflow systems) suggests OpenViking is positioning as universal third-party memory infrastructure, which is a different product shape than an embedded subsystem.
 
 **OCBrain mapping:** directly relevant to §8 (Memory System) and §8.3 (hybrid retrieval — OpenViking's retrieval stack plus rerank step is a concrete instance of the BM25+embedding+RRF requirement already in PROJECT_INSTRUCTIONS.md). The evidence-scoping discipline in the TAU-2 README is relevant to §16 (Testing) and the future Evaluation Lab.
 
