@@ -27,7 +27,7 @@ The initial commit is:
 - The initial README also identified MIT.
 - The initial `pyproject.toml` declared MIT.
 
-The literal copyright attribution to **OpenClaw** is preserved as repository evidence. This record does not infer whether that name denoted a project/brand controlled by Moncif, a trade name, or a separate person or entity. That identity and rights relationship require declarant clarification and, where appropriate, independent examination.
+The declarant clarified on **29 December 2026** that **OpenClaw was the predecessor identity of the same personal project**, later renamed **OCBrain (OverClocked Brain)**, and did not denote a separate person, organization, or rights-holder. This is a declarant clarification, not an independently authenticated finding. The historical copyright line is preserved as evidence of the earlier project identity; it is not treated as evidence of a separate owner.
 
 ### 2.2 LICENSE deletion — 23 June 2026
 
@@ -108,10 +108,9 @@ The historical MIT and AGPL materials must be retained in repository history. Th
 
 Before replacing the current root LICENSE or changing package metadata, the owner must clarify:
 
-1. Whether **OpenClaw** in the initial MIT copyright line was the declarant's own predecessor project/brand or a separate person, organization, or rights-holder.
-2. The factual basis for using that copyright designation in the initial file.
-3. Whether any material in the current repository was copied, imported, or carried forward from the predecessor project and whether its rights are controlled by the declarant.
-4. Whether source or binary copies were distributed outside GitHub while MIT or AGPL notices were present.
+1. The identity ambiguity in the historical `OpenClaw` copyright label is resolved as a declarant clarification: it referred to the same project's predecessor identity, not a separate rights-holder. Independent authentication is not claimed.
+2. Whether all material carried forward from the predecessor project is original material controlled by the declarant, or whether any third-party material, licenses, or other rights require separate treatment.
+3. Whether source or binary copies were distributed outside GitHub while MIT or AGPL notices were present, and what license notices accompanied those copies.
 
 Until those matters are addressed, the branch must not replace the operative LICENSE or claim that all historical repository content has been cleared for an Apache 2.0 grant.
 
