@@ -381,7 +381,7 @@ A PR is a proposal until merged. A green CI run is evidence for the checks it ac
 
 ## License
 
-The OCBrain upstream project materials identified by the project copyright notice are
+Original OCBrain project materials identified by the project copyright notice are
 licensed under the **Apache License, Version 2.0**. See [LICENSE](LICENSE) and
 [NOTICE](NOTICE).
 
