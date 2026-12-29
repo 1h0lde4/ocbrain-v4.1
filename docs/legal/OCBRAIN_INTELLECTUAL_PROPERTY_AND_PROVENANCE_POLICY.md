@@ -1,0 +1,125 @@
+# OCBrain Intellectual Property and Provenance Policy
+
+**Status:** Draft policy proposed in PR #163; not a legal opinion, ownership instrument, contributor agreement, or governance act.  
+**Owner declaration:** Moncif (N4Z / 1h0lde4), dated 29 December 2026.  
+**Intended effective point:** Only for upstream distributions after this policy and the Apache licensing change are accepted and merged.
+
+## 1. Purpose
+
+This policy is intended to support broad adoption of OCBrain while preserving accurate authorship, provenance, copyright ownership, third-party rights, and a sustainable commercial ecosystem.
+
+It is a project publication and contribution policy. It does not independently establish legal title or confer human governance authority.
+
+## 2. Declared project identity and ownership
+
+The declarant states that:
+- Moncif is the sole owner and sole human contributor to OpenClaw Brain and OCBrain.
+- OpenClaw was the predecessor identity of the same project, later renamed OCBrain (OverClocked Brain); it was not a separate person or rights-holder.
+- AI tools/providers were used as development assistance, not as human collaborators or co-owners.
+- No outside human collaboration, employment arrangement, partnership, or other external agreement affecting the project existed as of the 29 December 2026 declaration.
+
+These are declarant statements. This policy does not describe them as independently authenticated legal findings.
+
+The project copyright notice applies to original materials to which the declarant holds the relevant rights. It does not claim ownership of third-party materials or resolve the copyright status of every AI-assisted/generated portion.
+
+## 3. Public-core license
+
+For original OCBrain project materials that the rights-holder is entitled to license, the prospective upstream license is the **Apache License, Version 2.0**.
+
+The license grants broad permissions to use, reproduce, modify, distribute, sublicense, and commercially exploit covered materials, subject to Apache 2.0's conditions. Copyright ownership is not assigned to recipients.
+
+The public license does not:
+- grant ownership of the covered code to recipients;
+- require payment of royalties for compliant use;
+- grant a general right to use OCBrain trademarks;
+- relicense third-party dependencies, assets, datasets, models, or other separately licensed materials;
+- guarantee exclusive commercial control over the Apache-licensed core.
+
+The operative change takes effect only when the relevant source changes are merged and distributed. A draft branch or pull request is not an effective license change.
+
+## 4. Historical licensing and previous grants
+
+The initial repository snapshot contained an MIT LICENSE with the historical copyright line `Copyright (c) 2025 OpenClaw`. The root LICENSE was deleted and later recreated with AGPL-3.0 text on 23 June 2026. README and package metadata continued to declare MIT.
+
+The declarant clarified that OpenClaw was the predecessor identity of this same project. That clarification is recorded as declarant-stated material.
+
+The prospective Apache transition does not purport to revoke, amend, or retrospectively replace permissions previously granted to recipients under an earlier valid license. Historical commits and license texts are retained. The terms applicable to a particular earlier copy must be assessed by reference to the version, notices, grant, distribution facts, and applicable law.
+
+## 5. Copyright attribution and notices
+
+The project-level attribution is:
+
+`Copyright 2025-2026 Moncif (N4Z / 1h0lde4), for original project materials to which he holds the relevant rights.`
+
+The root `NOTICE` file is informational and must not be read as overriding file-specific copyright notices or third-party licenses.
+
+Do not remove or rewrite historical copyright notices merely to make current attribution uniform. Any source-level notice changes require provenance review.
+
+## 6. Third-party materials and dependencies
+
+Third-party dependencies and assets remain under their respective licenses and terms.
+
+Before a release:
+- retain dependency names and versions;
+- identify vendored, copied, or embedded material;
+- preserve upstream copyright and attribution notices;
+- verify license compatibility for the intended distribution;
+- include third-party notices where required;
+- do not use the root Apache license as a blanket relicensing statement for third-party materials.
+
+An incomplete inventory must be described as incomplete; absence of a discovered notice is not proof that material is original or unencumbered.
+
+## 7. AI-assisted and generated material
+
+AI-provider assistance is disclosed as part of the development history.
+
+Where practical, provenance records should distinguish:
+- human-authored and human-edited material;
+- AI-assisted or AI-generated material;
+- third-party code, documentation, data, models, or assets;
+- automated maintenance changes.
+
+For material incorporated from AI tools, retain the provider, date or session reference where available, the relevant terms in effect, the human review/modification performed, and any known source attribution. Do not represent all AI-generated output as necessarily copyrightable or uniquely owned.
+
+## 8. Future contributions
+
+Until a separate contribution procedure is adopted:
+- do not merge a contribution unless the submitter confirms they are authorized to submit it and that the contribution is intended to be licensed under Apache 2.0;
+- contributions intentionally submitted for inclusion are subject to Apache 2.0 Section 5, absent a separate agreement;
+- contributors retain copyright in their own contributions unless a separate written agreement provides otherwise;
+- no contributor is deemed to assign copyright merely by opening an issue, discussing a proposal, reviewing code, or using GitHub;
+- do not promise proprietary relicensing of a third-party contribution unless an adequate separate written rights grant has been obtained before inclusion.
+
+If OCBrain later intends to offer dual licensing or proprietary relicensing of contributed material, a separate contributor agreement must be designed and reviewed before accepting the relevant contributions. Apache licensing alone does not give Moncif exclusive rights to relicense another contributor's work.
+
+## 9. Commercialization and brand
+
+The project may be commercially supported through official distributions, enterprise deployment, support, maintenance, customization, integration, training, and separately controlled components.
+
+Any proprietary commercial component must be genuinely separable and must not impose additional restrictions on the Apache-licensed core or incorporate third-party material incompatibly.
+
+The OCBrain and OverClocked Brain names, logos, and other brand identifiers are separate from copyright licensing. Trademark availability and registration status have not been established by this policy.
+
+## 10. Preservation and evidence
+
+For each official release, retain:
+- exact source commit and release tag;
+- copy of LICENSE and NOTICE as distributed;
+- source and binary artifact hashes;
+- software bill of materials/dependency inventory where available;
+- build provenance and release records;
+- relevant third-party notices;
+- a backup independent of the primary GitHub account.
+
+Use signed release tags and appropriate repository access controls where feasible. These controls support provenance and integrity; they do not themselves establish legal ownership.
+
+## 11. Review and change control
+
+Any future change to the public-core license, trademark policy, contributor terms, or commercial licensing model requires explicit owner approval and a recorded review of:
+- rights held in the affected material;
+- prior license grants;
+- third-party license compatibility;
+- contributor permissions;
+- distribution and release effects.
+
+No change is retroactive merely because a later policy or license file says so.
