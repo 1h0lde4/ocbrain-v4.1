@@ -284,7 +284,7 @@ Everything else matched its description closely enough to analyze as given. Star
 
 ### Pinch Skill (pinchbench/skill) — ★~1k
 
-**Executive summary:** PinchBench, from Kilo (makers of the OpenClaw agent framework) — a real-world agentic benchmark (23 tasks: calendar, email, file ops, research, coding, spreadsheets) scoring an LLM as "the brain of an agent," graded automatically, by LLM judge, or both, with a public leaderboard (cost/speed/success-rate views). Its own published results show model price and agentic task performance are only weakly correlated — a cheaper model beat a pricier one from the same family on agent tasks in one snapshot.
+**Executive summary:** PinchBench, from Kilo, an agent-framework developer — a real-world agentic benchmark (23 tasks: calendar, email, file ops, research, coding, spreadsheets) scoring an LLM as "the brain of an agent," graded automatically, by LLM judge, or both, with a public leaderboard (cost/speed/success-rate views). Its own published results show model price and agentic task performance are only weakly correlated — a cheaper model beat a pricier one from the same family on agent tasks in one snapshot.
 
 **Direct answer to the prompt's framing ("skill abstraction ideas"):** PinchBench's "skill" is a benchmark-runner package, not a SKILL.md-style capability — the real lesson here is about evaluation methodology, not skill abstraction.
 
