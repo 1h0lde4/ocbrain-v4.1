@@ -74,12 +74,12 @@ The GitHub Releases API returned no release records during this retrieval. That 
 The declarant has stated that:
 
 - Moncif is the sole owner and sole human contributor to OpenClaw Brain and OCBrain.
-- OpenClaw Brain was the predecessor project and OCBrain is its successor under a new project identity.
+- The declarant clarified on 29 December 2026 that OpenClaw was the predecessor identity of this same project, later renamed OCBrain (OverClocked Brain), and did not denote a separate person, organization, or rights-holder.
 - `cd` was a shell command, not a person or collaborator.
 - AI tools/providers were used as development assistance, not as human collaborators or co-owners.
 - No external human collaboration, outside agreement, employment arrangement, contractual principal, or third-party governance authority existed as of the 29 December 2026 declaration.
 
-These are declarant statements. The historical LICENSE attribution `Copyright (c) 2025 OpenClaw` remains a specific item requiring clarification; it must not be silently replaced or treated as proof of a separate rights-holder.
+These are declarant statements. The historical LICENSE attribution `Copyright (c) 2025 OpenClaw` is clarified as the predecessor project identity. This clarification is not independent authentication of legal title in every file or component.
 
 ## 5. Prospective licensing direction
 
@@ -92,26 +92,27 @@ The proposed model is intended to:
 - keep OCBrain names, logos, and other trademarks outside the copyright license grant;
 - support official commercial products and services without suggesting that Apache users owe royalties for compliant use of the Apache-licensed core.
 
-This direction is not effective merely because it is written here. It becomes operative only after the owner resolves the historical rights questions, approves the final scope, and merges a consistent licensing change into the designated distribution baseline.
+This direction is not effective on the unchanged `main` branch merely because it is written here. The transition branch itself carries the Apache 2.0 license notice for original materials that the declarant states he is entitled to license. The `main` branch changes only if and when this PR is merged.
 
 ## 6. No retroactive revocation or legal conclusion
 
 Any future Apache 2.0 change is prospective for the materials and versions expressly placed under that license. It does not purport to:
 - revoke or alter a license previously granted to a recipient;
 - determine whether a recipient relied on the earlier MIT notice, the later AGPL notice, or another applicable instrument;
-- decide the legal effect of the `OpenClaw` copyright attribution;
+- resolve the applicable terms for individual historical copies where the MIT/AGPL notices conflicted;
 - relicense third-party components or materials whose rights are held by others.
 
 The historical MIT and AGPL materials must be retained in repository history. This record does not rewrite or erase them.
 
-## 7. Required resolution before the operative license change
+## 7. Remaining review items before merge and release
 
-Before replacing the current root LICENSE or changing package metadata, the owner must clarify:
+The declarant's OpenClaw identity clarification has been received and recorded. Remaining review items are:
 
-1. The identity ambiguity in the historical `OpenClaw` copyright label is resolved as a declarant clarification: it referred to the same project's predecessor identity, not a separate rights-holder. Independent authentication is not claimed.
-2. Whether all material carried forward from the predecessor project is original material controlled by the declarant, or whether any third-party material, licenses, or other rights require separate treatment.
-3. Whether source or binary copies were distributed outside GitHub while MIT or AGPL notices were present, and what license notices accompanied those copies.
+1. Review the repository for copied, vendored, or embedded third-party material and preserve its applicable licenses and notices. The Apache license applies only to original materials the relevant rights-holder is entitled to license.
+2. Determine whether source or binary copies were distributed outside GitHub while MIT or AGPL notices were present, and preserve any associated grants. This is relevant to historical-rights analysis; the prospective Apache transition does not purport to revoke prior permissions.
+3. Before official releases, prepare a reasonably complete dependency and third-party notice inventory, including packaged assets and generated distributions.
 
+These are release-assurance and historical-review items. The transition branch does not claim that every third-party or AI-assisted item has been independently cleared.
 The implementation branch now carries Apache 2.0 as the proposed prospective license for original OCBrain materials that the declarant states he is entitled to license. The branch does not claim that every third-party or AI-assisted item has been independently cleared, and it does not revoke prior grants. The default `main` branch remains unchanged until a merge. Any release should preserve the applicable third-party notices and identify the exact source version and license distributed.
 
 ## 8. Evidence references
