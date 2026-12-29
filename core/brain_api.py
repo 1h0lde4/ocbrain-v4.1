@@ -1,6 +1,6 @@
 """
 core/brain_api.py — Versioned, documented Brain API contract.
-This is the stable interface OpenClaw components use to talk to the brain.
+This is the stable interface external OCBrain integrations components use to talk to the brain.
 Wraps the FastAPI app with a clear contract layer.
 
 Versions:
@@ -68,7 +68,7 @@ class DistillRequest(BaseModel):
 
 class EventSubscribeRequest(BaseModel):
     event: str
-    webhook_url: str   # OpenClaw component registers a local webhook
+    webhook_url: str   # external OCBrain integrations component registers a local webhook
 
 
 # ── Route implementations (wired in interface/api.py) ─────────
