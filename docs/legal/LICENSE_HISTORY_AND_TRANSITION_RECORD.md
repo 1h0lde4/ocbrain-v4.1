@@ -112,7 +112,7 @@ Before replacing the current root LICENSE or changing package metadata, the owne
 2. Whether all material carried forward from the predecessor project is original material controlled by the declarant, or whether any third-party material, licenses, or other rights require separate treatment.
 3. Whether source or binary copies were distributed outside GitHub while MIT or AGPL notices were present, and what license notices accompanied those copies.
 
-Until those matters are addressed, the branch must not replace the operative LICENSE or claim that all historical repository content has been cleared for an Apache 2.0 grant.
+The implementation branch now carries Apache 2.0 as the proposed prospective license for original OCBrain materials that the declarant states he is entitled to license. The branch does not claim that every third-party or AI-assisted item has been independently cleared, and it does not revoke prior grants. The default `main` branch remains unchanged until a merge. Any release should preserve the applicable third-party notices and identify the exact source version and license distributed.
 
 ## 8. Evidence references
 
