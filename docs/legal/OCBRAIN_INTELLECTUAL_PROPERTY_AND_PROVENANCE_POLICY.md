@@ -13,8 +13,8 @@ It is a project publication and contribution policy. It does not independently e
 ## 2. Declared project identity and ownership
 
 The declarant states that:
-- Moncif is the sole owner and sole human contributor to OpenClaw Brain and OCBrain.
-- OpenClaw was the predecessor identity of the same project, later renamed OCBrain (OverClocked Brain); it was not a separate person or rights-holder.
+- Moncif declares himself the sole owner and sole human contributor to OCBrain.
+- OCBrain is separate from the third-party project named in the initial historical copyright attribution. The declarant states that the other project belongs to another party; no affiliation, succession, common ownership, or license is asserted.
 - AI tools/providers were used as development assistance, not as human collaborators or co-owners.
 - No outside human collaboration, employment arrangement, partnership, or other external agreement affecting the project existed as of the 29 December 2026 declaration.
 
@@ -39,9 +39,9 @@ The proposed Apache notice accompanies the publicly accessible transition branch
 
 ## 4. Historical licensing and previous grants
 
-The initial repository snapshot contained an MIT LICENSE with the historical copyright line `Copyright (c) 2025 OpenClaw`. The root LICENSE was deleted and later recreated with AGPL-3.0 text on 23 June 2026. README and package metadata continued to declare MIT.
+The initial repository snapshot contained an MIT LICENSE with a historical copyright attribution to a separate third-party project. The exact text remains in the original Git history and is not repeated in current project materials. The root LICENSE was deleted and later recreated with AGPL-3.0 text on 23 June 2026. README and package metadata continued to declare MIT.
 
-The declarant clarified that OpenClaw was the predecessor identity of this same project. That clarification is recorded as declarant-stated material.
+The declarant states that the project named in the historical attribution belongs to another party and is not OCBrain or a predecessor identity. This is declarant-stated material, not independent verification. The historical attribution does not establish permission to use, modify, distribute, or relicense any material from that separate project.
 
 The prospective Apache transition does not purport to revoke, amend, or retrospectively replace permissions previously granted to recipients under an earlier valid license. Historical commits and license texts are retained. The terms applicable to a particular earlier copy must be assessed by reference to the version, notices, grant, distribution facts, and applicable law.
 
@@ -49,7 +49,7 @@ The prospective Apache transition does not purport to revoke, amend, or retrospe
 
 The project-level attribution is:
 
-`Copyright 2025-2026 Moncif (N4Z / 1h0lde4), for original project materials to which he holds the relevant rights.`
+`Copyright 2026 Moncif (N4Z / 1h0lde4), for original project materials to which he holds the relevant rights.`
 
 The root `NOTICE` file is informational and must not be read as overriding file-specific copyright notices or third-party licenses.
 
