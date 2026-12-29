@@ -1,6 +1,6 @@
 """
 core/event_bus.py — Internal pub/sub event system.
-Modules emit events; OpenClaw components subscribe.
+Modules emit events; subscribed modules and integrations receive events.
 No polling needed anywhere in the system.
 
 Usage:
