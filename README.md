@@ -381,4 +381,22 @@ A PR is a proposal until merged. A green CI run is evidence for the checks it ac
 
 ## License
 
-OCBrain is distributed under the MIT license. See [LICENSE](LICENSE).
+The OCBrain upstream project materials identified by the project copyright notice are
+licensed under the **Apache License, Version 2.0**. See [LICENSE](LICENSE) and
+[NOTICE](NOTICE).
+
+Copyright ownership in original materials remains with their respective rights-holders.
+The project copyright attribution identifies Moncif (N4Z / 1h0lde4) for original
+OCBrain materials to which he holds the relevant rights. Third-party components,
+dependencies, assets, models, datasets, and other separately licensed materials are
+not relicensed by this notice and remain subject to their applicable terms.
+
+The names **OCBrain**, **OverClocked Brain**, and associated logos/brand identifiers
+are not granted as trademarks by the Apache license. See [NOTICE](NOTICE).
+
+**Historical licensing:** Earlier repository snapshots contain MIT and AGPL-3.0
+notices. This licensing transition is prospective. It does not revoke or modify
+permissions validly granted to recipients of earlier versions. For an earlier copy,
+consult the license notice supplied with that copy and the terms applicable to its
+distribution. See
+[the license history and transition record](docs/legal/LICENSE_HISTORY_AND_TRANSITION_RECORD.md).
