@@ -117,7 +117,7 @@ def test_homebrew_cask_targets_pkg_and_hashes_the_built_package(build_tree):
     assert 'version "9.8.7"' in cask
     assert f'sha256 "{expected_hash}"' in cask
     assert 'pkg "ocbrain-macos.pkg"' in cask
-    assert 'uninstall pkgutil: "io.ocbrain"' in cask
+    assert 'uninstall launchctl: "io.ocbrain", pkgutil: "io.ocbrain"' in cask
     assert 'app "OCBrain.app"' not in cask
 
 
