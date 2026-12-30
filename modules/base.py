@@ -21,7 +21,7 @@ from core.module_paths import module_child
 
 log = logging.getLogger(__name__)
 
-MODULES_DIR = Path(__file__).parent
+from core.runtime.paths import MODULES_DIR
 
 # Registry-selected root, scoped to construction only. Subclasses may keep
 # calling super().__init__() without forwarding modules_dir explicitly.
