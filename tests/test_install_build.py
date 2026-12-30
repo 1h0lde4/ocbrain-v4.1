@@ -49,6 +49,48 @@ def build_tree(tmp_path, monkeypatch):
 
 
 
+def test_binary_builder_emits_separate_cli_and_service_executables(build_tree, monkeypatch):
+    root, dist = build_tree
+    for relative in (
+        "config",
+        "interface/web",
+        "interface/cli.py",
+        "main.py",
+        "version.txt",
+    ):
+        path = root / relative
+        if relative.endswith(".py") or relative.endswith(".txt"):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# fixture\n", encoding="utf-8")
+        else:
+            path.mkdir(parents=True, exist_ok=True)
+
+    commands = []
+
+    def stage_modules(destination):
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / "module.py").write_text("VALUE = 1\n", encoding="utf-8")
+        return destination
+
+    def fake_run(command, check, cwd):
+        commands.append(command)
+        name = command[command.index("--name") + 1]
+        (dist / name).write_bytes(f"binary:{name}".encode("utf-8"))
+
+    monkeypatch.setattr(BUILDER, "stage_pyinstaller_modules", stage_modules)
+    monkeypatch.setattr(BUILDER.subprocess, "run", fake_run)
+
+    BUILDER.build_binary()
+
+    assert (dist / "ocbrain").read_bytes() == b"binary:ocbrain"
+    assert (dist / "ocbrain-start").read_bytes() == b"binary:ocbrain-start"
+    assert len(commands) == 2
+    assert commands[0][-1].endswith("interface/cli.py")
+    assert commands[1][-1].endswith("main.py")
+    assert "--collect-submodules" not in commands[0]
+    assert "--collect-submodules" in commands[1]
+
+
 def test_debian_package_uses_usr_bin_and_usr_lib_for_managed_files(build_tree, monkeypatch):
     root, dist = build_tree
     binary = dist / "ocbrain"
