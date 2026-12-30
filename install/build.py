@@ -11,9 +11,22 @@ import sys
 from datetime import date
 from pathlib import Path
 
-ROOT    = Path(__file__).parent.parent
-VERSION = (ROOT / "version.txt").read_text().strip() if (ROOT / "version.txt").exists() else "1.0.0"
-DIST    = ROOT / "dist"
+ROOT = Path(__file__).parent.parent
+
+
+def read_project_version(version_file):
+    """Read the canonical project version; never invent a fallback release version."""
+    version_file = Path(version_file)
+    if not version_file.is_file():
+        raise FileNotFoundError(f"Required project version file is missing: {version_file}")
+    version = version_file.read_text(encoding="utf-8").strip()
+    if not version:
+        raise ValueError(f"Required project version file is empty: {version_file}")
+    return version
+
+
+VERSION = read_project_version(ROOT / "version.txt")
+DIST = ROOT / "dist"
 
 
 def copy_license_documents(destination):

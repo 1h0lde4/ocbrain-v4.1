@@ -507,7 +507,10 @@ step_sentence_transformers() {
 
 # ── Project editable install ──────────────────────────────────────────────────
 step_project() {
-    [[ -f version.txt ]] || echo "2.1.0" > version.txt
+    if [[ ! -s version.txt ]]; then
+        die "version.txt is missing or empty; refusing to invent a project version"
+        return 1
+    fi
 
     pip_install "ocbrain (editable)" \
         -e . --quiet \

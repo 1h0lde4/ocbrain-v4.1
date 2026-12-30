@@ -340,6 +340,68 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
     assert "Required release asset group is empty: Windows NSIS installer" in missing_setup.stdout
 
 
+def test_builder_requires_a_nonempty_canonical_version_file(tmp_path):
+    missing = tmp_path / "missing-version.txt"
+    with pytest.raises(FileNotFoundError, match="version file is missing"):
+        BUILDER.read_project_version(missing)
+
+    empty = tmp_path / "empty-version.txt"
+    empty.write_text("  \\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="version file is empty"):
+        BUILDER.read_project_version(empty)
+
+    valid = tmp_path / "version.txt"
+    valid.write_text("2.1.1\\n", encoding="utf-8")
+    assert BUILDER.read_project_version(valid) == "2.1.1"
+
+
+def test_setup_installer_fails_closed_when_version_file_is_missing_or_empty(tmp_path):
+    source = (BUILDER_PATH.parents[1] / "setup.sh").read_text(encoding="utf-8")
+    match = re.search(r"(?ms)^step_project\\(\\) \\{\\n.*?^\\}", source)
+    assert match is not None, "could not extract step_project()"
+    function_body = match.group(0)
+
+    harness = f"""
+die() {{ printf 'DIE:%s\\\\n' "$*" >&2; return 1; }}
+pip_install() {{ printf 'PIP_INSTALL\\\\n'; return 0; }}
+{function_body}
+step_project
+"""
+    missing = subprocess.run(
+        ["bash", "-u", "-c", harness],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert missing.returncode != 0
+    assert "version.txt is missing or empty" in missing.stderr
+    assert "PIP_INSTALL" not in missing.stdout
+
+    (tmp_path / "version.txt").write_text("  ", encoding="utf-8")
+    empty = subprocess.run(
+        ["bash", "-u", "-c", harness],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert empty.returncode != 0
+    assert "version.txt is missing or empty" in empty.stderr
+    assert "PIP_INSTALL" not in empty.stdout
+
+    (tmp_path / "version.txt").write_text("2.1.1\\n", encoding="utf-8")
+    valid = subprocess.run(
+        ["bash", "-u", "-c", harness],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert valid.returncode == 0, valid.stderr
+    assert "PIP_INSTALL" in valid.stdout
+
+
 def test_release_workflow_default_matches_project_version():
     root = BUILDER_PATH.parents[1]
     version = (root / "version.txt").read_text(encoding="utf-8").strip()
