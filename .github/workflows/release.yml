@@ -46,6 +46,38 @@ jobs:
         run: |
           python install/build.py rpm
           python install/build.py arch
+      - name: Generate linux build-environment SBOM and license report
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv .audit-tools
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            AUDIT_PY=".audit-tools/Scripts/python.exe"
+            AUDIT_LICENSES=".audit-tools/Scripts/pip-licenses.exe"
+          else
+            AUDIT_PY=".audit-tools/bin/python"
+            AUDIT_LICENSES=".audit-tools/bin/pip-licenses"
+          fi
+
+          # Audit tools stay isolated from the application/build environment.
+          "$AUDIT_PY" -m pip install --disable-pip-version-check \
+            "cyclonedx-bom==9.0.2" "pip-licenses==6.0.2"
+
+          TARGET_PYTHON="$(command -v python)"
+          "$AUDIT_PY" -m cyclonedx_py environment "$TARGET_PYTHON" \
+            --spec-version 1.6 \
+            --output-format JSON \
+            --output-file "dist/build-environment-linux.sbom.cdx.json" \
+            --gather-license-texts \
+            --pyproject pyproject.toml
+
+          "$AUDIT_LICENSES" --python "$TARGET_PYTHON" \
+            --from=mixed --format=json \
+            --with-license-file --with-notice-file --with-urls --with-authors \
+            --output-file "dist/third-party-licenses-linux.json"
+
+          python -m pip freeze --all > "dist/build-environment-linux.freeze.txt"
+
 
       - name: Rename binary for release
         run: |
@@ -62,6 +94,9 @@ jobs:
             dist/*.deb
             dist/*.spec
             dist/PKGBUILD
+            dist/build-environment-linux.sbom.cdx.json
+            dist/build-environment-linux.freeze.txt
+            dist/third-party-licenses-linux.json
 
   build-windows:
     runs-on: windows-latest
@@ -102,6 +137,38 @@ jobs:
           python install/build.py windows
           "C:\Program Files (x86)\NSIS\makensis.exe" dist\ocbrain_installer.nsi
         shell: cmd
+      - name: Generate windows build-environment SBOM and license report
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv .audit-tools
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            AUDIT_PY=".audit-tools/Scripts/python.exe"
+            AUDIT_LICENSES=".audit-tools/Scripts/pip-licenses.exe"
+          else
+            AUDIT_PY=".audit-tools/bin/python"
+            AUDIT_LICENSES=".audit-tools/bin/pip-licenses"
+          fi
+
+          # Audit tools stay isolated from the application/build environment.
+          "$AUDIT_PY" -m pip install --disable-pip-version-check \
+            "cyclonedx-bom==9.0.2" "pip-licenses==6.0.2"
+
+          TARGET_PYTHON="$(command -v python)"
+          "$AUDIT_PY" -m cyclonedx_py environment "$TARGET_PYTHON" \
+            --spec-version 1.6 \
+            --output-format JSON \
+            --output-file "dist/build-environment-windows.sbom.cdx.json" \
+            --gather-license-texts \
+            --pyproject pyproject.toml
+
+          "$AUDIT_LICENSES" --python "$TARGET_PYTHON" \
+            --from=mixed --format=json \
+            --with-license-file --with-notice-file --with-urls --with-authors \
+            --output-file "dist/third-party-licenses-windows.json"
+
+          python -m pip freeze --all > "dist/build-environment-windows.freeze.txt"
+
 
       - name: Rename binary for release
         run: |
@@ -117,6 +184,9 @@ jobs:
             dist/LICENSE
             dist/NOTICE
             dist/*.exe
+            dist/build-environment-windows.sbom.cdx.json
+            dist/build-environment-windows.freeze.txt
+            dist/third-party-licenses-windows.json
 
   build-macos:
     runs-on: macos-latest
@@ -149,6 +219,38 @@ jobs:
         run: |
           python install/build.py macos
           python install/build.py homebrew
+      - name: Generate macos build-environment SBOM and license report
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv .audit-tools
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            AUDIT_PY=".audit-tools/Scripts/python.exe"
+            AUDIT_LICENSES=".audit-tools/Scripts/pip-licenses.exe"
+          else
+            AUDIT_PY=".audit-tools/bin/python"
+            AUDIT_LICENSES=".audit-tools/bin/pip-licenses"
+          fi
+
+          # Audit tools stay isolated from the application/build environment.
+          "$AUDIT_PY" -m pip install --disable-pip-version-check \
+            "cyclonedx-bom==9.0.2" "pip-licenses==6.0.2"
+
+          TARGET_PYTHON="$(command -v python)"
+          "$AUDIT_PY" -m cyclonedx_py environment "$TARGET_PYTHON" \
+            --spec-version 1.6 \
+            --output-format JSON \
+            --output-file "dist/build-environment-macos.sbom.cdx.json" \
+            --gather-license-texts \
+            --pyproject pyproject.toml
+
+          "$AUDIT_LICENSES" --python "$TARGET_PYTHON" \
+            --from=mixed --format=json \
+            --with-license-file --with-notice-file --with-urls --with-authors \
+            --output-file "dist/third-party-licenses-macos.json"
+
+          python -m pip freeze --all > "dist/build-environment-macos.freeze.txt"
+
 
       - name: Rename binary for release
         run: |
@@ -164,6 +266,9 @@ jobs:
             dist/NOTICE
             dist/*.pkg
             dist/*.rb
+            dist/build-environment-macos.sbom.cdx.json
+            dist/build-environment-macos.freeze.txt
+            dist/third-party-licenses-macos.json
 
   build-android:
     runs-on: ubuntu-latest
@@ -273,6 +378,15 @@ jobs:
             release-dist/LICENSE
             release-dist/NOTICE
             release-dist/PKGBUILD
+            release-dist/build-environment-linux.sbom.cdx.json
+            release-dist/build-environment-linux.freeze.txt
+            release-dist/third-party-licenses-linux.json
+            release-dist/build-environment-windows.sbom.cdx.json
+            release-dist/build-environment-windows.freeze.txt
+            release-dist/third-party-licenses-windows.json
+            release-dist/build-environment-macos.sbom.cdx.json
+            release-dist/build-environment-macos.freeze.txt
+            release-dist/third-party-licenses-macos.json
           )
           for file in "${required_files[@]}"; do
             test -s "$file" || { echo "::error::Required release asset missing or empty: $file"; exit 1; }
@@ -332,6 +446,15 @@ jobs:
             release-dist/*.apk
             release-dist/LICENSE
             release-dist/NOTICE
+            release-dist/build-environment-linux.sbom.cdx.json
+            release-dist/build-environment-linux.freeze.txt
+            release-dist/third-party-licenses-linux.json
+            release-dist/build-environment-windows.sbom.cdx.json
+            release-dist/build-environment-windows.freeze.txt
+            release-dist/third-party-licenses-windows.json
+            release-dist/build-environment-macos.sbom.cdx.json
+            release-dist/build-environment-macos.freeze.txt
+            release-dist/third-party-licenses-macos.json
           draft: false
           prerelease: false
           fail_on_unmatched_files: false
