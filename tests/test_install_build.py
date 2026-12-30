@@ -138,3 +138,53 @@ def test_rpm_spec_declares_and_installs_its_binary_and_legal_sources(build_tree)
     assert "install -D -m 755 %{SOURCE0} %{buildroot}/usr/local/bin/ocbrain" in spec
     assert "install -D -m 644 %{SOURCE1} %{buildroot}/usr/share/licenses/ocbrain/LICENSE" in spec
     assert "install -D -m 644 %{SOURCE2} %{buildroot}/usr/share/licenses/ocbrain/NOTICE" in spec
+
+
+def test_debian_installer_falls_back_when_apt_metadata_refresh_fails():
+    source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
+    match = re.search(r"(?ms)^install_deb\\(\\) \\{\\n.*?^\\}", source)
+    assert match is not None, "could not extract install_deb() for the fallback test"
+    function_body = match.group(0)
+
+    for failed_update in (1, 2):
+        harness = f"""
+set -euo pipefail
+APT_REPO="https://apt.invalid/ocbrain"
+GPG_KEY_URL="https://keys.invalid/ocbrain.gpg"
+FAIL_UPDATE={failed_update}
+UPDATE_COUNT=0
+
+info() {{ :; }}
+ok() {{ :; }}
+warn() {{ printf 'WARN:%s\\n' "$*"; }}
+curl() {{ printf 'fixture-key'; }}
+install_pip() {{ printf 'PIP_FALLBACK\\n'; }}
+_post_install_linux() {{ printf 'POST_INSTALL\\n'; }}
+
+sudo() {{
+    if [[ "$1" == "apt-get" && "$2" == "update" ]]; then
+        UPDATE_COUNT=$((UPDATE_COUNT + 1))
+        if [[ "$UPDATE_COUNT" -eq "$FAIL_UPDATE" ]]; then return 42; fi
+        return 0
+    fi
+    if [[ "$1" == "apt-get" && "$2" == "install" ]]; then return 0; fi
+    if [[ "$1" == "gpg" || "$1" == "tee" ]]; then cat >/dev/null; return 0; fi
+    if [[ "$1" == "rm" ]]; then printf 'REMOVED_APT_SOURCE\\n'; return 0; fi
+    printf 'unexpected sudo command: %s\\n' "$*" >&2
+    return 2
+}}
+
+{function_body}
+install_deb
+"""
+        result = subprocess.run(
+            ["bash", "-e", "-u", "-o", "pipefail", "-c", harness],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert "PIP_FALLBACK" in result.stdout
+        assert "POST_INSTALL" in result.stdout
+        if failed_update == 2:
+            assert "REMOVED_APT_SOURCE" in result.stdout
