@@ -96,6 +96,10 @@ Issues        = "https://github.com/1h0lde4/ocbrain-v4.1/issues"
 Releases      = "https://github.com/1h0lde4/ocbrain-v4.1/releases"
 Documentation = "https://github.com/1h0lde4/ocbrain-v4.1#readme"
 
+[tool.setuptools]
+# main.py is the target of the ocbrain-start console entry point.
+py-modules = ["main"]
+
 [tool.setuptools.packages.find]
 where   = ["."]
 include = ["core*", "modules*", "learning*", "interface*", "install*"]
