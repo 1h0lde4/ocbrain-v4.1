@@ -120,6 +120,28 @@ At reviewed PR head `544b658a9cb34cdaf0b3b1d811e20c88a7148ac6`, `requirements.tx
 The optional `training` extra includes PyTorch, TRL, Transformers, Datasets, PEFT, and BitsAndBytes; `voice` includes OpenAI Whisper, pyttsx3, sounddevice, soundfile, and keyboard; `dev` includes pytest, pytest-asyncio, pytest-mock, and PyInstaller. The `all` extra selects training and voice.
 
 No `uv.lock`, `poetry.lock`, `Pipfile.lock`, `pdm.lock`, or equivalent resolved dependency lock was found in the tracked tree. Exact transitive versions and platform-specific dependency resolution can therefore vary between build environments. These declarations identify the dependency surface, but no full per-package license/notice compatibility review or license-policy verdict was performed here. The release SBOM/license reports described below are necessary evidence inputs, not automatic legal clearance.
+### Cross-platform report generation and installer inclusion
+
+The current release workflow generates three reports for each desktop build environment—Linux, Windows, and macOS—before the relevant native installer builder runs:
+
+| Report | Generation | Purpose and limitation |
+|---|---|---|
+| `build-environment-{platform}.sbom.cdx.json` | `cyclonedx-bom==9.0.2` in an isolated audit environment, with the target build Python interpreter | CycloneDX inventory of the resolved Python environment; not a complete native-library, model-weight, dataset, or installer-content inventory. |
+| `third-party-licenses-{platform}.json` | `pip-licenses==6.0.2 --python <target-python> --from=mixed --format=json --with-license-file --with-notice-file --with-urls --with-authors --no-license-path` | Scans installed Python distributions reachable through the target interpreter's `sys.path` and preserves license/NOTICE file text where found. `pip-licenses` documents `--python` as selecting another interpreter and `--with-license-file`/`--with-notice-file` as adding license and notice text ([version 6.0.2 documentation](https://pypi.org/project/pip-licenses/6.0.2/)). It does not determine compatibility or reject unknown/incompatible licenses. |
+| `build-environment-{platform}.freeze.txt` | `pip freeze --all` against the target interpreter | Records the resolved Python environment; does not itself state license terms. |
+
+Installer inclusion and release controls at the reviewed source snapshot:
+
+- **Debian:** `/usr/share/doc/ocbrain/` contains `copyright`, `LICENSE`, `NOTICE`, and the Linux third-party report. The copyright text includes source/contact, project copyright attribution, Apache-2.0 reference, and a third-party scope limitation.
+- **RPM:** the generated `.spec` declares the Linux report as `Source3` and stages it under `/usr/share/doc/ocbrain/`. The official workflow produces and publishes the `.spec`; this is not evidence that an RPM binary was built.
+- **Arch:** the generated `PKGBUILD` requires the Linux report, records its SHA-256 in the source checksums, and installs it under `/usr/share/doc/ocbrain/`.
+- **Windows NSIS:** the installer script requires and embeds the Windows report in `$INSTDIR`; the uninstall section deletes that report.
+- **macOS PKG:** the package staging tree includes the macOS report under `/usr/share/doc/ocbrain/`.
+- **Release assets:** release preflight requires each platform SBOM, freeze file, and third-party report to be nonempty; the release action uploads all nine reports.
+
+These are source-level packaging controls and mocked staging tests. The official release workflow has not yet built and inspected the actual `.deb`, NSIS `.exe`, macOS `.pkg`, RPM payload, Arch package, or their embedded reports. The third-party reports are build-environment inventories, not evidence that every file inside each final installer was individually identified and rights-cleared.
+
+**Android exception:** the Android path produces the curated Termux archive and may produce an APK, but it does not generate an Android-target SBOM or third-party license report, and the APK build remains best-effort. The Termux archive carries `LICENSE` and `NOTICE` but no Android-specific dependency report. Android's p4a recipes, native libraries, and target package graph remain an explicit distribution-provenance gap.
 ## 6. Build-environment license reports: inventory, not clearance
 
 ### GitHub Actions workflow dependencies
