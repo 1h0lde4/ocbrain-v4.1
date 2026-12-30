@@ -563,6 +563,93 @@ def test_release_workflow_default_matches_project_version():
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert f"default: 'v{version}'" in workflow
 
+
+def test_release_version_input_is_validated_as_data_before_shell_execution(tmp_path):
+    root = BUILDER_PATH.parents[1]
+    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    version_steps = workflow.split("      - name: Write version file\\n")[1:]
+    assert len(version_steps) == 4
+
+    scripts = []
+    for section in version_steps:
+        step = section.split("\\n      - name:", 1)[0]
+        assert "RELEASE_VERSION: ${{ github.event.inputs.version }}" in step
+        assert 'echo "${{ github.event.inputs.version }}"' not in step
+        run_body = step.split("        run: |\\n", 1)[1].split("        shell: bash", 1)[0]
+        script = "\\n".join(
+            line[10:] if line.startswith("          ") else line
+            for line in run_body.splitlines()
+        ).strip()
+        assert '[[ ! "$RELEASE_VERSION" =~ ^v[0-9]+\\\\.[0-9]+\\\\.[0-9]+$ ]]' in script
+        assert 'printf \'%s\\\\n\' "${RELEASE_VERSION#v}" > version.txt' in script
+        scripts.append(script)
+
+    assert len(set(scripts)) == 1
+
+    marker = tmp_path / "shell-injection-marker"
+    malicious_version = f"v2.1.1$(touch {marker})"
+    for index, script in enumerate(scripts):
+        workdir = tmp_path / f"malicious-{index}"
+        workdir.mkdir()
+        result = subprocess.run(
+            ["bash", "-e", "-c", script],
+            cwd=workdir,
+            env={**os.environ, "RELEASE_VERSION": malicious_version},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode != 0
+        assert not marker.exists()
+
+    valid_dir = tmp_path / "valid"
+    valid_dir.mkdir()
+    valid = subprocess.run(
+        ["bash", "-e", "-c", scripts[0]],
+        cwd=valid_dir,
+        env={**os.environ, "RELEASE_VERSION": "v2.1.1"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert valid.returncode == 0, valid.stderr
+    assert (valid_dir / "version.txt").read_text(encoding="utf-8") == "2.1.1\\n"
+
+
+def test_all_release_build_jobs_checkout_the_dispatch_commit():
+    root = BUILDER_PATH.parents[1]
+    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    lines = workflow.splitlines()
+
+    for job_name in ("build-linux", "build-windows", "build-macos", "build-android"):
+        start = lines.index(f"  {job_name}:")
+        end = next(
+            (index for index in range(start + 1, len(lines))
+             if lines[index].startswith("  ") and not lines[index].startswith("    ")),
+            len(lines),
+        )
+        job_lines = lines[start:end]
+        checkout = job_lines.index("      - name: Checkout exact dispatch commit")
+        next_step = next(
+            (index for index in range(checkout + 1, len(job_lines))
+             if job_lines[index].startswith("      - name:")),
+            len(job_lines),
+        )
+        checkout_block = "\\n".join(job_lines[checkout:next_step])
+        assert "ref: ${{ github.sha }}" in checkout_block
+
+
+def test_release_workflow_uses_least_privilege_token_permissions():
+    root = BUILDER_PATH.parents[1]
+    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    header = workflow.split("jobs:", 1)[0]
+    assert "permissions:\\n  contents: read" in header
+    assert "contents: write" not in header
+
+    release_job = workflow.split("  release:\\n", 1)[1]
+    assert "permissions:\\n      contents: write" in release_job
+
+
 def test_release_workflow_generates_and_publishes_platform_audit_reports():
     root = BUILDER_PATH.parents[1]
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
