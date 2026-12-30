@@ -280,13 +280,14 @@ def stage_pyinstaller_modules(destination):
 
 
 def build_binary():
-    """PyInstaller → single self-contained binary (no Python needed on target)."""
-    print("[build] Building binary with PyInstaller...")
+    """Build separate CLI and long-running service executables."""
+    print("[build] Building CLI and service binaries with PyInstaller...")
     for required in (
         ROOT / "config",
         ROOT / "interface" / "web",
         ROOT / "version.txt",
         ROOT / "main.py",
+        ROOT / "interface" / "cli.py",
     ):
         if not required.exists():
             raise FileNotFoundError(f"Required PyInstaller input is missing: {required}")
@@ -295,28 +296,37 @@ def build_binary():
     with tempfile.TemporaryDirectory(prefix="ocbrain-pyinstaller-") as temporary:
         temp_root = Path(temporary)
         staged_modules = stage_pyinstaller_modules(temp_root / "modules")
-        command = [
-            "pyinstaller",
-            "--noconfirm",
-            "--onefile",
-            "--name", "ocbrain",
-            "--distpath", str(DIST),
-            "--workpath", str(temp_root / "work"),
-            "--specpath", str(temp_root / "spec"),
+        shared_data = [
             "--add-data", f"{ROOT / 'config'}{sep}config",
             "--add-data", f"{ROOT / 'interface' / 'web'}{sep}interface/web",
             "--add-data", f"{staged_modules}{sep}modules",
             "--add-data", f"{ROOT / 'version.txt'}{sep}.",
-            "--collect-submodules", "modules",
-            str(ROOT / "main.py"),
         ]
-        subprocess.run(command, check=True, cwd=str(ROOT))
 
-    binary = DIST / ("ocbrain.exe" if os.name == "nt" else "ocbrain")
-    if not binary.is_file():
-        raise FileNotFoundError(f"PyInstaller did not produce the expected binary: {binary}")
+        def build_entrypoint(name, entrypoint, *, collect_modules):
+            command = [
+                "pyinstaller", "--noconfirm", "--onefile",
+                "--name", name,
+                "--distpath", str(DIST),
+                "--workpath", str(temp_root / f"work-{name}"),
+                "--specpath", str(temp_root / f"spec-{name}"),
+                *shared_data,
+            ]
+            if collect_modules:
+                command.extend(["--collect-submodules", "modules"])
+            command.append(str(ROOT / entrypoint))
+            subprocess.run(command, check=True, cwd=str(ROOT))
+
+        build_entrypoint("ocbrain", Path("interface") / "cli.py", collect_modules=False)
+        build_entrypoint("ocbrain-start", Path("main.py"), collect_modules=True)
+
+    suffix = ".exe" if os.name == "nt" else ""
+    for name in ("ocbrain", "ocbrain-start"):
+        binary = DIST / f"{name}{suffix}"
+        if not binary.is_file():
+            raise FileNotFoundError(f"PyInstaller did not produce the expected binary: {binary}")
     copy_license_documents(DIST)
-    print("[build] Binary built.")
+    print("[build] CLI and service binaries built.")
 
 
 def build_deb():
