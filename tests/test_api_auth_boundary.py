@@ -36,13 +36,6 @@ WRONG = "unit-test-token-" + "z9y8x7w6" * 4          # same length, different va
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-@pytest.fixture(autouse=True)
-def _never_touch_the_checkouts_token_file(monkeypatch, tmp_path):
-    """Any test that lets the server resolve a token must not create ``data/api_token`` in the checkout (DEBT-012).
-    Tests that need another location set the variable again, which takes precedence over this default."""
-    monkeypatch.setenv(auth.ENV_TOKEN_FILE, str(tmp_path / "isolated_api_token"))
-
-
 @pytest.fixture
 def required(monkeypatch, tmp_path):
     """Auth required, with a known token (overrides the suite-wide opt-out)."""

@@ -1,12 +1,42 @@
 import pytest
+import atexit
 import os
+import shutil
+import sqlite3
 import sys
+import tempfile
+from pathlib import Path
 
 # Ensure the root directory is in the python path for absolute imports
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
+
+
+def _isolate_context_database() -> None:
+    """``core.context`` opens ``data/context.sqlite`` when imported. Point that one import at a temporary
+    database so no test opens or writes the checkout's copy (DEBT-012)."""
+    tmp = tempfile.mkdtemp(prefix="ocbrain-test-context-")
+    atexit.register(shutil.rmtree, tmp, ignore_errors=True)
+    checkout_db = str(Path(__file__).resolve().parent.parent / "data" / "context.sqlite")
+    test_db = os.path.join(tmp, "context.sqlite")
+    real_connect = sqlite3.connect
+
+    def redirect(database, *args, **kwargs):
+        return real_connect(test_db if str(database) == checkout_db else database, *args, **kwargs)
+
+    sqlite3.connect = redirect
+    try:
+        import core.context
+    finally:
+        sqlite3.connect = real_connect
+    core.context.DB_PATH = Path(test_db)
+
+
+_isolate_context_database()
+
+
 @pytest.fixture(autouse=True)
-def _api_auth_opt_out(monkeypatch):
+def _api_auth_opt_out(monkeypatch, tmp_path):
     """DEBT-025: the HTTP API is authenticated by default (interface/auth.py).
 
     The route-behaviour tests exercise handlers, not the boundary, so they opt out
@@ -24,6 +54,8 @@ def _api_auth_opt_out(monkeypatch):
             return None
 
     auth_audit.set_sink(_NullAuditSink())
+    # Resolving settings creates a token file even when auth is disabled: keep it out of data/ (DEBT-012).
+    monkeypatch.setenv(auth.ENV_TOKEN_FILE, str(tmp_path / "isolated_api_token"))
     monkeypatch.setenv(auth.ENV_MODE, auth.MODE_DISABLED)
     auth.reset_cache_for_tests()
     yield
