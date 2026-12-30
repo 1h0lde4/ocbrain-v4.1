@@ -450,18 +450,20 @@ Summary: Local AI assistant with self-learning modules
 License: Apache-2.0
 URL:     https://github.com/1h0lde4/ocbrain-v4.1
 Source0: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-linux-amd64
-Source1: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/LICENSE
-Source2: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/NOTICE
-Source3: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/third-party-licenses-linux.json
+Source1: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-start-linux-amd64
+Source2: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/LICENSE
+Source3: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/NOTICE
+Source4: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/third-party-licenses-linux.json
 
 %description
 OCBrain is a local self-learning AI assistant.
 
 %install
 install -D -m 755 %{{SOURCE0}} %{{buildroot}}%{{_bindir}}/ocbrain
-install -D -m 644 %{{SOURCE1}} %{{buildroot}}/usr/share/licenses/ocbrain/LICENSE
-install -D -m 644 %{{SOURCE2}} %{{buildroot}}/usr/share/licenses/ocbrain/NOTICE
-install -D -m 644 %{{SOURCE3}} %{{buildroot}}/usr/share/doc/ocbrain/third-party-licenses-linux.json
+install -D -m 755 %{{SOURCE1}} %{{buildroot}}%{{_bindir}}/ocbrain-start
+install -D -m 644 %{{SOURCE2}} %{{buildroot}}/usr/share/licenses/ocbrain/LICENSE
+install -D -m 644 %{{SOURCE3}} %{{buildroot}}/usr/share/licenses/ocbrain/NOTICE
+install -D -m 644 %{{SOURCE4}} %{{buildroot}}/usr/share/doc/ocbrain/third-party-licenses-linux.json
 
 %files
 %{{_bindir}}/ocbrain
