@@ -708,7 +708,7 @@ def test_release_workflow_generates_and_publishes_platform_audit_reports():
     assert workflow.count('"cyclonedx-bom==9.0.2" "pip-licenses==6.0.2"') == 3
     assert workflow.count('TARGET_PYTHON="$(python -c \'import sys; print(sys.executable)\')"') == 3
     assert workflow.count("--gather-license-texts") == 3
-    assert workflow.count("--with-license-file --with-notice-file --with-urls --with-authors --no-license-path") == 3
+    assert workflow.count("--with-license-files --with-notice-files --with-urls --with-authors --without-license-paths") == 3
 
     linux_job = workflow.split("  build-linux:", 1)[1].split("  build-windows:", 1)[0]
     assert linux_job.index("Generate linux build-environment SBOM and license report") < linux_job.index(
