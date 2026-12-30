@@ -200,11 +200,11 @@ jobs:
 
           # Do not distribute runtime state, generated ChromaDB stores, model weights,
           # Python bytecode, or per-module trained artifacts from the source checkout.
-          find dist/android/package -type d \\
-            \( -name "__pycache__" -o -name "knowledge.db" \\
-               -o -path "*/weights/active" -o -path "*/weights/previous" \\
+          find dist/android/package -type d \
+            \( -name "__pycache__" -o -name "knowledge.db" \
+               -o -path "*/weights/active" -o -path "*/weights/previous" \
                -o -path "*/weights/pending" \) -prune -exec rm -rf {} +
-          find dist/android/package -type f \\
+          find dist/android/package -type f \
             \( -name "*.pyc" -o -name "*.pyo" \) -delete
 
           test -s dist/android/package/LICENSE
@@ -216,13 +216,13 @@ jobs:
           # The APK private payload uses the same curated source tree rather than
           # the entire repository checkout. APK build success is still a separate
           # release-validation gate; the Termux archive does not depend on it.
-          p4a apk --private dist/android/package \\
-            --package=io.ocbrain \\
-            --name="OCBrain" \\
-            --version=$(cat version.txt) \\
-            --bootstrap=sdl2 \\
-            --requirements=python3,fastapi,uvicorn,httpx,aiohttp,aiofiles,pydantic,tomli,tomli-w,PyYAML,watchdog,spacy,chromadb,sentence-transformers,scipy,beautifulsoup4,trafilatura,feedparser,datasketch,pystray,Pillow,sqlalchemy,click,rich,requests,python-dotenv \\
-            --arch=arm64-v8a \\
+          p4a apk --private dist/android/package \
+            --package=io.ocbrain \
+            --name="OCBrain" \
+            --version=$(cat version.txt) \
+            --bootstrap=sdl2 \
+            --requirements=python3,fastapi,uvicorn,httpx,aiohttp,aiofiles,pydantic,tomli,tomli-w,PyYAML,watchdog,spacy,chromadb,sentence-transformers,scipy,beautifulsoup4,trafilatura,feedparser,datasketch,pystray,Pillow,sqlalchemy,click,rich,requests,python-dotenv \
+            --arch=arm64-v8a \
             --release || true
 
       - name: Upload Android Artifacts
@@ -278,6 +278,8 @@ jobs:
             release-dist/*.rb
             release-dist/ocbrain-android-termux.tar.gz
             release-dist/*.apk
+            release-dist/LICENSE
+            release-dist/NOTICE
           draft: false
           prerelease: false
           fail_on_unmatched_files: true
