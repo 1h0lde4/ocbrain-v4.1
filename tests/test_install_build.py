@@ -2,6 +2,7 @@
 
 import ast
 import hashlib
+import json
 import importlib.util
 import os
 import re
@@ -46,7 +47,18 @@ def test_debian_package_uses_usr_bin_and_usr_lib_for_managed_files(build_tree, m
     binary = dist / "ocbrain"
     binary.write_bytes(b"fixture-linux-binary")
     license_report = dist / "third-party-licenses-linux.json"
-    license_report.write_text('{"inventory":"fixture"}', encoding="utf-8")
+    license_report.write_text(
+        """[
+  {
+    "Name": "dependency-fixture",
+    "Version": "1.2.3",
+    "License": "MIT",
+    "LicenseTexts": ["MIT verbatim license fixture text.\\nSecond line."],
+    "NoticeText": ["Third-party notice fixture."]
+  }
+]""",
+        encoding="utf-8",
+    )
 
     commands = []
     monkeypatch.setattr(
@@ -75,9 +87,59 @@ def test_debian_package_uses_usr_bin_and_usr_lib_for_managed_files(build_tree, m
     assert "Copyright 2026 Moncif (N4Z / 1h0lde4), for original project materials to which he holds the relevant rights." in copyright_text
     assert "The claim does not cover third-party materials." in copyright_text
     assert "/usr/share/common-licenses/Apache-2.0" in copyright_text
-    assert (docs / license_report.name).read_text(encoding="utf-8") == '{"inventory":"fixture"}'
+    assert "Package: dependency-fixture" in copyright_text
+    assert "License identifier(s): MIT" in copyright_text
+    assert "MIT verbatim license fixture text.\\nSecond line." in copyright_text
+    assert "Third-party notice fixture." in copyright_text
+    inventory = json.loads((docs / license_report.name).read_text(encoding="utf-8"))
+    assert inventory[0]["Name"] == "dependency-fixture"
 
     assert commands == [(["dpkg-deb", "--build", str(package)], True)]
+
+
+def test_debian_copyright_fails_closed_without_verbatim_dependency_license_text(tmp_path):
+    copyright_file = tmp_path / "copyright"
+    copyright_file.write_text("OCBrain project license reference\\n", encoding="utf-8")
+    inventory = tmp_path / "third-party-licenses-linux.json"
+    inventory.write_text(
+        """[
+  {
+    "Name": "dependency-without-license-text",
+    "Version": "2.0",
+    "License": "MIT"
+  }
+]""",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="Missing verbatim license text"):
+        BUILDER.append_debian_third_party_license_texts(copyright_file, inventory)
+
+    assert "Package: dependency-without-license-text" not in copyright_file.read_text(
+        encoding="utf-8"
+    )
+
+
+def test_debian_copyright_references_debian_common_license_when_text_is_not_embedded(tmp_path):
+    copyright_file = tmp_path / "copyright"
+    copyright_file.write_text("OCBrain project license reference\\n", encoding="utf-8")
+    inventory = tmp_path / "third-party-licenses-linux.json"
+    inventory.write_text(
+        """[
+  {
+    "Name": "apache-fixture",
+    "Version": "1.0",
+    "License": "Apache-2.0"
+  }
+]""",
+        encoding="utf-8",
+    )
+
+    BUILDER.append_debian_third_party_license_texts(copyright_file, inventory)
+
+    text = copyright_file.read_text(encoding="utf-8")
+    assert "Package: apache-fixture" in text
+    assert "/usr/share/common-licenses/Apache-2.0" in text
 
 
 def test_active_install_and_project_urls_use_the_current_repository():
