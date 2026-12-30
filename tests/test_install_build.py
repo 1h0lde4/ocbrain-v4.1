@@ -141,6 +141,18 @@ def test_rpm_spec_declares_and_installs_its_binary_and_legal_sources(build_tree)
     assert "install -D -m 755 %{SOURCE0} %{buildroot}/usr/local/bin/ocbrain" in spec
     assert "install -D -m 644 %{SOURCE1} %{buildroot}/usr/share/licenses/ocbrain/LICENSE" in spec
     assert "install -D -m 644 %{SOURCE2} %{buildroot}/usr/share/licenses/ocbrain/NOTICE" in spec
+    assert "$(date" not in spec
+    changelog_headers = [line for line in spec.splitlines() if line.startswith("* ")]
+    assert len(changelog_headers) == 1
+    parts = changelog_headers[0].split()
+    assert len(parts) == 9
+    assert parts[1] in {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
+    assert parts[2] in {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
+    assert parts[3].isdigit() and 1 <= int(parts[3]) <= 31
+    assert parts[4].isdigit() and len(parts[4]) == 4
+    assert parts[5] == "Moncif"
+    assert parts[6] == "<hello@ocbrain.io>"
+    assert parts[7:] == ["-", "9.8.7-1"]
 
 
 def test_debian_installer_falls_back_when_apt_metadata_refresh_fails():

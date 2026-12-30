@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 ROOT    = Path(__file__).parent.parent
@@ -106,6 +107,10 @@ def build_rpm_spec():
     """Generate .spec file for RPM build (Fedora/RHEL/COPR)."""
     print("[build] Generating .spec for RPM...")
     spec = DIST / "ocbrain.spec"
+    today = date.today()
+    weekdays = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    months = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    changelog_date = f"{weekdays[today.weekday()]} {months[today.month - 1]} {today.day:02d} {today.year}"
     spec.write_text(f"""Name:    ocbrain
 Version: {VERSION}
 Release: 1%{{?dist}}
@@ -130,7 +135,7 @@ install -D -m 644 %{{SOURCE2}} %{{buildroot}}/usr/share/licenses/ocbrain/NOTICE
 %license /usr/share/licenses/ocbrain/NOTICE
 
 %changelog
-* $(date '+%a %b %d %Y') Moncif - {VERSION}-1
+* {changelog_date} Moncif <hello@ocbrain.io> - {VERSION}-1
 - Release {VERSION}
 """)
     print(f"[build] .spec written: {spec}")
