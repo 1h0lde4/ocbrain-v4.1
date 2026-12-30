@@ -47,10 +47,6 @@ jobs:
       - name: Build Binary
         run: python install/build.py binary
 
-      - name: Build RPM Spec & PKGBUILD
-        run: |
-          python install/build.py rpm
-          python install/build.py arch
       - name: Generate linux build-environment SBOM and license report
         shell: bash
         run: |
@@ -82,6 +78,11 @@ jobs:
             --output-file "dist/third-party-licenses-linux.json"
 
           python -m pip freeze --all > "dist/build-environment-linux.freeze.txt"
+
+      - name: Build RPM Spec & PKGBUILD
+        run: |
+          python install/build.py rpm
+          python install/build.py arch
 
       - name: Build Debian Package
         run: python install/build.py deb
@@ -147,11 +148,6 @@ jobs:
       - name: Build Binary
         run: python install/build.py binary
 
-      - name: Build Windows Installer
-        run: |
-          python install/build.py windows
-          "C:\Program Files (x86)\NSIS\makensis.exe" dist\ocbrain_installer.nsi
-        shell: cmd
       - name: Generate windows build-environment SBOM and license report
         shell: bash
         run: |
@@ -184,6 +180,11 @@ jobs:
 
           python -m pip freeze --all > "dist/build-environment-windows.freeze.txt"
 
+      - name: Build Windows Installer
+        run: |
+          python install/build.py windows
+          "C:\Program Files (x86)\NSIS\makensis.exe" dist\ocbrain_installer.nsi
+        shell: cmd
 
       - name: Rename binary for release
         run: |
@@ -238,10 +239,6 @@ jobs:
       - name: Build Binary
         run: python install/build.py binary
 
-      - name: Build macOS PKG
-        run: |
-          python install/build.py macos
-          python install/build.py homebrew
       - name: Generate macos build-environment SBOM and license report
         shell: bash
         run: |
@@ -274,6 +271,10 @@ jobs:
 
           python -m pip freeze --all > "dist/build-environment-macos.freeze.txt"
 
+      - name: Build macOS PKG
+        run: |
+          python install/build.py macos
+          python install/build.py homebrew
 
       - name: Rename binary for release
         run: |
