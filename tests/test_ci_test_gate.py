@@ -409,7 +409,8 @@ def test_ci_job_set_and_permissions_are_the_expected_ones() -> None:
     # runs the instance-guard tests, including a real two-process kill test, on Windows. It is
     # deliberately not a dependency of the "tests" receipt job and not a required check.
     assert set(doc["jobs"]) == {
-        "drift-and-ownership", "tests_matrix", "tests", "token-acl-windows", "workflow-claim-windows",
+        "drift-and-ownership", "python-distributions", "tests_matrix", "tests",
+        "token-acl-windows", "workflow-claim-windows",
     }
     assert doc["permissions"] == {"contents": "read"}
 

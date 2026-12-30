@@ -275,6 +275,15 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
         "release-dist/ocbrain-*-setup.exe",
         "release-dist/*.pkg",
         "release-dist/*.rb",
+        "release-dist/build-environment-linux.sbom.cdx.json",
+        "release-dist/build-environment-linux.freeze.txt",
+        "release-dist/third-party-licenses-linux.json",
+        "release-dist/build-environment-windows.sbom.cdx.json",
+        "release-dist/build-environment-windows.freeze.txt",
+        "release-dist/third-party-licenses-windows.json",
+        "release-dist/build-environment-macos.sbom.cdx.json",
+        "release-dist/build-environment-macos.freeze.txt",
+        "release-dist/third-party-licenses-macos.json",
     ):
         assert required in release_job, f"release preflight omits required asset: {required}"
 
@@ -309,6 +318,15 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
             "ocbrain-2.1.1-setup.exe",
             "ocbrain-macos.pkg",
             "ocbrain.rb",
+            "build-environment-linux.sbom.cdx.json",
+            "build-environment-linux.freeze.txt",
+            "third-party-licenses-linux.json",
+            "build-environment-windows.sbom.cdx.json",
+            "build-environment-windows.freeze.txt",
+            "third-party-licenses-windows.json",
+            "build-environment-macos.sbom.cdx.json",
+            "build-environment-macos.freeze.txt",
+            "third-party-licenses-macos.json",
         )
         for asset in asset_names:
             if asset not in omit:
