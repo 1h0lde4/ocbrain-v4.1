@@ -334,6 +334,13 @@ async def test_planner_worker_scopes_long_term_memory_save_and_dispatch(tmp_path
     from core.runtime.execution_context import ExecutionContext
     from core.workers.planner import PlannerWorker
 
+    # Classification is not under test here. Keep the production PlannerWorker
+    # execution/dispatch path, but isolate it from the external embedding model.
+    monkeypatch.setattr(
+        "core.classifier_v3.classify",
+        lambda query, top_k=2: [{"module": "knowledge"}],
+    )
+
     real_context_memory = ContextMemory()
 
     reg = CapabilityRegistry()
