@@ -457,13 +457,34 @@ jobs:
             existing_tag_commit="$(printf '%s\n' "$lightweight_ref" | awk 'NR == 1 { print $1 }')"
           fi
 
-          if [[ -n "$existing_tag_commit" && "$existing_tag_commit" != "$RELEASE_SHA" ]]; then
-            echo "::error::Release tag $RELEASE_TAG already points to $existing_tag_commit, not this build commit $RELEASE_SHA"
-            echo "::error::Refusing to publish artifacts built from a different source commit."
+          if [[ -n "$existing_tag_commit" ]]; then
+            if [[ "$existing_tag_commit" != "$RELEASE_SHA" ]]; then
+              echo "::error::Release tag $RELEASE_TAG already points to $existing_tag_commit, not this build commit $RELEASE_SHA"
+              echo "::error::Refusing to publish artifacts built from a different source commit."
+              exit 1
+            fi
+            echo "Release tag $RELEASE_TAG already identifies build commit $RELEASE_SHA"
+          else
+            # Create the tag with a non-forced push of the exact build SHA.
+            # If another actor creates this ref after the read above, the push
+            # fails instead of silently publishing artifacts against that tag.
+            git push origin "$RELEASE_SHA:$tag_ref"
+          fi
+
+          # Verify the remote ref after creation or reuse. For annotated tags,
+          # the peeled ref is the commit; for lightweight tags, use the direct ref.
+          peeled_ref="$(git ls-remote "$REPOSITORY_URL" "${tag_ref}^{}")"
+          actual_tag_commit="$(printf '%s\\n' "$peeled_ref" | awk 'NR == 1 { print $1 }')"
+          if [[ -z "$actual_tag_commit" ]]; then
+            direct_ref="$(git ls-remote "$REPOSITORY_URL" "$tag_ref")"
+            actual_tag_commit="$(printf '%s\\n' "$direct_ref" | awk 'NR == 1 { print $1 }')"
+          fi
+          if [[ "$actual_tag_commit" != "$RELEASE_SHA" ]]; then
+            echo "::error::Release tag $RELEASE_TAG resolved to '$actual_tag_commit' after creation; expected '$RELEASE_SHA'"
             exit 1
           fi
 
-          echo "Release $RELEASE_TAG will identify build commit $RELEASE_SHA"
+          echo "Release $RELEASE_TAG is verified against build commit $RELEASE_SHA"
 
       - name: Create Release and Upload Assets
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
