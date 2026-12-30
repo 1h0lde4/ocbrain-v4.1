@@ -412,7 +412,7 @@ def test_release_workflow_generates_and_publishes_platform_audit_reports():
     root = BUILDER_PATH.parents[1]
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     release_job = workflow.split("  release:", 1)[1]
-    release_assets = release_job.split("          files: |", 1)[1].split("\\n          draft:", 1)[0]
+    release_assets = release_job.split("          files: |", 1)[1].split("\n          draft:", 1)[0]
 
     assert workflow.count('"cyclonedx-bom==9.0.2" "pip-licenses==6.0.2"') == 3
     assert workflow.count('TARGET_PYTHON="$(python -c \'import sys; print(sys.executable)\')"') == 3
