@@ -65,6 +65,20 @@ def verify_wheel(path: Path) -> None:
                 check_member_path(name, path.name)
             if "main.py" not in names:
                 fail(f"{path.name} omits main.py, required by the ocbrain-start console entry point")
+            required_runtime_files = {
+                "core/runtime/paths.py",
+                "core/defaults/config/models.toml",
+                "core/defaults/config/settings.toml",
+                "core/defaults/config/settings.yaml",
+                "core/defaults/config/sources.toml",
+                "core/defaults/config/user_prefs.yaml",
+            }
+            missing_runtime_files = required_runtime_files - set(names)
+            if missing_runtime_files:
+                fail(
+                    f"{path.name} omits runtime resources: "
+                    f"{', '.join(sorted(missing_runtime_files))}"
+                )
 
             entry_point_paths = [
                 name for name in names
@@ -75,7 +89,7 @@ def verify_wheel(path: Path) -> None:
             entry_points = archive.read(entry_point_paths[0]).decode("utf-8")
             for required_entry in (
                 "ocbrain = interface.cli:cli",
-                "ocbrain-start = main:main",
+                "ocbrain-start = main:cli_start",
             ):
                 if required_entry not in entry_points.splitlines():
                     fail(f"{path.name} is missing console entry point: {required_entry}")
