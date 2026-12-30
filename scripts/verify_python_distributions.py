@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Verify OCBrain sdist/wheel PEP 639 metadata and exclude generated state."""
+
+from __future__ import annotations
+
+import argparse
+import email
+import sys
+import tarfile
+import zipfile
+from pathlib import Path, PurePosixPath
+
+
+BANNED_SUFFIXES = {
+    ".pyc", ".pyo", ".sqlite", ".sqlite3", ".db",
+    ".bin", ".pickle", ".pkl", ".onnx", ".safetensors",
+    ".pt", ".pth", ".gguf", ".zip",
+}
+BANNED_PARTS = {
+    "__pycache__", "knowledge.db", "weights/active",
+    "weights/previous", "weights/pending",
+}
+
+
+def fail(message: str) -> None:
+    raise SystemExit(f"distribution verification failed: {message}")
+
+
+def check_member_path(name: str, artifact: str) -> None:
+    path = PurePosixPath(name)
+    if path.is_absolute() or ".." in path.parts:
+        fail(f"{artifact} contains an unsafe archive path: {name!r}")
+    if any(part in BANNED_PARTS for part in path.parts):
+        fail(f"{artifact} contains generated/runtime state: {name}")
+    if path.suffix.lower() in BANNED_SUFFIXES:
+        fail(f"{artifact} contains a disallowed generated/binary artifact: {name}")
+
+
+def check_metadata(raw: bytes, artifact: str) -> set[str]:
+    metadata = email.message_from_bytes(raw)
+    expression = metadata.get("License-Expression")
+    if expression != "Apache-2.0":
+        fail(f"{artifact} License-Expression is {expression!r}, expected 'Apache-2.0'")
+
+    license_files = set(metadata.get_all("License-File", []))
+    missing = {"LICENSE", "NOTICE"} - license_files
+    if missing:
+        fail(f"{artifact} is missing License-File metadata for: {', '.join(sorted(missing))}")
+    return license_files
+
+
+def verify_wheel(path: Path) -> None:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = archive.namelist()
+            for name in names:
+                check_member_path(name, path.name)
+
+            metadata_paths = [
+                name for name in names
+                if name.endswith(".dist-info/METADATA")
+            ]
+            if len(metadata_paths) != 1:
+                fail(f"{path.name} must contain exactly one .dist-info/METADATA")
+            metadata_path = metadata_paths[0]
+            license_files = check_metadata(archive.read(metadata_path), path.name)
+            dist_info = metadata_path.rsplit("/", 1)[0]
+
+            for license_file in license_files:
+                expected = f"{dist_info}/licenses/{license_file}"
+                if expected not in names:
+                    fail(f"{path.name} metadata lists {license_file} but lacks {expected}")
+                if not archive.read(expected).strip():
+                    fail(f"{path.name} contains an empty {expected}")
+
+    except zipfile.BadZipFile as exc:
+        fail(f"{path.name} is not a valid wheel ZIP: {exc}")
+
+
+def verify_sdist(path: Path) -> None:
+    try:
+        with tarfile.open(path, "r:gz") as archive:
+            members = archive.getmembers()
+            names = [member.name for member in members]
+            for name in names:
+                check_member_path(name, path.name)
+
+            pkg_info = [member for member in members if member.name.endswith("/PKG-INFO")]
+            if len(pkg_info) != 1:
+                fail(f"{path.name} must contain exactly one root PKG-INFO")
+            raw_pkg_info = archive.extractfile(pkg_info[0])
+            if raw_pkg_info is None:
+                fail(f"{path.name} PKG-INFO is unreadable")
+            license_files = check_metadata(raw_pkg_info.read(), path.name)
+
+            root = pkg_info[0].name.rsplit("/", 1)[0]
+            for license_file in license_files:
+                expected = f"{root}/{license_file}"
+                matches = [member for member in members if member.name == expected]
+                if len(matches) != 1:
+                    fail(f"{path.name} must contain exactly one {expected}")
+                if not matches[0].isfile():
+                    fail(f"{path.name} {expected} is not a regular file")
+                content = archive.extractfile(matches[0])
+                if content is None or not content.read().strip():
+                    fail(f"{path.name} contains an empty {expected}")
+
+    except (tarfile.TarError, OSError) as exc:
+        fail(f"{path.name} is not a valid source archive: {exc}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dist-dir", type=Path, default=Path("dist"))
+    args = parser.parse_args()
+
+    if not args.dist_dir.is_dir():
+        fail(f"distribution directory does not exist: {args.dist_dir}")
+
+    wheels = sorted(args.dist_dir.glob("ocbrain-*.whl"))
+    sdists = sorted(args.dist_dir.glob("ocbrain-*.tar.gz"))
+    if len(wheels) != 1:
+        fail(f"expected exactly one ocbrain wheel, found {len(wheels)}")
+    if len(sdists) != 1:
+        fail(f"expected exactly one ocbrain sdist, found {len(sdists)}")
+
+    verify_wheel(wheels[0])
+    verify_sdist(sdists[0])
+
+    print(f"PASS: {wheels[0].name}")
+    print(f"PASS: {sdists[0].name}")
+    print("PEP 639 metadata, LICENSE/NOTICE files, safe archive paths, and generated-artifact exclusions verified.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
