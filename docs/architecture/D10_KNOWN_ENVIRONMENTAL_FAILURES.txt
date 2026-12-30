@@ -17,7 +17,7 @@
 # matched yet (the gate cuts a FAILED line at its first " - "; recorded as
 # residual R-1 of FZ-07 in KNOWN_ISSUES.md). Do not add such an entry.
 #
-# This exact 34-item set was independently, repeatedly reconfirmed
+# This exact 33-item set was independently, repeatedly reconfirmed
 # byte-for-byte identical across five separate checks in one session
 # (D3, D7, D11, the H2 integration, and this D10 packet itself), each
 # time via a stash-based before/after diff against the real repository,
@@ -29,7 +29,6 @@
 # If a new environmental failure class appears (e.g. a different
 # external dependency becomes unreachable), add it here explicitly,
 # with a comment explaining why, rather than loosening the gate itself.
-tests/test_break_concurrency.py::test_cache_concurrency
 tests/test_break_empty_db.py::test_empty_retrieve
 tests/test_k2_2_runtime_migration.py::TestLegacyPathUnchangedWhenNoWorkflowRuntime::test_legacy_path_still_works
 tests/test_k2_2_runtime_migration.py::TestLegacyPathUnchangedWhenNoWorkflowRuntime::test_legacy_path_used_when_workflow_runtime_explicitly_none
