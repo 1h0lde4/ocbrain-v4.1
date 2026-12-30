@@ -47,9 +47,6 @@ jobs:
       - name: Build Binary
         run: python install/build.py binary
 
-      - name: Build Debian Package
-        run: python install/build.py deb
-
       - name: Build RPM Spec & PKGBUILD
         run: |
           python install/build.py rpm
@@ -86,6 +83,8 @@ jobs:
 
           python -m pip freeze --all > "dist/build-environment-linux.freeze.txt"
 
+      - name: Build Debian Package
+        run: python install/build.py deb
 
       - name: Rename binary for release
         run: |
