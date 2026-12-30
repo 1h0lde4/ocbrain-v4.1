@@ -467,6 +467,7 @@ install -D -m 644 %{{SOURCE4}} %{{buildroot}}/usr/share/doc/ocbrain/third-party-
 
 %files
 %{{_bindir}}/ocbrain
+%{{_bindir}}/ocbrain-start
 %license /usr/share/licenses/ocbrain/LICENSE
 %license /usr/share/licenses/ocbrain/NOTICE
 /usr/share/doc/ocbrain/third-party-licenses-linux.json
