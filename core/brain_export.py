@@ -143,7 +143,7 @@ def export_module(module_name: str, output_path: Optional[Path] = None) -> Path:
         "training_pairs":  brain_info.get("total_training_pairs", 0),
         "kb_chunks":       brain_info.get("total_kb_chunks", 0),
         "exported_at":     time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "app_version":     _safe_read(RESOURCE_ROOT / "version.txt", "0.0.0"),
+        "app_version":     brain_version_manager.app_version,
     }
 
     with tempfile.TemporaryDirectory() as tmp:
