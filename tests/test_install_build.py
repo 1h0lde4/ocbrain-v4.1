@@ -197,6 +197,15 @@ def test_debian_copyright_references_debian_common_license_when_text_is_not_embe
     assert "/usr/share/common-licenses/Apache-2.0" in text
 
 
+def test_macos_installer_uses_the_versioned_release_cask_not_an_unpublished_tap():
+    root = BUILDER_PATH.parents[1]
+    installer = (root / "install.sh").read_text(encoding="utf-8")
+    assert 'brew install --cask "$cask_url"' in installer
+    assert 'releases/download/v${INSTALLER_VERSION}/ocbrain.rb' in installer
+    assert 'brew tap "1h0lde4/ocbrain-v4.1"' not in installer
+    assert 'ocbrain-start</string>' in installer
+
+
 def test_active_install_and_project_urls_use_the_current_repository():
     root = BUILDER_PATH.parents[1]
     canonical = "1h0lde4/ocbrain-v4.1"
