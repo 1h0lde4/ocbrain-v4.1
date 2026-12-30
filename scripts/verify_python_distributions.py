@@ -95,7 +95,10 @@ def verify_sdist(path: Path) -> None:
             for name in names:
                 check_member_path(name, path.name)
 
-            pkg_info = [member for member in members if member.name.endswith("/PKG-INFO")]
+            pkg_info = [
+                member for member in members
+                if PurePosixPath(member.name).name == "PKG-INFO"
+            ]
             if len(pkg_info) != 1:
                 fail(f"{path.name} must contain exactly one root PKG-INFO")
             raw_pkg_info = archive.extractfile(pkg_info[0])
@@ -103,15 +106,20 @@ def verify_sdist(path: Path) -> None:
                 fail(f"{path.name} PKG-INFO is unreadable")
             license_files = check_metadata(raw_pkg_info.read(), path.name)
 
-            root = pkg_info[0].name.rsplit("/", 1)[0]
-            required_source_files = (f"{root}/LICENSE", f"{root}/NOTICE", f"{root}/README.md", f"{root}/version.txt", f"{root}/main.py")
+            pkg_path = PurePosixPath(pkg_info[0].name)
+            root = "" if str(pkg_path.parent) == "." else str(pkg_path.parent)
+            prefix = f"{root}/" if root else ""
+            required_source_files = tuple(
+                f"{prefix}{name}"
+                for name in ("LICENSE", "NOTICE", "README.md", "version.txt", "main.py")
+            )
             for required_file in required_source_files:
                 matching = [member for member in members if member.name == required_file]
                 if len(matching) != 1 or not matching[0].isfile():
                     fail(f"{path.name} must contain exactly one regular file {required_file}")
 
             for license_file in license_files:
-                expected = f"{root}/{license_file}"
+                expected = f"{prefix}{license_file}"
                 matches = [member for member in members if member.name == expected]
                 if len(matches) != 1:
                     fail(f"{path.name} must contain exactly one {expected}")
