@@ -507,7 +507,11 @@ step_sentence_transformers() {
 
 # ── Project editable install ──────────────────────────────────────────────────
 step_project() {
-    if [[ ! -s version.txt ]]; then
+    local project_version=""
+    if [[ -f version.txt ]]; then
+        project_version="$(<version.txt)"
+    fi
+    if [[ ! "$project_version" =~ [^[:space:]] ]]; then
         die "version.txt is missing or empty; refusing to invent a project version"
         return 1
     fi
