@@ -157,3 +157,32 @@ The repository Rulesets API returned an empty list during this pass. The main-br
 
 **Disposition:** PARTIAL / OPEN. No third-party item is declared cleared solely from this register. No files were removed or altered on the basis of opaque contents, no license was granted on behalf of third parties, and no release or tag was created.
 
+
+
+## 9. Follow-up evidence — Debian metadata, platform inventories, and signature state
+
+This section records follow-up source and GitHub API observations at PR head `e2916a0706ee02d228601f30ed702c714c0af4dd`. It supplements, and does not overwrite, the historical commit snapshots described above.
+
+### Native-package legal-document staging
+
+The earlier package-generator review identified that the Debian staging tree copied `LICENSE` and `NOTICE` but did not generate the required package copyright-information file. The builder now writes `/usr/share/doc/ocbrain/copyright`, identifies upstream source/contact, states the project-only copyright scope, points to the Apache-2.0 text at `/usr/share/common-licenses/Apache-2.0`, and explicitly preserves third-party license boundaries. The Debian package staging also requires and copies `third-party-licenses-linux.json`.
+
+The Debian packaging rule is described in [Debian Policy §12.5](https://www.debian.org/doc/debian-policy/ch-docs.html#copyright-information): packages are accompanied by copyright and license information at `/usr/share/doc/PACKAGE/copyright`; the Apache-2.0 license text is available through the common-licenses path. This repository check confirms the generated staging contents through a mocked-builder unit test; it is **not** a linted or installed `.deb` inspection and is not a formal Debian Policy compliance verdict.
+
+The release workflow now generates each desktop build-environment license inventory before the native packaging step that consumes it. The Linux inventory is required by the Debian package staging, is referenced as a source by the generated RPM spec, and is included and checksummed by the generated Arch PKGBUILD. The Windows NSIS script now includes the Windows inventory in the installed files and removes it on uninstall. The macOS package staging includes the macOS inventory under `/usr/share/doc/ocbrain`. Tests assert those generated file references and the workflow order.
+
+The inventory is a build-environment report from the Python packaging environment. It is not proof that every component actually embedded in a PyInstaller binary is represented, not a file-level license map, and not an automated compatibility verdict. The current workflow does not reject unknown or incompatible license identifiers as a policy gate. The Android Termux/APK path still has no Android-target SBOM/license inventory; it remains an open release obligation.
+
+The changes are source- and test-level evidence only. The official release workflow has not been run to build and inspect actual `.deb`, `.rpm`, Arch packages, NSIS installers, or macOS `.pkg` artifacts. The unit tests mock `dpkg-deb`/platform packagers or inspect generated recipes/scripts; they do not verify the contents of real native package archives. The previously inspected Python wheel/sdist artifacts are from the earlier CI snapshot identified in §5, not this native-packaging follow-up.
+
+### Commit and tag signature observations
+
+At PR head `e2916a0706ee02d228601f30ed702c714c0af4dd`, the paginated GitHub pull-request commits endpoint returned 130 commit objects. GitHub reported `verification.verified=false` and `verification.reason=unsigned` for all 130. The API commit-author and committer login fields were `1h0lde4` for all 130 records, with Git author name `N4Z`. These are repository metadata observations; they do not independently prove human authorship, deny authorship, or establish that a commit is inauthentic. They establish only that these PR commits have no GitHub-verified commit signature.
+
+For comparison, the then-current base commit `82530971680b66d2d7387c264de2dae5c797d056` was reported by GitHub as a valid signed commit (`verified=true`, `reason=valid`). The historical lightweight tag `v1.0.0` points to commit `0efa222d8b2acffb7bdc80b261e7fbc602b926f8`, which GitHub also reports as a valid signed commit. The annotated tag object for `v4.2.0-k4.2-cognitive-frontend` (`2ae7f07aa286ae89428783a6b3ba254840efe44c`) is unsigned, and its target commit `242931c8f66daff248335a5916386766a7112709` is also reported unsigned. A signed commit and a signed annotated tag are distinct attestations.
+
+At the time of this query, the Git refs endpoint returned only `v1.0.0` and `v4.2.0-k4.2-cognitive-frontend`; the Releases endpoint returned an empty list; and the repository Rulesets endpoint returned an empty list. The connected integration received HTTP 403 when querying `main` branch protection, so branch-protection configuration could not be verified. An empty Rulesets response does not prove that no other repository or organization control exists.
+
+The release workflow checks that an official dispatch is from `refs/heads/main`, binds build and release publication to `github.sha`, refuses to reuse a version tag pointing at a different commit, uses a non-forced push when creating a missing tag, and reads back the tag ref. That is useful source-to-tag consistency logic, but it does not itself create a signed annotated tag or prevent an authorized actor from deleting and later recreating a tag. Repository-level immutable-tag protection and enforceable signing policy remain unresolved.
+
+**Supplemental disposition:** PARTIAL / OPEN. No release was dispatched, no new tag or GitHub Release was created, and the PR remains a draft. This supplemental section does not declare the project or any third-party component legally cleared.
