@@ -106,6 +106,7 @@ include = ["core*", "modules*", "learning*", "interface*", "install*"]
 
 [tool.setuptools.package-data]
 "*" = ["*.toml", "*.html", "*.css", "*.js", "*.png", "*.ico", "*.json"]
+"core" = ["defaults/config/*.toml", "defaults/config/*.yaml"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
