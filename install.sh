@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # install.sh — OCBrain one-liner installer
-# Usage: curl -fsSL https://raw.githubusercontent.com/1h0lde4/OCBrain/main/install.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/main/install.sh | bash
 #
 # Supports: Debian/Ubuntu (apt), Fedora/RHEL (dnf),
 #           Arch Linux (AUR), macOS (Homebrew), any OS (pip)
 
 set -euo pipefail
 
-GITHUB_REPO="1h0lde4/OCBrain"
+GITHUB_REPO="1h0lde4/ocbrain-v4.1"
 GITHUB_RAW="https://raw.githubusercontent.com/${GITHUB_REPO}/main"
 GITHUB_API="https://api.github.com/repos/${GITHUB_REPO}/releases/latest"
 APT_REPO="https://1h0ld4r.github.io/ocbrain/apt"
