@@ -111,7 +111,49 @@ Type=Application
 Categories=Utility;
 """)
 
-    copy_license_documents(pkg_dir / "usr/share/doc/ocbrain")
+    docs_dir = pkg_dir / "usr/share/doc/ocbrain"
+    copy_license_documents(docs_dir)
+
+    # Debian Policy 12.5 expects copyright and license information at the
+    # exact path /usr/share/doc/ocbrain/copyright. Keep this human-readable:
+    # the PyInstaller executable may include separately licensed components,
+    # so a blanket DEP5 Files: * Apache-2.0 claim would be too broad.
+    (docs_dir / "copyright").write_text(
+        """OCBrain — Debian package copyright and license information
+
+Upstream source: https://github.com/1h0lde4/ocbrain-v4.1
+Upstream contact: Moncif <hello@ocbrain.io>
+
+Project copyright:
+See /usr/share/doc/ocbrain/NOTICE for the project copyright attribution and
+its scope. The attribution applies only to original OCBrain project materials
+for which the relevant rights-holder is entitled to license them.
+
+Project license:
+Those original OCBrain materials are licensed under the Apache License,
+Version 2.0. The full license text is available in
+/usr/share/common-licenses/Apache-2.0 and in
+/usr/share/doc/ocbrain/LICENSE.
+
+Third-party materials:
+Third-party software, dependencies, assets, models, datasets, and other
+separately licensed materials are not relicensed by the project Apache
+license. They retain their own applicable copyright and license terms.
+The official Linux release workflow includes
+third-party-licenses-linux.json in this directory when that report is
+generated. It inventories license and notice information reported for the
+build environment; it is not a file-level determination of which components
+PyInstaller embeds or proof that every embedded item has been cleared.
+""",
+        encoding="utf-8",
+    )
+
+    # Include the release workflow's third-party license inventory when it
+    # has been generated before this Debian package is built.
+    license_report = DIST / "third-party-licenses-linux.json"
+    if license_report.is_file():
+        shutil.copy2(license_report, docs_dir / license_report.name)
+
     subprocess.run(["dpkg-deb", "--build", str(pkg_dir)], check=True)
     print(f"[build] .deb built: {pkg_dir}.deb")
 
