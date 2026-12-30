@@ -149,11 +149,11 @@ install_macos() {
         info "Installing Homebrew..."
         /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
     fi
-    if brew tap "1h0lde4/ocbrain-v4.1" 2>/dev/null && \
-       brew install --cask ocbrain 2>/dev/null; then
-        ok "Installed via Homebrew"
+    local cask_url="https://github.com/${GITHUB_REPO}/releases/download/v${INSTALLER_VERSION}/ocbrain.rb"
+    if brew install --cask "$cask_url" 2>/dev/null; then
+        ok "Installed via the versioned Homebrew Cask"
     else
-        warn "Homebrew tap not ready — falling back to pip"
+        warn "Versioned Homebrew Cask is not published — falling back to pip"
         install_pip
     fi
     # LaunchAgent autostart (generated locally, never fetched from a remote URL).
