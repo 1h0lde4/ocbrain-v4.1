@@ -79,6 +79,7 @@ def test_debian_package_uses_usr_bin_and_usr_lib_for_managed_files(build_tree, m
 
     package = dist / "ocbrain_9.8.7_amd64"
     assert (package / "usr/bin/ocbrain").is_file()
+    assert (package / "usr/bin/ocbrain-start").is_file()
     assert (package / "usr/lib/systemd/user/ocbrain.service").is_file()
     assert not (package / "usr/local").exists()
     service = (package / "usr/lib/systemd/user/ocbrain.service").read_text()
@@ -174,6 +175,16 @@ def test_requirements_cover_all_project_core_dependencies():
         if line.strip() and not line.lstrip().startswith("#")
     }
     assert declared <= installed, f"requirements.txt omits project core dependencies: {sorted(declared - installed)}"
+
+
+def test_service_console_script_is_a_synchronous_entrypoint():
+    root = BUILDER_PATH.parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    assert project["project"]["scripts"]["ocbrain"] == "interface.cli:cli"
+    assert project["project"]["scripts"]["ocbrain-start"] == "main:cli_start"
+    main_source = (root / "main.py").read_text(encoding="utf-8")
+    assert "def cli_start() -> None:" in main_source
+    assert "asyncio.run(main())" in main_source
 
 
 def test_builder_has_one_executable_entry_point():
