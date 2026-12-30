@@ -42,6 +42,24 @@ def copy_license_documents(destination):
         shutil.copy2(source, destination / filename)
 
 
+def require_build_environment_license_report(platform):
+    """Return the platform license inventory or fail before packaging."""
+    report = DIST / f"third-party-licenses-{platform}.json"
+    if not report.is_file():
+        raise FileNotFoundError(
+            f"Required {platform} build-environment license report is missing: {report}"
+        )
+    return report
+
+
+def copy_build_environment_license_report(platform, destination):
+    """Install the platform build-environment license inventory in a package."""
+    source = require_build_environment_license_report(platform)
+    destination = Path(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination / source.name)
+
+
 def clean(target="all"):
     if target == "all":
         if DIST.exists():
@@ -148,11 +166,8 @@ PyInstaller embeds or proof that every embedded item has been cleared.
         encoding="utf-8",
     )
 
-    # Include the release workflow's third-party license inventory when it
-    # has been generated before this Debian package is built.
-    license_report = DIST / "third-party-licenses-linux.json"
-    if license_report.is_file():
-        shutil.copy2(license_report, docs_dir / license_report.name)
+    # The release workflow generates this inventory before package assembly.
+    copy_build_environment_license_report("linux", docs_dir)
 
     subprocess.run(["dpkg-deb", "--build", str(pkg_dir)], check=True)
     print(f"[build] .deb built: {pkg_dir}.deb")
@@ -175,6 +190,7 @@ URL:     https://github.com/1h0lde4/ocbrain-v4.1
 Source0: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-linux-amd64
 Source1: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/LICENSE
 Source2: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/NOTICE
+Source3: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/third-party-licenses-linux.json
 
 %description
 OCBrain is a local self-learning AI assistant.
@@ -183,11 +199,13 @@ OCBrain is a local self-learning AI assistant.
 install -D -m 755 %{{SOURCE0}} %{{buildroot}}%{{_bindir}}/ocbrain
 install -D -m 644 %{{SOURCE1}} %{{buildroot}}/usr/share/licenses/ocbrain/LICENSE
 install -D -m 644 %{{SOURCE2}} %{{buildroot}}/usr/share/licenses/ocbrain/NOTICE
+install -D -m 644 %{{SOURCE3}} %{{buildroot}}/usr/share/doc/ocbrain/third-party-licenses-linux.json
 
 %files
 %{{_bindir}}/ocbrain
 %license /usr/share/licenses/ocbrain/LICENSE
 %license /usr/share/licenses/ocbrain/NOTICE
+/usr/share/doc/ocbrain/third-party-licenses-linux.json
 
 %changelog
 * {changelog_date} Moncif <hello@ocbrain.io> - {VERSION}-1
@@ -206,7 +224,8 @@ def build_pkgbuild():
     binary_path = DIST / "ocbrain"
     license_path = ROOT / "LICENSE"
     notice_path = ROOT / "NOTICE"
-    for source_path in (binary_path, license_path, notice_path):
+    license_report_path = require_build_environment_license_report("linux")
+    for source_path in (binary_path, license_path, notice_path, license_report_path):
         if not source_path.is_file():
             raise FileNotFoundError(
                 f"Cannot generate verified PKGBUILD; required source is missing: {source_path}"
@@ -215,6 +234,7 @@ def build_pkgbuild():
     binary_sha256 = hashlib.sha256(binary_path.read_bytes()).hexdigest()
     license_sha256 = hashlib.sha256(license_path.read_bytes()).hexdigest()
     notice_sha256 = hashlib.sha256(notice_path.read_bytes()).hexdigest()
+    license_report_sha256 = hashlib.sha256(license_report_path.read_bytes()).hexdigest()
 
     pb.write_text(f"""# Maintainer: Moncif <hello@ocbrain.io>
 pkgname=ocbrain
@@ -229,13 +249,15 @@ source=(
   "ocbrain-linux-amd64::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-linux-amd64"
   "LICENSE::https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/LICENSE"
   "NOTICE::https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/NOTICE"
+  "third-party-licenses-linux.json::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/third-party-licenses-linux.json"
 )
-sha256sums=('{binary_sha256}' '{license_sha256}' '{notice_sha256}')
+sha256sums=('{binary_sha256}' '{license_sha256}' '{notice_sha256}' '{license_report_sha256}')
 
 package() {{
   install -Dm755 "$srcdir/ocbrain-linux-amd64" "$pkgdir/usr/bin/ocbrain"
   install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/ocbrain/LICENSE"
   install -Dm644 "$srcdir/NOTICE" "$pkgdir/usr/share/licenses/ocbrain/NOTICE"
+  install -Dm644 "$srcdir/third-party-licenses-linux.json" "$pkgdir/usr/share/doc/ocbrain/third-party-licenses-linux.json"
 }}
 """)
     print(f"[build] PKGBUILD written: {pb}")
@@ -244,6 +266,7 @@ def build_nsis():
     """Generate NSIS installer script for Windows."""
     print("[build] Generating NSIS script for Windows...")
     copy_license_documents(DIST)
+    require_build_environment_license_report("windows")
     nsi = DIST / "ocbrain_installer.nsi"
     nsi.write_text(f"""!define APP_NAME "OCBrain"
 !define APP_VERSION "{VERSION}"
@@ -259,6 +282,7 @@ Section "Install"
   File "ocbrain.exe"
   File "LICENSE"
   File "NOTICE"
+  File "third-party-licenses-windows.json"
   CreateShortCut "$DESKTOP\\OCBrain.lnk" "$INSTDIR\\ocbrain.exe"
   WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "OCBrain" "$INSTDIR\\ocbrain.exe"
   WriteUninstaller "$INSTDIR\\uninstall.exe"
@@ -268,6 +292,7 @@ Section "Uninstall"
   Delete "$INSTDIR\\ocbrain.exe"
   Delete "$INSTDIR\\LICENSE"
   Delete "$INSTDIR\\NOTICE"
+  Delete "$INSTDIR\\third-party-licenses-windows.json"
   Delete "$DESKTOP\\OCBrain.lnk"
   DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "OCBrain"
   RMDir "$INSTDIR"
@@ -298,7 +323,9 @@ def build_macos_pkg():
 </plist>
 """)
     print("[build] macOS LaunchAgent plist written.")
-    copy_license_documents(pkg_dir / "usr/share/doc/ocbrain")
+    docs_dir = pkg_dir / "usr/share/doc/ocbrain"
+    copy_license_documents(docs_dir)
+    copy_build_environment_license_report("macos", docs_dir)
 
     # Also build usr/local/bin structure for the binary if it was already built
     bin_dir = pkg_dir / "usr" / "local" / "bin"
