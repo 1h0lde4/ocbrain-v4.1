@@ -26,7 +26,7 @@ import logging
 from contextlib import closing
 from typing import Any, Dict, List, Optional
 
-from core.runtime.paths import DATA_DIR
+from core.runtime.paths import MEMORY_DIR
 
 logger = logging.getLogger("ocbrain.memory.graph")
 
@@ -58,7 +58,7 @@ class GraphEngine:
         file lock with a 10-second busy timeout.
     """
 
-    def __init__(self, db_path: str = str(DATA_DIR / "memory" / "graph.db" )) -> None:
+    def __init__(self, db_path: str = str(MEMORY_DIR / "graph.db" )) -> None:
         self.db_path = db_path
         # Guard: os.path.dirname("bare_name.db") == "" → os.makedirs("") raises
         db_dir = os.path.dirname(self.db_path)
