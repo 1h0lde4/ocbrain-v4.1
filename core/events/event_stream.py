@@ -37,7 +37,7 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 
-from core.runtime.paths import DATA_DIR
+from core.runtime.paths import STATE_DIR
 
 from core.events.fencing import (
     CLAIMS_TABLE,
@@ -202,7 +202,7 @@ class SQLiteEventStore(EventStore):
     All writes are through a single connection to maintain sequence ordering.
     """
 
-    def __init__(self, db_path: str = str(DATA_DIR / "events" / "stream.db"), *,
+    def __init__(self, db_path: str = str(STATE_DIR / "events" / "stream.db"), *,
                  clock: Callable[[], float] = time.time,
                  busy_timeout_s: float = 5.0) -> None:
         self._db_path = db_path
