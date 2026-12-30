@@ -1104,7 +1104,9 @@ class DockerBackend(SandboxBackend):
                 "--network", acq.network_name,
                 "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                 "--memory", "32m", "--pids-limit", "16",
-                "--label", f"{LABEL_SANDBOX}={LABEL_SANDBOX_VALUE}",
+                # "true" is what every sandbox CONTAINER carries (networks carry
+                # LABEL_SANDBOX_VALUE), so leak checks and cleanup see the canary.
+                "--label", f"{LABEL_SANDBOX}=true",
                 "--label", f"ocbrain.container_name={acq.canary_name}",
                 "--label", f"{_CONTAINER_OWNER_LABEL}={self._owner_id}",
                 "--entrypoint", "",
@@ -1179,17 +1181,17 @@ class DockerBackend(SandboxBackend):
 
     async def _release_acquisition(self, acq: _NetworkAcquisition, *, container_name: str) -> None:
         """Give back what ``create()`` took, in the order of spec section 10's
-        teardown: network removed and confirmed, THEN the slot released. If the
-        removal cannot be confirmed there is no handle to retain, so the
-        network is recorded as stranded and the slot stays held until a later
-        pass removes it."""
+        teardown: canary and network removed and confirmed, THEN the slot
+        released. If either removal cannot be confirmed there is no handle to
+        retain, so both are recorded as stranded and the slot stays held until a
+        later pass removes them."""
         gone = True
         if acq.canary_name is not None:
-            # Before the network: an attached container blocks its removal. If
-            # this cannot be confirmed, so cannot the network's removal.
-            await self._remove_container(acq.canary_name)
+            # Before the network: a running, attached container blocks its
+            # removal. An exited one does not, so this is confirmed on its own.
+            gone = await self._remove_container(acq.canary_name)
         if acq.network_attempted:
-            gone = await self._remove_network_confirmed(acq.handle_id)
+            gone = await self._remove_network_confirmed(acq.handle_id) and gone
         if gone:
             if acq.slot is not None and acq.limiter is not None:
                 acq.limiter.release(acq.slot)

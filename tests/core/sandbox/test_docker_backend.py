@@ -2843,6 +2843,7 @@ class _FakeDaemon:
         self.inspect_mutator = None  # callable(element) applied to `network inspect` output only
         self.after_name_listing = None  # callable() run once after a bare `network ls --format {{.Name}}`
         self.canary_image_present = True
+        self.refuse_canary_rm = False
         self.canary_exit = 0
         self.canary_output = "ocbrain-canary positive=0 negative=1\n"
         self.on_canary = None  # callable(argv) run while the canary "runs"
@@ -3032,7 +3033,8 @@ class _FakeDaemon:
         name = next((n for n, rec in self.networks.items() if target in (n, rec["Id"])), None)
         if name is None:
             return _FakeProc(1, "", f"Error response from daemon: network {target} not found")
-        if any(c["network"] == name for c in self.containers.values()):
+        # An exited container does not keep a network busy on a real daemon.
+        if any(c["network"] == name and c.get("running", True) for c in self.containers.values()):
             return _FakeProc(1, "", f"Error response from daemon: error while removing network: network {name} has active endpoints")
         del self.networks[name]
         return _FakeProc(out=target + "\n")
@@ -3074,9 +3076,11 @@ class _FakeDaemon:
         labels = dict(a[i + 1].partition("=")[::2] for i, x in enumerate(a) if x == "--label")
         if network not in self.networks:
             return _FakeProc(125, "", f"Error response from daemon: network {network} not found")
-        self.add_container(name, labels, network)
+        cid = self.add_container(name, labels, network)
         if self.on_canary is not None:
             self.on_canary(a)
+        if cid in self.containers:
+            self.containers[cid]["running"] = False  # a foreground run returns once it has exited
         return _FakeProc(self.canary_exit, self.canary_output)
 
     def _ps(self, a: list[str]) -> _FakeProc:
@@ -3089,6 +3093,8 @@ class _FakeDaemon:
         cid = next((i for i, rec in self.containers.items() if target in (i, rec["name"])), None)
         if cid is None:
             return _FakeProc(1, "", f"Error: No such container: {target}")
+        if self.refuse_canary_rm and self.containers[cid]["name"].startswith("ocbrain-sbxcanary-"):
+            return _FakeProc(1, "", "Error response from daemon: simulated: removal refused")
         del self.containers[cid]
         return _FakeProc(out=target + "\n")
 
@@ -3111,6 +3117,7 @@ def stub_proxies(monkeypatch):
 
         def start(self, port=0):
             self.running = True
+            self.requested_port = port
             return 43128
 
         def stop(self):

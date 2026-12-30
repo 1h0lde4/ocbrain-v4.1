@@ -48,7 +48,10 @@ def test_the_canary_image_is_pinned_by_digest_and_ci_provisions_the_same_one() -
     ("exit_code", "stdout", "accepted", "expected"),
     [
         (0, _GOOD, False, None),
-        (0, "noise\nocbrain-canary positive=0 negative=124\n", False, None),
+        (0, "noise\nocbrain-canary positive=0 negative=1\n", False, None),
+        # killed by the outer timeout while still running: it did not fail to connect
+        (0, "ocbrain-canary positive=0 negative=124\n", False, "could not run"),
+        (0, "ocbrain-canary positive=0 negative=143\n", False, "could not run"),
         (0, "ocbrain-canary positive=1 negative=1\n", False, "positive control failed"),
         (0, "ocbrain-canary positive=0 negative=0\n", False, "not enforced"),
         (0, _GOOD, True, "not enforced"),  # the listener saw it even though nc failed
@@ -105,6 +108,8 @@ async def test_a_networked_create_runs_the_canary_after_the_proxy_and_before_the
     handle = await backend.create(_b11_request(tmp_path))
     argv = seen["argv"]
     assert seen["proxy_running"] is True and seen["workload"] is False
+    assert stub_proxies[0].requested_port == SANDBOX_PROXY_PORT
+    assert "ocbrain.sandbox=true" in argv  # the label every sandbox container carries
     assert argv[argv.index("--pull") + 1] == "never"
     for flag, value in (("--cap-drop", "ALL"), ("--security-opt", "no-new-privileges"), ("--entrypoint", "")):
         assert argv[argv.index(flag) + 1] == value
@@ -158,6 +163,28 @@ async def test_tc07_a_listener_reached_from_the_canary_refuses_whatever_the_cana
     backend = _fake_backend(tmp_path)
     with pytest.raises(docker_backend.DockerBackendEnforcementError, match="not enforced"):
         await backend.create(_b11_request(tmp_path))
+    _assert_baseline(fake, backend, stub_proxies)
+
+
+@pytest.mark.parametrize("output", [_GOOD, "ocbrain-canary positive=0 negative=0\n"])
+@pytest.mark.asyncio
+async def test_a_canary_that_cannot_be_removed_holds_the_slot_and_is_retried(
+    fake, stub_proxies, tmp_path, output: str
+) -> None:
+    fake.canary_output = output
+    fake.refuse_canary_rm = True
+    backend = _fake_backend(tmp_path, probe=2)
+    with pytest.raises(docker_backend.DockerBackendError):
+        await backend.create(_b11_request(tmp_path))
+    assert [n for n in fake.container_names() if n.startswith("ocbrain-sbxcanary-")], "premise: it is still there"
+    assert len(backend._stranded) == 1, "an unconfirmed removal must be recorded, not forgotten"
+    assert backend._limiter is not None and backend._limiter.in_use == 1, "its slot must stay held"
+    fake.refuse_canary_rm = False
+    fake.canary_output = _GOOD
+    handle = await backend.create(_b11_request(tmp_path, "next"))
+    assert backend._stranded == {} and backend._limiter.in_use == 1
+    assert not [n for n in fake.container_names() if n.startswith("ocbrain-sbxcanary-")]
+    await backend.destroy(handle)
     _assert_baseline(fake, backend, stub_proxies)
 
 

@@ -1931,7 +1931,7 @@ One consequence follows from the pass being unconditional: on a Docker host with
 
 ## 26. B12: fixed proxy port, canary and fail-closed `create()` (2026-12-25)
 
-Branch `sandbox-network-isolation/b12-canary` (from `b11-lifecycle`), PR #160, base `sandbox-network-isolation/b01-base`. Code at `0e96fc4`. Not merged.
+Branch `sandbox-network-isolation/b12-canary` (from `b11-lifecycle`), PR #160, base `sandbox-network-isolation/b01-base`. Code at `0e96fc4`, with the review fixes of 26.5 after it. Not merged.
 
 ### 26.1 Owner decision
 
@@ -1962,4 +1962,15 @@ The VM canary was built from the host's busybox 1.36.1, not the pinned image; th
 
 With the rules installed, TC-01, TC-02 and both TC-04 cases pass, so their strict markers report XPASS and the `tests` job is red. Removing them is B13's scope (spec section 16) and was not part of the decision in 26.1. **For the owner.** Until B13 records its evidence, DEBT-039 and DEBT-040 stay open in `KNOWN_ISSUES.md`.
 
-Not done: an independent review of the B12 diff.
+The evidence in 26.3 was collected before the review of 26.5.
+
+### 26.5 Review of the B12 diff and fixes (2026-12-30)
+
+A second agent, without the author's notes, reviewed `a246192..8104679` (code, CI and tests), with no Docker daemon. It found no way for the pinned image to get a sandbox accepted that should be refused. Its four findings, all addressed:
+
+1. A canary container that could not be removed was forgotten when the network removal then succeeded: the slot was released and nothing was logged. It is now recorded as stranded and the slot stays held until a later pass removes it. The fake daemon hid this by letting an exited canary keep its network busy; it no longer does. That a real daemon removes a network whose only container has exited was not checked here.
+2. The canary carried `ocbrain.sandbox=1`, the value of the networks. It now carries `ocbrain.sandbox=true`, as sandbox containers do.
+3. The verdict accepted any exit status of the negative probe except 0, 126 and 127, including 124 and 143, where `nc` was killed while still running. Only 1, a failed connect, now counts.
+4. Nothing failed if the proxy lost its fixed port or a stranded canary was not retried. Tests now cover both; each was checked by breaking the code.
+
+Residual, from the design in spec section 7.3: the negative probe shows that one ephemeral host port is unreachable, not that the DROP rule is installed. A host with its own default-deny INPUT that also allows 3128 would pass without the DROP rule, and whatever else that host allows would be reachable from the sandbox. **For the owner.**

@@ -251,8 +251,10 @@ def canary_problem(*, exit_code: int, stdout: str, negative_accepted: bool) -> s
         )
     if negative == 0 or negative_accepted:
         return "not enforced: a host listener that is not the proxy was reachable from the sandbox network"
-    if negative in (126, 127):
-        return f"the negative probe could not run (exit {negative})"
+    if negative != 1:
+        # nc exits 1 when it could not connect. Any other code (not found, or killed
+        # by the outer timeout while still running) shows nothing about the rules.
+        return f"the negative probe could not run to a failed connect (exit {negative})"
     return None
 _BRIDGE_HEX_CHARS: Final[int] = 8
 
