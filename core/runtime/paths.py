@@ -35,10 +35,17 @@ DATA_DIR = RUNTIME_ROOT / "data"
 CONFIG_DIR = RUNTIME_ROOT / "config"
 MODULES_DIR = RUNTIME_ROOT / "modules"
 SOURCE_MODULES_DIR = RESOURCE_ROOT / "modules"
+_RESOURCE_CONFIG_DIR = RESOURCE_ROOT / "config"
+_PACKAGED_DEFAULT_CONFIG_DIR = Path(__file__).resolve().parent.parent / "defaults" / "config"
+_REQUIRED_CONFIG_FILES = {
+    "models.toml", "settings.toml", "settings.yaml",
+    "sources.toml", "user_prefs.yaml",
+}
 DEFAULT_CONFIG_DIR = (
-    RESOURCE_ROOT / "config"
-    if (RESOURCE_ROOT / "config").is_dir()
-    else Path(__file__).resolve().parent.parent / "defaults" / "config"
+    _RESOURCE_CONFIG_DIR
+    if _RESOURCE_CONFIG_DIR.is_dir()
+    and _REQUIRED_CONFIG_FILES <= {path.name for path in _RESOURCE_CONFIG_DIR.iterdir()}
+    else _PACKAGED_DEFAULT_CONFIG_DIR
 )
 
 
@@ -49,6 +56,8 @@ def _copy_default_config() -> None:
         raise FileNotFoundError(
             f"Packaged OCBrain default configuration is missing: {DEFAULT_CONFIG_DIR}"
         )
+    if CONFIG_DIR.is_symlink():
+        raise RuntimeError(f"Refusing to use configuration directory symlink: {CONFIG_DIR}")
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     for source in sorted(DEFAULT_CONFIG_DIR.iterdir()):
         if source.suffix not in {".toml", ".yaml", ".yml"} or not source.is_file():
@@ -81,8 +90,16 @@ def _sync_module_sources() -> None:
             if source.is_symlink() or not source.is_file():
                 raise RuntimeError(f"Refusing to stage symlinked module source: {source}")
             relative = source.relative_to(SOURCE_MODULES_DIR)
-            target = MODULES_DIR / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
+            root = MODULES_DIR.resolve()
+            target = root
+            for part in relative.parts[:-1]:
+                target = target / part
+                if target.is_symlink():
+                    raise RuntimeError(f"Refusing to traverse module source symlink: {target}")
+                target.mkdir(parents=False, exist_ok=True)
+                if not target.resolve().is_relative_to(root):
+                    raise RuntimeError(f"Module source target escapes persistent root: {target}")
+            target = target / relative.name
             if target.is_symlink():
                 raise RuntimeError(f"Refusing to overwrite module source symlink: {target}")
             if not target.exists() or source.read_bytes() != target.read_bytes():
