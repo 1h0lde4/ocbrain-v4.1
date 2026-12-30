@@ -242,10 +242,10 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
     assert "fail_on_unmatched_files: false" in release_job
 
     step_start = release_job.index("      - name: Verify required release assets")
-    run_start = release_job.index("        run: |\\n", step_start) + len("        run: |\\n")
-    run_end = release_job.index("\\n      - name: Create Release and Upload Assets", run_start)
+    run_start = release_job.index("        run: |\n", step_start) + len("        run: |\n")
+    run_end = release_job.index("\n      - name: Create Release and Upload Assets", run_start)
     raw_script = release_job[run_start:run_end].splitlines()
-    shell_script = "\\n".join(line[10:] if line.startswith("          ") else line for line in raw_script)
+    shell_script = "\n".join(line[10:] if line.startswith("          ") else line for line in raw_script)
 
     def run_preflight(case, omit=(), include_apk=False):
         case_root = tmp_path / case
