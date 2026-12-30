@@ -9,7 +9,7 @@
 
 This record preserves the licensing facts retrieved from the repository before any prospective license change. It deliberately separates repository evidence, declarant statements, and unresolved legal questions.
 
-It does not determine which license or copyright holder governed every historical copy, resolve rights in material created under an earlier project identity, or revoke or modify permissions previously granted to recipients.
+It does not determine which license or copyright holder governed every historical copy, or revoke or modify permissions previously granted to recipients. The former project identity records the project's original objective; it does not represent a separate predecessor rights-holder.
 
 ## 2. Retrieved repository history
 
