@@ -1693,8 +1693,7 @@ class TestAtomicFencing:
             assert len(marker_rows) == 1, f"round {round_no}: takeover marker missing"
             marker = marker_rows[0][0]
             late = _rows(
-                db, "SELECT COUNT(*) FROM events WHERE source = 'A' AND sequence > ?",
-                (marker,),
+                db, "SELECT COUNT(*) FROM events WHERE source = 'A' AND sequence > ?", marker
             )[0][0]
             assert late == 0, (
                 f"round {round_no}: the stale holder committed {late} event(s) after takeover"
