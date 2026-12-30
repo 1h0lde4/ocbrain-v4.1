@@ -234,8 +234,18 @@ PR CI run [52776645768](https://github.com/1h0lde4/ocbrain-v4.1/actions/runs/527
 
 ### Latest PR-head verification
 
-At PR head `dd3459c45e214e15fa92b7c6f4dcc0c0dcb5ed00`, the pull-request commits endpoint returned 138 commit records; all 138 reported `verification.verified=false` and `reason=unsigned`. The GitHub author and committer logins were `1h0lde4` for the listed commits and the Git author name was `N4Z`. This is a signature-status observation only and is not evidence of inauthenticity.
+At PR head `fe496dc51f95580d4fb0f554bb2832af1e70c62b`, the pull-request commits endpoint returned 143 commit records; all 143 reported `verification.verified=false` and `reason=unsigned`. The GitHub author and committer logins were `1h0lde4` for these records and the Git author name was `N4Z`. This is a signature-status observation only and is not evidence of inauthenticity.
 
-PR CI run [52778836655](https://github.com/1h0lde4/ocbrain-v4.1/actions/runs/52778836655) targets that exact head. Distribution build, token ACL, and drift/ownership checks had passed. Windows workflow-claim and the Python 3.11 and 3.12 matrix jobs were still running at the time of this record. This PR workflow does not execute the separate native-platform inventory-generation command.
+PR CI run [52780787381](https://github.com/1h0lde4/ocbrain-v4.1/actions/runs/52780787381) targets that exact head. At the time of this entry, distribution build, token ACL, and drift/ownership had passed. Windows workflow-claim and Python 3.11/3.12 test jobs were still running. The PR workflow does not execute the release-only `pip-licenses` report generation or build a native Debian package.
 
-**Updated disposition:** OPEN. The latest `pip-licenses` invocation is source-reviewed against the exact 6.0.2 publishing source, but it has not yet been executed successfully by a fresh Linux/Windows/macOS packaging run. Android APK generation and target-specific licensing inventory remain unverified.
+### Debian copyright generator follow-up
+
+After reviewing current Debian Policy §12.5, the generator was tightened further. It now reads the `LicenseTexts` array from the `pip-licenses` JSON report and appends the reported verbatim license text(s), together with package name, version, and license identifier, to `/usr/share/doc/ocbrain/copyright`. An absent `LicenseTexts` value emitted as `UNKNOWN` is treated as missing, not as a license text. For a dependency with no captured text, the builder currently permits only the exact identifier `Apache-2.0` to reference `/usr/share/common-licenses/Apache-2.0`; other missing-text records fail the Debian build. The tests cover text inclusion, the sentinel/missing-text failure, and the Apache common-license reference.
+
+Debian Policy v4.7.4.1 §12.5 requires verbatim distribution license(s) in `/usr/share/doc/PACKAGE/copyright`; it explicitly permits Apache-2.0 to reference `/usr/share/common-licenses/Apache-2.0`. §12.5.1 says DEP-5 machine-readable format is optional. See [Debian Policy §12.5](https://www.debian.org/doc/debian-policy/ch-docs.html#copyright-information).
+
+Third-party NOTICE text is deliberately **not** appended from the current `pip-licenses 6.0.2` `NoticeText` field. The exact upstream formatter emits that field as singular and selects only the first value from a distribution's notice list; treating it as complete would be unsafe. The JSON sidecar remains included, but it is not proof of complete third-party NOTICE preservation. A separate exhaustive NOTICE-file collection is still required before claiming Apache NOTICE obligations are satisfied.
+
+The same limitation applies to native and non-Python components that may be bundled in the PyInstaller executable: the environment scanner does not establish a file-level inventory of all embedded components. The Debian package test mocks `dpkg-deb`; no real `.deb` has yet been built, installed, or inspected. This source/test change improves the copyright artifact but does not establish full Debian Policy compliance or legal clearance.
+
+**Updated disposition:** OPEN. The Debian builder is now fail-closed for missing scanned Python license texts, but third-party NOTICE completeness, non-Python/native payload provenance, actual native package validation, and a successful release-only scanner run remain outstanding.
