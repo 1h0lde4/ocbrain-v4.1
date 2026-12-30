@@ -567,21 +567,22 @@ def test_release_workflow_default_matches_project_version():
 def test_release_version_input_is_validated_as_data_before_shell_execution(tmp_path):
     root = BUILDER_PATH.parents[1]
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    version_steps = workflow.split("      - name: Write version file\\n")[1:]
+    version_steps = workflow.split("      - name: Write version file\n")[1:]
     assert len(version_steps) == 4
 
     scripts = []
     for section in version_steps:
-        step = section.split("\\n      - name:", 1)[0]
-        assert "RELEASE_VERSION: ${{ github.event.inputs.version }}" in step
-        assert 'echo "${{ github.event.inputs.version }}"' not in step
-        run_body = step.split("        run: |\\n", 1)[1].split("        shell: bash", 1)[0]
-        script = "\\n".join(
+        step = section.split("\n      - name:", 1)[0]
+        assert "RELEASE_VERSION: $" + "{{ github.event.inputs.version }}" in step
+        assert 'echo "$' + "{{ github.event.inputs.version }}" + '"' not in step
+        run_body = step.split("        run: |\n", 1)[1].split("        shell: bash", 1)[0]
+        script = "\n".join(
             line[10:] if line.startswith("          ") else line
             for line in run_body.splitlines()
         ).strip()
-        assert '[[ ! "$RELEASE_VERSION" =~ ^v[0-9]+\\\\.[0-9]+\\\\.[0-9]+$ ]]' in script
-        assert 'printf \'%s\\\\n\' "${RELEASE_VERSION#v}" > version.txt' in script
+        assert r'[[ ! "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]' in script
+        expected_printf = "printf '%s\n' " + '"' + "$" + "{RELEASE_VERSION#v}" + '" > version.txt'
+        assert expected_printf in script
         scripts.append(script)
 
     assert len(set(scripts)) == 1
@@ -613,7 +614,7 @@ def test_release_version_input_is_validated_as_data_before_shell_execution(tmp_p
         check=False,
     )
     assert valid.returncode == 0, valid.stderr
-    assert (valid_dir / "version.txt").read_text(encoding="utf-8") == "2.1.1\\n"
+    assert (valid_dir / "version.txt").read_text(encoding="utf-8") == "2.1.1\n"
 
 
 def test_all_release_build_jobs_checkout_the_dispatch_commit():
@@ -635,19 +636,19 @@ def test_all_release_build_jobs_checkout_the_dispatch_commit():
              if job_lines[index].startswith("      - name:")),
             len(job_lines),
         )
-        checkout_block = "\\n".join(job_lines[checkout:next_step])
-        assert "ref: ${{ github.sha }}" in checkout_block
+        checkout_block = "\n".join(job_lines[checkout:next_step])
+        assert "ref: $" + "{{ github.sha }}" in checkout_block
 
 
 def test_release_workflow_uses_least_privilege_token_permissions():
     root = BUILDER_PATH.parents[1]
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     header = workflow.split("jobs:", 1)[0]
-    assert "permissions:\\n  contents: read" in header
+    assert "permissions:\n  contents: read" in header
     assert "contents: write" not in header
 
-    release_job = workflow.split("  release:\\n", 1)[1]
-    assert "permissions:\\n      contents: write" in release_job
+    release_job = workflow.split("  release:\n", 1)[1]
+    assert "permissions:\n      contents: write" in release_job
 
 
 def test_release_workflow_generates_and_publishes_platform_audit_reports():
