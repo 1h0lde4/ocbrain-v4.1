@@ -25,7 +25,7 @@ These are structural observations, not proof that all code, documentation, or de
 
 ### PR commit attribution metadata
 
-The GitHub pull-request commits endpoint returned 109 commits for PR #163 across its two pages. All 109 records identify the GitHub author login `1h0lde4`; the commit author/committer display name is `N4Z`. This is repository metadata only. It does not independently establish the human origin of every line, the rights to AI-assisted output, the absence of copied/adapted material, or authority to relicense contributions. The repository NOTICE itself discloses AI development assistance and expressly preserves third-party/provider terms. Contributor and AI-output rights review therefore remains open; no independent contributor-rights instrument or CLA was established by this pass.
+At PR head `9fe7c3f2c2f2dd310beb2aa86337f96f5271e46b`, the GitHub pull-request commits endpoint returned 109 commit objects across its two pages. All 109 records identify the GitHub author login `1h0lde4`; the commit author/committer display name is `N4Z`. This is repository metadata only. It does not independently establish the human origin of every line, the rights to AI-assisted output, the absence of copied/adapted material, or authority to relicense contributions. The repository NOTICE itself discloses AI development assistance and expressly preserves third-party/provider terms. Contributor and AI-output rights review therefore remains open; no independent contributor-rights instrument or CLA was established by this pass.
 ### Legacy OpenClaw string-reference triage
 
 A keyword search of the default-branch snapshot (`main` at `82530971680b66d2d7387c264de2dae5c797d056`) returned seven paths containing `OpenClaw`: `core/brain_api.py`, `core/event_bus.py`, `install/build.py`, `config/settings.yaml`, `tests/test_system_ctrl.py`, `docs/Research/ocbrain-repo-restudy-2026-09-08.md`, and `docs/archive/research/OCBRAIN_EXTERNAL_REPO_STUDY.md`. Each of those seven paths was then fetched directly at PR head `9fe7c3f2c2f2dd310beb2aa86337f96f5271e46b`; none contained an `OpenClaw` string in that snapshot. The remaining references in the PR snapshot are in legal/history materials, where they describe the former `OpenClaw Brain` project identity, the intended separate-project API-integration objective, and the owner's declaration regarding the mistaken copyright line.
@@ -89,6 +89,19 @@ The release workflow's Android staging step copies `main.py`, `core`, `modules`,
 
 ## 6. Build-environment license reports: inventory, not clearance
 
+### GitHub Actions workflow dependencies
+
+The CI and release workflows use the following five external GitHub Actions. Each action reference is pinned to a full commit SHA, and the `LICENSE` file was fetched from that exact upstream revision:
+
+| Action reference | Pinned commit | Upstream `LICENSE` result | License blob SHA |
+|---|---|---|---|
+| `actions/checkout` | `3d3c42e5aac5ba805825da76410c181273ba90b1` | MIT | `a67dca8b4f65d6bd351f6b1e333ce2cd84d843a5` |
+| `actions/setup-python` | `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0` | MIT | `a426ef259d6c5d705e9c1405075c3b318093c65e` |
+| `actions/upload-artifact` | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | MIT | `a67dca8b4f65d6bd351f6b1e333ce2cd84d843a5` |
+| `actions/download-artifact` | `9000827ccba6bdab643e8b6fd33ac0654aef8333` | MIT | `a67dca8b4f65d6bd351f6b1e333ce2cd84d843a5` |
+| `softprops/action-gh-release` | `76df9a0d4636bcedaa4271df5a97749b18adabf5` | MIT | `2c072b8a8eab7b6d7bea78bfe4ccdeb1a9f5fa90` |
+
+These are workflow execution dependencies fetched by GitHub Actions, not vendored source in the repository or components observed inside the Python wheel/sdist. Their MIT notices remain their own; OCBrain's Apache notice does not relicense them. The action inventory is limited to the explicit `uses:` references in the two reviewed workflow files.
 The release workflow generates Linux, Windows, and macOS CycloneDX SBOMs, `pip-licenses` JSON reports, and `pip freeze --all` snapshots. The reports are required as nonempty release assets. The inspected workflow does not add a policy gate that rejects unknown license metadata or incompatible licenses; report generation alone is not compatibility review. No Android-target SBOM is generated. Actual native artifacts and their resolved reports remain uninspected because the official release workflow has not been run as a release.
 
 ## 7. Release reference and integrity observations
