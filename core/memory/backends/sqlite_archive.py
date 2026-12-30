@@ -25,9 +25,11 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 from core.memory.backends.base import ArchiveBackend
 from core.memory.knowledge_event import KnowledgeEvent
 
+from core.runtime.paths import DATA_DIR
+
 logger = logging.getLogger("ocbrain.memory.backends.sqlite_archive")
 
-DEFAULT_ARCHIVE_PATH = ".data/memory/archive.db"
+DEFAULT_ARCHIVE_PATH = str(DATA_DIR / "memory" / "archive.db" )
 
 
 class SQLiteArchiveBackend(ArchiveBackend):
