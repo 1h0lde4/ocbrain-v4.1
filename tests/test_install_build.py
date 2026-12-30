@@ -466,7 +466,7 @@ def test_release_tag_is_bound_to_the_exact_main_build_commit():
     assert 'RELEASE_REF: ${{ github.ref }}' in release_job
     assert 'RELEASE_SHA: ${{ github.sha }}' in release_job
     assert 'if [[ "$RELEASE_REF" != "refs/heads/main" ]]' in release_job
-    assert 'if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]' in release_job
+    assert 'if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]' in release_job
     assert 'git ls-remote "$REPOSITORY_URL" "${tag_ref}^{}"' in release_job
     assert 'existing_tag_commit" != "$RELEASE_SHA"' in release_job
     assert 'target_commitish: ${{ github.sha }}' in release_action
