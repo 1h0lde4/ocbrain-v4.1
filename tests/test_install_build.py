@@ -281,6 +281,10 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
     assert "apk_files=(release-dist/*.apk)" in release_job
     assert "No Android APK was produced" in release_job
     assert "fail_on_unmatched_files: false" in release_job
+    upload_files = release_job.split("          files: |", 1)[1].split("\n          draft:", 1)[0]
+    assert "release-dist/ocbrain-windows-amd64.exe" in upload_files
+    assert "release-dist/ocbrain-*-setup.exe" in upload_files
+    assert "release-dist/*.exe" not in upload_files
 
     step_start = release_job.index("      - name: Verify required release assets")
     run_start = release_job.index("        run: |\n", step_start) + len("        run: |\n")
