@@ -344,7 +344,16 @@ python -m pip install -e ".[voice]"
 The package exposes two entry points:
 
 - `ocbrain` — command-line interface.
-- `ocbrain-start` — main service entry point.
+- `ocbrain-start` — long-running API, scheduler, and runtime service.
+
+The native installers ship both executables. Start the service with `ocbrain-start`; use `ocbrain "your question"` to send a query to the running local API.
+
+Mutable state is installation-aware. Source checkouts keep their existing repository-local layout. Wheel and frozen installations keep configuration, databases, module knowledge, and generated exports outside the installation directory:
+- Windows: `%LOCALAPPDATA%\\OCBrain`
+- macOS: `~/Library/Application Support/OCBrain`
+- Linux: `$XDG_DATA_HOME/ocbrain`, or `~/.local/share/ocbrain` when unset.
+
+Packaged default configuration is copied on first run without overwriting existing user configuration. Module Python sources are synchronized into the persistent module directory while module knowledge and weights remain there across application upgrades.
 
 Review `config/settings.toml` and the selected model/provider configuration before starting the service. OCBrain does not bundle a model server; local inference must be supplied by a configured local provider.
 
