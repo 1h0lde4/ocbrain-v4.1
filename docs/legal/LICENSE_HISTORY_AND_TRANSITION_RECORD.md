@@ -73,6 +73,27 @@ GitHub's repository metadata reports AGPL-3.0 at this baseline, consistent with 
 
 The GitHub Releases API returned no release records during this retrieval. That result does not establish that no source or binary copies were distributed through other channels, mirrors, archives, or direct transfers.
 
+### 3.1 Existing public tags and their recorded license snapshots
+
+The repository also exposes two public tag references. Both target commits are ancestors of the examined `main` baseline, so they are part of the repository's historical source line. They are source references, not GitHub Release records and not proof that binary assets were published.
+
+| Tag | Git reference and target | Tag metadata |
+|---|---|---|
+| `v4.2.0-k4.2-cognitive-frontend` | Annotated tag object `2ae7f07aa286ae89428783a6b3ba254840efe44c` targeting commit `242931c8f66daff248335a5916386766a7112709` | Tagger recorded as `Claude (Packet 06 session) <claude@ocbrain.local>` at `2026-08-02T00:54:51Z`. GitHub reports `verified: false`, reason `unsigned`. |
+| `v1.0.0` | Lightweight tag directly referencing commit `0efa222d8b2acffb7bdc80b261e7fbc602b926f8` | Target commit timestamp `2026-08-13T23:48:03Z`. A lightweight tag has no annotated tag object or embedded tag signature. |
+
+At both tagged trees, the license declarations were inconsistent in the same way:
+
+| Path | Retrieved content at both tags |
+|---|---|
+| Root `LICENSE` | AGPL-3.0 text; blob `0ad25db4bd1d86c452db3f9602ccdbe172438f52`. |
+| `README.md` | MIT badge and prose stating that OCBrain is licensed under MIT; blob `ba2ab79dd435811f06ec8cd8c6021a7a87b14f19`. |
+| `pyproject.toml` | `license = { text = "MIT" }`; blob `93dc056bbff273d778ae99bf40812fe34e6da40f`. |
+| `install/build.py` | Generated RPM and Arch package metadata still declared MIT. The file blobs differ by tag, but both contain those MIT declarations. |
+
+The initial `Copyright (c) 2025 OpenClaw` line is absent from both tagged `LICENSE` snapshots. The tag snapshots therefore document the later AGPL root-license / MIT metadata mismatch; they do not carry that initial erroneous copyright line. Tagger metadata is recorded as Git metadata only and is not evidence of human authorship, copyright ownership, or governance authority.
+
+The absence of GitHub Release records remains distinct from the existence of these tags. Whether source or binary artifacts were separately distributed from either tag, or through another channel, remains unresolved.
 ## 4. Owner-declared project history and identity
 
 The declarant has stated that:
