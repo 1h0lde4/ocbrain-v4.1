@@ -20,7 +20,7 @@ warn()  { echo -e "${YLW}[ocbrain]${NC} ⚠ $*"; }
 die()   { echo -e "${RED}[ocbrain]${NC} ✗ $*"; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INSTALLER_VERSION="$(cat "$SCRIPT_DIR/../version.txt" 2>/dev/null || echo "2.1.1")"
+INSTALLER_VERSION="$(cat "$SCRIPT_DIR/version.txt" 2>/dev/null || echo "1.0.0")"
 
 banner() {
     echo ""
@@ -61,7 +61,7 @@ if sys.version_info[:3] < (3, 11, 0):
 get_latest_version() {
     curl -fsSL "$GITHUB_API" 2>/dev/null \
         | grep '"tag_name"' | cut -d'"' -f4 | tr -d 'v' \
-        || echo "2.1.1"
+        || echo "1.0.0"
 }
 
 # ── Installation methods ──────────────────────────────────────
