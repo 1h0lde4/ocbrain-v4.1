@@ -87,7 +87,7 @@ all = [
 
 [project.scripts]
 ocbrain       = "interface.cli:cli"
-ocbrain-start = "main:main"
+ocbrain-start = "main:cli_start"
 
 [project.urls]
 Homepage      = "https://github.com/1h0lde4/ocbrain-v4.1"
