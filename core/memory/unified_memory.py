@@ -44,7 +44,7 @@ from core.memory.knowledge_event import (
     event_created, event_updated, event_promoted, event_deleted,
 )
 
-from core.runtime.paths import DATA_DIR
+from core.runtime.paths import MEMORY_DIR
 
 logger = logging.getLogger("ocbrain.memory.unified")
 
@@ -284,7 +284,7 @@ class UnifiedMemory:
                  archive:  Optional[ArchiveBackend] = None,
                  l0_maxsize: int = 500,
                  archive_all: bool = False,
-                 db_prefix: str = str(DATA_DIR / "memory" ),
+                 db_prefix: str = str(MEMORY_DIR),
                  governance: Optional["GovernanceKernel"] = None):
         self._l0      = _LRUWorkingMemory(maxsize=l0_maxsize)
         # D-9: this is the one place that creates and migrates the L1 schema (the main
