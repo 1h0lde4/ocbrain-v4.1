@@ -45,6 +45,12 @@ class MockModule(BaseModule):
         # PersistentClient and imports the native HNSW backend.
         self.db = InMemoryCollection()
 
+    async def run(self, task: str, context):
+        raise NotImplementedError("the cache fixture does not execute tasks")
+
+    async def run_own(self, task: str, context):
+        raise NotImplementedError("the cache fixture does not execute tasks")
+
 
 async def test_cache_concurrency():
     mod = MockModule()
