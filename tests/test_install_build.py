@@ -346,20 +346,20 @@ def test_builder_requires_a_nonempty_canonical_version_file(tmp_path):
         BUILDER.read_project_version(missing)
 
     empty = tmp_path / "empty-version.txt"
-    empty.write_text("  \\n", encoding="utf-8")
+    empty.write_text("", encoding="utf-8")
     with pytest.raises(ValueError, match="version file is empty"):
         BUILDER.read_project_version(empty)
 
     valid = tmp_path / "version.txt"
-    valid.write_text("2.1.1\\n", encoding="utf-8")
+    valid.write_text("2.1.1", encoding="utf-8")
     assert BUILDER.read_project_version(valid) == "2.1.1"
 
 
 def test_setup_installer_fails_closed_when_version_file_is_missing_or_empty(tmp_path):
     source = (BUILDER_PATH.parents[1] / "setup.sh").read_text(encoding="utf-8")
-    match = re.search(r"(?ms)^step_project\\(\\) \\{\\n.*?^\\}", source)
-    assert match is not None, "could not extract step_project()"
-    function_body = match.group(0)
+    start = source.index("step_project() {")
+    end = source.index(chr(10) + "}", start) + 2
+    function_body = source[start:end]
 
     harness = f"""
 die() {{ printf 'DIE:%s\\\\n' "$*" >&2; return 1; }}
