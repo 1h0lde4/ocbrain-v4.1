@@ -98,6 +98,7 @@ def verify_sdist(path: Path) -> None:
             pkg_info = [
                 member for member in members
                 if PurePosixPath(member.name).name == "PKG-INFO"
+                and len(PurePosixPath(member.name).parts) <= 2
             ]
             if len(pkg_info) != 1:
                 candidates = [
