@@ -29,6 +29,10 @@ def build_tree(tmp_path, monkeypatch):
     dist.mkdir()
     (root / "LICENSE").write_bytes(b"Apache License 2.0 test fixture\n")
     (root / "NOTICE").write_bytes(b"OCBrain notice test fixture\n")
+    for platform in ("linux", "windows", "macos"):
+        (dist / f"third-party-licenses-{platform}.json").write_text(
+            f'{{"platform":"{platform}"}}', encoding="utf-8"
+        )
     monkeypatch.setattr(BUILDER, "ROOT", root)
     monkeypatch.setattr(BUILDER, "DIST", dist)
     monkeypatch.setattr(BUILDER, "VERSION", "9.8.7")
@@ -121,9 +125,10 @@ def test_arch_recipe_uses_spdx_and_hashes_exact_source_bytes(build_tree):
     root, dist = build_tree
     binary = dist / "ocbrain"
     binary.write_bytes(b"fixture-linux-binary\x00\x01")
+    license_report = dist / "third-party-licenses-linux.json"
     expected_hashes = [
         hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in (binary, root / "LICENSE", root / "NOTICE")
+        for path in (binary, root / "LICENSE", root / "NOTICE", license_report)
     ]
 
     BUILDER.build_pkgbuild()
@@ -131,12 +136,14 @@ def test_arch_recipe_uses_spdx_and_hashes_exact_source_bytes(build_tree):
     recipe = (dist / "PKGBUILD").read_text(encoding="utf-8")
     assert "license=('Apache-2.0')" in recipe
     assert "https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain-linux-amd64" in recipe
-    assert f"sha256sums=('{expected_hashes[0]}' '{expected_hashes[1]}' '{expected_hashes[2]}')" in recipe
+    assert "third-party-licenses-linux.json::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/third-party-licenses-linux.json" in recipe
+    assert f"sha256sums=('{expected_hashes[0]}' '{expected_hashes[1]}' '{expected_hashes[2]}' '{expected_hashes[3]}')" in recipe
     assert "SKIP" not in recipe
     assert 'install -Dm755 "$srcdir/ocbrain-linux-amd64" "$pkgdir/usr/bin/ocbrain"' in recipe
     assert "/usr/local/bin/ocbrain" not in recipe
     assert 'install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/ocbrain/LICENSE"' in recipe
     assert 'install -Dm644 "$srcdir/NOTICE" "$pkgdir/usr/share/licenses/ocbrain/NOTICE"' in recipe
+    assert 'install -Dm644 "$srcdir/third-party-licenses-linux.json" "$pkgdir/usr/share/doc/ocbrain/third-party-licenses-linux.json"' in recipe
 
 
 def test_arch_recipe_fails_closed_when_a_required_source_is_missing(build_tree):
@@ -144,6 +151,29 @@ def test_arch_recipe_fails_closed_when_a_required_source_is_missing(build_tree):
     with pytest.raises(FileNotFoundError, match="required source is missing"):
         BUILDER.build_pkgbuild()
     assert not (dist / "PKGBUILD").exists()
+
+
+def test_nsis_installer_includes_the_windows_license_inventory(build_tree):
+    _, dist = build_tree
+    BUILDER.build_nsis()
+
+    script = (dist / "ocbrain_installer.nsi").read_text(encoding="utf-8")
+    assert 'File "third-party-licenses-windows.json"' in script
+    assert 'Delete "$INSTDIR\\\\third-party-licenses-windows.json"' in script
+
+
+def test_macos_pkg_stages_the_license_inventory(build_tree, monkeypatch):
+    _, dist = build_tree
+    binary = dist / "ocbrain"
+    binary.write_bytes(b"fixture-macos-binary")
+    monkeypatch.setattr(BUILDER.shutil, "which", lambda name: None)
+
+    BUILDER.build_macos_pkg()
+
+    docs = dist / "ocbrain-macos/usr/share/doc/ocbrain"
+    assert (docs / "LICENSE").is_file()
+    assert (docs / "NOTICE").is_file()
+    assert (docs / "third-party-licenses-macos.json").read_text(encoding="utf-8") == '{"platform":"macos"}'
 
 
 def test_homebrew_cask_targets_pkg_and_hashes_the_built_package(build_tree):
@@ -180,9 +210,12 @@ def test_rpm_spec_declares_and_installs_its_binary_and_legal_sources(build_tree)
     assert "Source0: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain-linux-amd64" in spec
     assert "Source1: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v9.8.7/LICENSE" in spec
     assert "Source2: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v9.8.7/NOTICE" in spec
+    assert "Source3: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/third-party-licenses-linux.json" in spec
     assert "install -D -m 755 %{SOURCE0} %{buildroot}%{_bindir}/ocbrain" in spec
     assert "install -D -m 644 %{SOURCE1} %{buildroot}/usr/share/licenses/ocbrain/LICENSE" in spec
     assert "install -D -m 644 %{SOURCE2} %{buildroot}/usr/share/licenses/ocbrain/NOTICE" in spec
+    assert "install -D -m 644 %{SOURCE3} %{buildroot}/usr/share/doc/ocbrain/third-party-licenses-linux.json" in spec
+    assert "/usr/share/doc/ocbrain/third-party-licenses-linux.json" in spec
     assert "%files\n%{_bindir}/ocbrain" in spec
     assert "/usr/local/" not in spec
     assert "$(date" not in spec
@@ -699,6 +732,22 @@ def test_release_workflow_generates_and_publishes_platform_audit_reports():
         assert f"release-dist/{sbom}" in release_assets
         assert f"release-dist/{freeze}" in release_assets
         assert f"release-dist/{licenses}" in release_assets
+
+    linux_job = workflow.split("  build-linux:", 1)[1].split("  build-windows:", 1)[0]
+    windows_job = workflow.split("  build-windows:", 1)[1].split("  build-macos:", 1)[0]
+    macos_job = workflow.split("  build-macos:", 1)[1].split("  build-android:", 1)[0]
+    assert linux_job.index("Generate linux build-environment SBOM and license report") < linux_job.index(
+        "Build RPM Spec & PKGBUILD"
+    )
+    assert linux_job.index("Generate linux build-environment SBOM and license report") < linux_job.index(
+        "Build Debian Package"
+    )
+    assert windows_job.index("Generate windows build-environment SBOM and license report") < windows_job.index(
+        "Build Windows Installer"
+    )
+    assert macos_job.index("Generate macos build-environment SBOM and license report") < macos_job.index(
+        "Build macOS PKG"
+    )
 
 
 def test_release_tag_is_bound_to_the_exact_main_build_commit():
