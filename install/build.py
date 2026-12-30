@@ -4,6 +4,7 @@ Run by GitHub Actions on every tagged release.
 Builds .deb, .rpm, PKGBUILD, .exe (NSIS), .pkg (macOS) from one script.
 """
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -58,6 +59,143 @@ def copy_build_environment_license_report(platform, destination):
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, destination / source.name)
+
+
+def append_debian_third_party_license_texts(copyright_path, license_report_path):
+    """Append scanned third-party license and NOTICE texts to Debian copyright.
+
+    Debian Policy requires distribution license texts to be represented in the
+    copyright file. pip-licenses 6.x emits plural LicenseTexts and NoticeText
+    fields in JSON when the corresponding file-content flags are enabled.
+    """
+    report_path = Path(license_report_path)
+    try:
+        records = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(
+            f"Cannot read a valid third-party license inventory: {report_path}"
+        ) from exc
+
+    if not isinstance(records, list) or not records:
+        raise ValueError(
+            f"Third-party license inventory is empty or malformed: {report_path}"
+        )
+
+    common_license_paths = {
+        "Apache-2.0": "/usr/share/common-licenses/Apache-2.0",
+    }
+    sections = [
+        "",
+        "Third-party distribution license texts",
+        "========================================",
+        "",
+        "The following verbatim license text(s) were reported for Python",
+        "distributions present in the Linux build environment. They are",
+        "included here for the corresponding package records; this inventory",
+        "does not identify every native or other non-Python component embedded",
+        "in the application binary.",
+        "",
+    ]
+
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise ValueError(
+                f"Malformed third-party license record at index {index}"
+            )
+
+        name = record.get("Name")
+        version = record.get("Version")
+        license_value = record.get("License")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(
+                f"Third-party license record {index} has no package name"
+            )
+        if not isinstance(version, str) or not version.strip():
+            raise ValueError(
+                f"Third-party license record for {name!r} has no version"
+            )
+        if (
+            not isinstance(license_value, str)
+            or not license_value.strip()
+            or license_value.strip().upper() in {"UNKNOWN", "NOASSERTION"}
+        ):
+            raise ValueError(
+                f"Third-party license record for {name} has no identified license"
+            )
+
+        license_texts = record.get("LicenseTexts", [])
+        if isinstance(license_texts, str):
+            license_texts = [license_texts]
+        if not isinstance(license_texts, list) or any(
+            not isinstance(value, str) or not value.strip()
+            for value in license_texts
+        ):
+            raise ValueError(
+                f"Malformed verbatim license text for third-party package {name}"
+            )
+
+        sections.extend(
+            [
+                f"Package: {name}",
+                f"Version: {version}",
+                f"License identifier(s): {license_value}",
+                "",
+            ]
+        )
+
+        if license_texts:
+            for text_index, license_text in enumerate(license_texts, start=1):
+                sections.append(
+                    f"Verbatim license text {text_index} for {name} {version}:"
+                )
+                sections.append("")
+                sections.append(license_text)
+                if not license_text.endswith("\n"):
+                    sections.append("")
+                sections.append("")
+        else:
+            license_names = [
+                value.strip() for value in license_value.split(";") if value.strip()
+            ]
+            if not license_names or any(
+                value not in common_license_paths for value in license_names
+            ):
+                raise ValueError(
+                    f"Missing verbatim license text for third-party package "
+                    f"{name} ({version}); declared license: {license_value}"
+                )
+            for license_name in license_names:
+                sections.append(
+                    f"License text for {license_name} is provided by the Debian "
+                    f"system file {common_license_paths[license_name]}."
+                )
+            sections.append("")
+
+        notice_texts = record.get("NoticeText", record.get("NoticeTexts", []))
+        if isinstance(notice_texts, str):
+            notice_texts = [notice_texts]
+        if not isinstance(notice_texts, list) or any(
+            not isinstance(value, str) or not value.strip()
+            for value in notice_texts
+        ):
+            raise ValueError(
+                f"Malformed third-party NOTICE text for package {name}"
+            )
+        for notice_index, notice_text in enumerate(notice_texts, start=1):
+            sections.extend(
+                [
+                    f"Third-party NOTICE text {notice_index} for {name} {version}:",
+                    "",
+                    notice_text,
+                    "" if notice_text.endswith("\n") else "",
+                    "",
+                ]
+            )
+
+    copyright_file = Path(copyright_path)
+    with copyright_file.open("a", encoding="utf-8", newline="") as stream:
+        stream.write("\n".join(sections))
+        stream.write("\n")
 
 
 def clean(target="all"):
@@ -157,17 +295,21 @@ Third-party materials:
 Third-party software, dependencies, assets, models, datasets, and other
 separately licensed materials are not relicensed by the project Apache
 license. They retain their own applicable copyright and license terms.
-The official Linux release workflow includes
-third-party-licenses-linux.json in this directory when that report is
-generated. It inventories license and notice information reported for the
-build environment; it is not a file-level determination of which components
-PyInstaller embeds or proof that every embedded item has been cleared.
+The companion third-party-licenses-linux.json records the source
+inventory. Verbatim license texts reported for its Python distributions are
+appended below. This inventory is not a file-level determination of which
+components PyInstaller embeds, and it does not establish clearance for every
+native library or other non-Python item in the application binary.
 """,
         encoding="utf-8",
     )
 
     # The release workflow generates this inventory before package assembly.
     copy_build_environment_license_report("linux", docs_dir)
+    append_debian_third_party_license_texts(
+        docs_dir / "copyright",
+        docs_dir / "third-party-licenses-linux.json",
+    )
 
     subprocess.run(["dpkg-deb", "--build", str(pkg_dir)], check=True)
     print(f"[build] .deb built: {pkg_dir}.deb")
