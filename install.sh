@@ -77,18 +77,41 @@ install_pip_release() {
 
 install_deb() {
     info "Installing via apt (Debian/Ubuntu)..."
-    sudo apt-get update -qq
-    sudo apt-get install -y curl gnupg python3 python3-pip
 
-    if curl -fsSL "$GPG_KEY_URL" &>/dev/null; then
-        curl -fsSL "$GPG_KEY_URL" | sudo gpg --dearmor -o /usr/share/keyrings/ocbrain.gpg
-        echo "deb [signed-by=/usr/share/keyrings/ocbrain.gpg] $APT_REPO stable main" \
-            | sudo tee /etc/apt/sources.list.d/ocbrain.list > /dev/null
-        sudo apt-get update -qq
-        if sudo apt-get install -y ocbrain 2>/dev/null; then
-            ok "Installed via apt"; return
-        fi
+    if ! sudo apt-get update -qq; then
+        warn "System APT metadata refresh failed — falling back to pip"
+        install_pip
+        _post_install_linux
+        return
     fi
+
+    if ! sudo apt-get install -y curl gnupg python3 python3-pip; then
+        warn "APT prerequisites could not be installed — falling back to pip"
+        install_pip
+        _post_install_linux
+        return
+    fi
+
+    if curl -fsSL "$GPG_KEY_URL" | sudo gpg --dearmor --yes -o /usr/share/keyrings/ocbrain.gpg; then
+        if echo "deb [signed-by=/usr/share/keyrings/ocbrain.gpg] $APT_REPO stable main" \
+            | sudo tee /etc/apt/sources.list.d/ocbrain.list > /dev/null; then
+            if sudo apt-get update -qq; then
+                if sudo apt-get install -y ocbrain 2>/dev/null; then
+                    ok "Installed via apt"
+                    return
+                fi
+            else
+                warn "OCBrain APT metadata refresh failed — removing its source and falling back to pip"
+                sudo rm -f /etc/apt/sources.list.d/ocbrain.list /usr/share/keyrings/ocbrain.gpg || true
+            fi
+        else
+            warn "Could not register the OCBrain APT source — removing its key and falling back to pip"
+            sudo rm -f /usr/share/keyrings/ocbrain.gpg || true
+        fi
+    else
+        warn "OCBrain APT key download or import failed — falling back to pip"
+    fi
+
     warn "APT repo not ready — falling back to pip"
     install_pip
     _post_install_linux
