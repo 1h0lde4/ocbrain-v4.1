@@ -122,6 +122,7 @@ jobs:
       - name: Rename binary for release
         run: |
           mv dist/ocbrain dist/ocbrain-linux-amd64
+          mv dist/ocbrain-start dist/ocbrain-start-linux-amd64
 
       - name: Upload Linux Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -129,6 +130,7 @@ jobs:
           name: linux-artifacts
           path: |
             dist/ocbrain-linux-amd64
+            dist/ocbrain-start-linux-amd64
             dist/LICENSE
             dist/NOTICE
             dist/*.deb
@@ -238,6 +240,7 @@ jobs:
       - name: Rename binary for release
         run: |
           mv dist/ocbrain.exe dist/ocbrain-windows-amd64.exe
+          mv dist/ocbrain-start.exe dist/ocbrain-start-windows-amd64.exe
         shell: bash
 
       - name: Upload Windows Artifacts
@@ -246,6 +249,7 @@ jobs:
           name: windows-artifacts
           path: |
             dist/ocbrain-windows-amd64.exe
+            dist/ocbrain-start-windows-amd64.exe
             dist/LICENSE
             dist/NOTICE
             dist/ocbrain-*-setup.exe
@@ -343,6 +347,7 @@ jobs:
       - name: Rename binary for release
         run: |
           mv dist/ocbrain dist/ocbrain-macos-amd64
+          mv dist/ocbrain-start dist/ocbrain-start-macos-amd64
 
       - name: Upload macOS Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -350,6 +355,7 @@ jobs:
           name: macos-artifacts
           path: |
             dist/ocbrain-macos-amd64
+            dist/ocbrain-start-macos-amd64
             dist/LICENSE
             dist/NOTICE
             dist/*.pkg
@@ -462,8 +468,11 @@ jobs:
           set -euo pipefail
           required_files=(
             release-dist/ocbrain-linux-amd64
+            release-dist/ocbrain-start-linux-amd64
             release-dist/ocbrain-windows-amd64.exe
+            release-dist/ocbrain-start-windows-amd64.exe
             release-dist/ocbrain-macos-amd64
+            release-dist/ocbrain-start-macos-amd64
             release-dist/ocbrain-android-termux.tar.gz
             release-dist/LICENSE
             release-dist/NOTICE
@@ -576,12 +585,15 @@ jobs:
           name: Release ${{ github.event.inputs.version }}
           files: |
             release-dist/ocbrain-linux-amd64
+            release-dist/ocbrain-start-linux-amd64
             release-dist/*.deb
             release-dist/*.spec
             release-dist/PKGBUILD
             release-dist/ocbrain-windows-amd64.exe
+            release-dist/ocbrain-start-windows-amd64.exe
             release-dist/ocbrain-*-setup.exe
             release-dist/ocbrain-macos-amd64
+            release-dist/ocbrain-start-macos-amd64
             release-dist/*.pkg
             release-dist/*.rb
             release-dist/ocbrain-android-termux.tar.gz
