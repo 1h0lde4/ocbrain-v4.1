@@ -100,7 +100,15 @@ def verify_sdist(path: Path) -> None:
                 if PurePosixPath(member.name).name == "PKG-INFO"
             ]
             if len(pkg_info) != 1:
-                fail(f"{path.name} must contain exactly one root PKG-INFO")
+                candidates = [
+                    member.name for member in members
+                    if "PKG-INFO" in member.name
+                ]
+                sample = [member.name for member in members[:80]]
+                fail(
+                    f"{path.name} must contain exactly one root PKG-INFO; "
+                    f"candidates={candidates!r}; first_members={sample!r}"
+                )
             raw_pkg_info = archive.extractfile(pkg_info[0])
             if raw_pkg_info is None:
                 fail(f"{path.name} PKG-INFO is unreadable")
