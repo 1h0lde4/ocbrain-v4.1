@@ -5,6 +5,8 @@ import logging
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
 
+from core.runtime.paths import DATA_DIR
+
 logger = logging.getLogger("ocbrain.memory.cognitive_vault")
 
 class CognitiveVault:
@@ -16,7 +18,7 @@ class CognitiveVault:
       - L3: Procedural (Workflows, Fixes)
       - L4: Archive (Raw provenance)
     """
-    def __init__(self, storage_dir: str = ".data/memory/cognitive"):
+    def __init__(self, storage_dir: str = str(DATA_DIR / "memory" / "cognitive" )):
         self.storage_dir = storage_dir
         self.entries: List[Dict[str, Any]] = []
         self._ensure_dir()
