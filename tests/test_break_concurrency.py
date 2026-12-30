@@ -44,6 +44,7 @@ class MockModule(BaseModule):
         # Deliberately bypass BaseModule.__init__: it creates a real
         # PersistentClient and imports the native HNSW backend.
         self.db = InMemoryCollection()
+        self._cache_scope = f"test:{self.name}"
 
     async def run(self, task: str, context):
         raise NotImplementedError("the cache fixture does not execute tasks")
