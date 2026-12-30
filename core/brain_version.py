@@ -8,6 +8,7 @@ app_version    = code version (pyproject.toml / version.txt)
 """
 import json
 import time
+from importlib.metadata import PackageNotFoundError, version as distribution_version
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -78,9 +79,15 @@ class BrainVersionManager:
     @property
     def app_version(self) -> str:
         try:
-            return APP_VERSION_PATH.read_text().strip()
-        except Exception:
-            return "2.0.0"
+            value = APP_VERSION_PATH.read_text(encoding="utf-8").strip()
+            if value:
+                return value
+        except OSError:
+            pass
+        try:
+            return distribution_version("ocbrain")
+        except PackageNotFoundError:
+            return "0.0.0"
 
     @property
     def schema_version(self) -> int:
