@@ -32,6 +32,8 @@ def _user_data_root() -> Path:
 
 RUNTIME_ROOT = PROJECT_ROOT if IS_SOURCE_CHECKOUT else _user_data_root()
 DATA_DIR = RUNTIME_ROOT / "data"
+STATE_DIR = RUNTIME_ROOT / ".data"
+MEMORY_DIR = STATE_DIR / "memory"
 CONFIG_DIR = RUNTIME_ROOT / "config"
 MODULES_DIR = RUNTIME_ROOT / "modules"
 SOURCE_MODULES_DIR = RESOURCE_ROOT / "modules"
