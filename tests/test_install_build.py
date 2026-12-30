@@ -402,6 +402,9 @@ if sys.argv[1] == "push":
     if mode == "race":
         state.write_text("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\\nrace\\n", encoding="utf-8")
         raise SystemExit(1)
+    if mode == "wrong-after-push":
+        state.write_text("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\\nlightweight\\n", encoding="utf-8")
+        raise SystemExit(0)
     if state.exists():
         raise SystemExit(1)
     state.write_text(source_sha + "\\nlightweight\\n", encoding="utf-8")
@@ -473,6 +476,11 @@ raise SystemExit(2)
 
     race, state, _ = run_guard("concurrent-create-race", mode="race")
     assert race.returncode != 0
+    assert state.read_text(encoding="utf-8").splitlines()[0] == other_sha
+
+    wrong_after_push, state, _ = run_guard("wrong-after-push", mode="wrong-after-push")
+    assert wrong_after_push.returncode != 0
+    assert "resolved to" in wrong_after_push.stderr
     assert state.read_text(encoding="utf-8").splitlines()[0] == other_sha
 
 def test_release_tag_guard_uses_shell_newlines_for_remote_ref_parsing():
@@ -598,6 +606,8 @@ def test_release_tag_is_bound_to_the_exact_main_build_commit():
     assert 'if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]' in release_job
     assert 'git ls-remote "$REPOSITORY_URL" "${tag_ref}^{}"' in release_job
     assert 'existing_tag_commit" != "$RELEASE_SHA"' in release_job
+    assert 'git push origin "$RELEASE_SHA:$tag_ref"' in release_job
+    assert 'actual_tag_commit" != "$RELEASE_SHA"' in release_job
     assert 'git push origin "$RELEASE_SHA:$tag_ref"' in release_job
     assert 'actual_tag_commit" != "$RELEASE_SHA"' in release_job
     assert 'target_commitish: ${{ github.sha }}' in release_action
