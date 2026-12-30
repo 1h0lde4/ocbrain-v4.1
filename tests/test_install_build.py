@@ -407,3 +407,32 @@ def test_release_workflow_default_matches_project_version():
     version = (root / "version.txt").read_text(encoding="utf-8").strip()
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert f"default: 'v{version}'" in workflow
+
+def test_release_workflow_generates_and_publishes_platform_audit_reports():
+    root = BUILDER_PATH.parents[1]
+    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    release_job = workflow.split("  release:", 1)[1]
+    release_assets = release_job.split("          files: |", 1)[1].split("\\n          draft:", 1)[0]
+
+    assert workflow.count('"cyclonedx-bom==9.0.2" "pip-licenses==6.0.2"') == 3
+    assert workflow.count('TARGET_PYTHON="$(python -c \'import sys; print(sys.executable)\')"') == 3
+    assert workflow.count("--gather-license-texts") == 3
+    assert workflow.count("--with-license-file --with-notice-file --with-urls --with-authors") == 3
+
+    for platform in ("linux", "windows", "macos"):
+        sbom = f"build-environment-{platform}.sbom.cdx.json"
+        freeze = f"build-environment-{platform}.freeze.txt"
+        licenses = f"third-party-licenses-{platform}.json"
+
+        assert f"Generate {platform} build-environment SBOM and license report" in workflow
+        assert f"dist/{sbom}" in workflow
+        assert f"dist/{freeze}" in workflow
+        assert f"dist/{licenses}" in workflow
+
+        # Every report must be mandatory in release preflight and published.
+        assert f"release-dist/{sbom}" in release_job
+        assert f"release-dist/{freeze}" in release_job
+        assert f"release-dist/{licenses}" in release_job
+        assert f"release-dist/{sbom}" in release_assets
+        assert f"release-dist/{freeze}" in release_assets
+        assert f"release-dist/{licenses}" in release_assets
