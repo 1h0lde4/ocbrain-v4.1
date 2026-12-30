@@ -6,13 +6,15 @@ import re
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
 
+from core.runtime.paths import DATA_DIR
+
 logger = logging.getLogger("ocbrain.memory.vault")
 
 class MemoryVault:
     """
     Storage layer for structured knowledge derived from the web-learning pipeline.
     """
-    def __init__(self, storage_dir: str = ".data/memory"):
+    def __init__(self, storage_dir: str = str(DATA_DIR / "memory" )):
         self.storage_dir = storage_dir
         self.entries = []
         self._ensure_dir()
