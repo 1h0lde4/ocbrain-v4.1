@@ -58,7 +58,7 @@ def build_deb():
     """Build .deb package for Debian/Ubuntu."""
     print("[build] Building .deb...")
     pkg_dir = DIST / f"ocbrain_{VERSION}_amd64"
-    for sub in ["DEBIAN", "usr/local/bin", "lib/systemd/user",
+    for sub in ["DEBIAN", "usr/bin", "usr/lib/systemd/user",
                 "usr/share/applications", "usr/share/doc/ocbrain"]:
         (pkg_dir / sub).mkdir(parents=True, exist_ok=True)
 
@@ -72,16 +72,16 @@ Description: OCBrain — local self-learning AI assistant
 """)
 
     # Binary
-    shutil.copy(ROOT / "dist" / "ocbrain", pkg_dir / "usr/local/bin/ocbrain")
-    os.chmod(pkg_dir / "usr/local/bin/ocbrain", 0o755)
+    shutil.copy(ROOT / "dist" / "ocbrain", pkg_dir / "usr/bin/ocbrain")
+    os.chmod(pkg_dir / "usr/bin/ocbrain", 0o755)
 
     # Systemd user service
-    (pkg_dir / "lib/systemd/user/ocbrain.service").write_text("""[Unit]
+    (pkg_dir / "usr/lib/systemd/user/ocbrain.service").write_text("""[Unit]
 Description=OCBrain
 After=network.target
 
 [Service]
-ExecStart=/usr/local/bin/ocbrain
+ExecStart=/usr/bin/ocbrain
 Restart=on-failure
 RestartSec=5
 
@@ -92,7 +92,7 @@ WantedBy=default.target
     # Desktop entry
     (pkg_dir / "usr/share/applications/ocbrain.desktop").write_text("""[Desktop Entry]
 Name=OCBrain
-Exec=/usr/local/bin/ocbrain
+Exec=/usr/bin/ocbrain
 Icon=ocbrain
 Type=Application
 Categories=Utility;
@@ -125,12 +125,12 @@ Source2: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/NOTIC
 OCBrain is a local self-learning AI assistant.
 
 %install
-install -D -m 755 %{{SOURCE0}} %{{buildroot}}/usr/local/bin/ocbrain
+install -D -m 755 %{{SOURCE0}} %{{buildroot}}%{{_bindir}}/ocbrain
 install -D -m 644 %{{SOURCE1}} %{{buildroot}}/usr/share/licenses/ocbrain/LICENSE
 install -D -m 644 %{{SOURCE2}} %{{buildroot}}/usr/share/licenses/ocbrain/NOTICE
 
 %files
-/usr/local/bin/ocbrain
+%{{_bindir}}/ocbrain
 %license /usr/share/licenses/ocbrain/LICENSE
 %license /usr/share/licenses/ocbrain/NOTICE
 
@@ -178,7 +178,7 @@ source=(
 sha256sums=('{binary_sha256}' '{license_sha256}' '{notice_sha256}')
 
 package() {{
-  install -Dm755 "$srcdir/ocbrain-linux-amd64" "$pkgdir/usr/local/bin/ocbrain"
+  install -Dm755 "$srcdir/ocbrain-linux-amd64" "$pkgdir/usr/bin/ocbrain"
   install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/ocbrain/LICENSE"
   install -Dm644 "$srcdir/NOTICE" "$pkgdir/usr/share/licenses/ocbrain/NOTICE"
 }}

@@ -36,6 +36,31 @@ def build_tree(tmp_path, monkeypatch):
 
 
 
+def test_debian_package_uses_usr_bin_and_usr_lib_for_managed_files(build_tree, monkeypatch):
+    root, dist = build_tree
+    binary = dist / "ocbrain"
+    binary.write_bytes(b"fixture-linux-binary")
+
+    commands = []
+    monkeypatch.setattr(
+        BUILDER.subprocess,
+        "run",
+        lambda command, check: commands.append((command, check)),
+    )
+
+    BUILDER.build_deb()
+
+    package = dist / "ocbrain_9.8.7_amd64"
+    assert (package / "usr/bin/ocbrain").is_file()
+    assert (package / "usr/lib/systemd/user/ocbrain.service").is_file()
+    assert not (package / "usr/local").exists()
+    service = (package / "usr/lib/systemd/user/ocbrain.service").read_text()
+    desktop = (package / "usr/share/applications/ocbrain.desktop").read_text()
+    assert "ExecStart=/usr/bin/ocbrain" in service
+    assert "Exec=/usr/bin/ocbrain" in desktop
+    assert commands == [(["dpkg-deb", "--build", str(package)], True)]
+
+
 def test_active_install_and_project_urls_use_the_current_repository():
     root = BUILDER_PATH.parents[1]
     canonical = "1h0lde4/ocbrain-v4.1"
@@ -93,6 +118,8 @@ def test_arch_recipe_uses_spdx_and_hashes_exact_source_bytes(build_tree):
     assert "https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain-linux-amd64" in recipe
     assert f"sha256sums=('{expected_hashes[0]}' '{expected_hashes[1]}' '{expected_hashes[2]}')" in recipe
     assert "SKIP" not in recipe
+    assert 'install -Dm755 "$srcdir/ocbrain-linux-amd64" "$pkgdir/usr/bin/ocbrain"' in recipe
+    assert "/usr/local/bin/ocbrain" not in recipe
     assert 'install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/ocbrain/LICENSE"' in recipe
     assert 'install -Dm644 "$srcdir/NOTICE" "$pkgdir/usr/share/licenses/ocbrain/NOTICE"' in recipe
 
@@ -138,9 +165,11 @@ def test_rpm_spec_declares_and_installs_its_binary_and_legal_sources(build_tree)
     assert "Source0: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain-linux-amd64" in spec
     assert "Source1: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v9.8.7/LICENSE" in spec
     assert "Source2: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v9.8.7/NOTICE" in spec
-    assert "install -D -m 755 %{SOURCE0} %{buildroot}/usr/local/bin/ocbrain" in spec
+    assert "install -D -m 755 %{SOURCE0} %{buildroot}%{_bindir}/ocbrain" in spec
     assert "install -D -m 644 %{SOURCE1} %{buildroot}/usr/share/licenses/ocbrain/LICENSE" in spec
     assert "install -D -m 644 %{SOURCE2} %{buildroot}/usr/share/licenses/ocbrain/NOTICE" in spec
+    assert "%files\n%{_bindir}/ocbrain" in spec
+    assert "/usr/local/" not in spec
     assert "$(date" not in spec
     changelog_headers = [line for line in spec.splitlines() if line.startswith("* ")]
     assert len(changelog_headers) == 1
