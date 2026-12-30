@@ -29,6 +29,8 @@ OCBrain is an active engineering project. The cognitive front-end and substantia
 
 ## Current development status
 
+**Current maturity: Pre-Alpha 1.0.0.** The version number is a development baseline, not a stability or production-readiness claim. Alpha begins when C-MoE is implemented; Beta begins when all subsystems are integrated and known bugs are fixed and verified. See [Development Lifecycle and Version Policy](docs/DEVELOPMENT_LIFECYCLE.md).
+
 | Area | Current position on the November 2 baseline |
 |---|---|
 | Cognitive front-end | The K4.2 path is enabled by default in `config/settings.toml`. Intent interpretation, discovery, planning, compilation, and workflow execution are present. |
