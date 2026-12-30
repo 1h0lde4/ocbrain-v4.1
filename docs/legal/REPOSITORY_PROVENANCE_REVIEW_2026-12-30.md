@@ -207,4 +207,29 @@ At the time of this query, the Git refs endpoint returned only `v1.0.0` and `v4.
 
 The release workflow checks that an official dispatch is from `refs/heads/main`, binds build and release publication to `github.sha`, refuses to reuse a version tag pointing at a different commit, uses a non-forced push when creating a missing tag, and reads back the tag ref. That is useful source-to-tag consistency logic, but it does not itself create a signed annotated tag or prevent an authorized actor from deleting and later recreating a tag. Repository-level immutable-tag protection and enforceable signing policy remain unresolved.
 
-**Supplemental disposition:** PARTIAL / OPEN. No release was dispatched, no new tag or GitHub Release was created, and the PR remains a draft. This supplemental section does not declare the project or any third-party component legally cleared.
+**Supplemental disposition:** PARTIAL / OPEN. No main-branch release publication, new tag, or GitHub Release was performed. A separate feature-branch `workflow_dispatch` build-validation run is recorded in §10; its release job is gated on all platform builds and the exact main-branch ref. The PR remains a draft. This supplemental section does not declare the project or any third-party component legally cleared.
+
+
+## 10. Feature-branch packaging validation and updated head observations
+
+This follow-up records the separate workflow-dispatch run and the later PR-head state. It is not evidence of a release publication.
+
+### Feature-branch workflow dispatch
+
+On 2026-12-30, run [52775685508](https://github.com/1h0lde4/ocbrain-v4.1/actions/runs/52775685508) was dispatched at PR-branch commit `e2916a0706ee02d228601f30ed702c714c0af4dd`, not from `main`. The run did not complete the native desktop packaging path:
+
+- Linux and Windows both failed during the `pip-licenses 6.0.2` command with `KeyError: 'license_text'`. The command still used the older singular file flags. No Debian package, RPM/Arch artifact, Windows installer, or corresponding desktop license-inventory package was validated by this run.
+- macOS remained queued at the last observation. The release job declares dependencies on all four platform build jobs, so a successful release stage could not proceed while Linux and Windows were failed. The workflow's source-ref check additionally restricts publication to `refs/heads/main`.
+- Android's job reported success and uploaded artifact `android-artifacts` (ID `18251366538`, ZIP size 416,369 bytes). The APK build itself failed because python-for-android requested Android API 33 while the runner exposed APIs 34–37; the command is marked `|| true`, so that failure did not fail the job. The Termux archive was built independently.
+
+The Termux archive `ocbrain-android-termux.tar.gz` was inspected from that artifact: 416,041 bytes, SHA-256 `7c020e371686d60a80660b54b7a3937b19a6893265c5659de3b601fe686a336e`, 224 members. It contains root `LICENSE` and `NOTICE`. A filename scan of the archive found no `__pycache__`, `.pyc`, `.pyo`, SQLite/database, pickle, ONNX, GGUF, TFLite, or common model-weight-extension matches. This bounded scan is not an audit of every payload's semantics or license. The archive does not contain an Android-target SBOM or third-party license inventory; that gap remains open.
+
+### pip-licenses v6 command correction
+
+The workflow and its source assertion were updated in commits `81cd5863969e2c2ef02570ac24adefab4ea7af36` and `1e10093d9e62651ab8a6b40e7e9cc57ecc0c29e8`. They replace the old singular flags with `--with-license-files`, `--with-notice-files`, and the corresponding plural path-suppression flag `--without-license-paths`. The v6 migration guide documents the new file/path controls and warns that the legacy `--with-notice-file` compatibility form is not necessarily equivalent to the new options. See [pip-licenses v6 migration guide](https://github.com/raimon49/pip-licenses/wiki/Migration-Guide-(v5.4%E2%80%93v5.5-%E2%86%92-v6.x)) and the [6.0.2 PyPI documentation](https://pypi.org/project/pip-licenses/6.0.2/).
+
+At current PR head `1e10093d9e62651ab8a6b40e7e9cc57ecc0c29e8`, GitHub's paginated PR-commits endpoint returned 134 commits; all 134 reported `verification.verified=false` and `reason=unsigned`. The GitHub author and committer logins were `1h0lde4` across those records, and the Git author name was `N4Z`. This is a signature-status observation only, not a finding of inauthenticity or independent proof of authorship.
+
+PR CI run [52776645768](https://github.com/1h0lde4/ocbrain-v4.1/actions/runs/52776645768) targets that exact head. At the time of this entry, distribution build, Windows workflow-claim, Windows token ACL, and drift/ownership jobs had passed; Python 3.11 and 3.12 test jobs were still running. The pull-request workflow does not execute the release inventory-generation command, so this CI run does not yet validate the revised pip-licenses arguments.
+
+**Updated disposition:** OPEN. The new command spelling is source-reviewed against the v6 option model but remains pending execution in a fresh platform packaging run. Android APK generation and target-specific licensing inventory remain unverified.
