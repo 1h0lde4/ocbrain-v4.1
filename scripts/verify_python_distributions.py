@@ -125,23 +125,32 @@ def verify_wheel_runtime(path: Path) -> None:
         site_packages = root / "site-packages"
         site_packages.mkdir()
         with zipfile.ZipFile(path) as archive:
+            names = archive.namelist()
+            metadata_path = next(
+                name for name in names if name.endswith(".dist-info/METADATA")
+            )
+            expected_version = email.message_from_bytes(
+                archive.read(metadata_path)
+            ).get("Version")
+            if not expected_version:
+                fail(f"{path.name} wheel metadata has no Version")
             archive.extractall(site_packages)
 
         # The updater's requests dependency is not needed by current_version(); provide
         # a tiny import stub so this distribution-only job need not install runtime deps.
         (site_packages / "requests.py").write_text("", encoding="utf-8")
-        smoke = """
+        smoke = f"""
 from importlib.metadata import version
 from pathlib import Path
 from core.runtime.paths import CONFIG_DIR, DATA_DIR, MODULES_DIR, PROJECT_ROOT, RUNTIME_ROOT, IS_SOURCE_CHECKOUT
 from core.brain_version import BrainVersionManager
 from interface.updater import current_version
 
-assert version("ocbrain") == "1.0.0"
+assert version("ocbrain") == {expected_version!r}
 assert not IS_SOURCE_CHECKOUT
 assert RUNTIME_ROOT != PROJECT_ROOT
-assert BrainVersionManager().app_version == "1.0.0"
-assert current_version() == "1.0.0"
+assert BrainVersionManager().app_version == {expected_version!r}
+assert current_version() == {expected_version!r}
 for name in ("models.toml", "settings.toml", "settings.yaml", "sources.toml", "user_prefs.yaml"):
     assert (CONFIG_DIR / name).is_file(), name
 assert (MODULES_DIR / "coding" / "module.py").is_file()
