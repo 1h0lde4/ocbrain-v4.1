@@ -283,7 +283,7 @@ def build_homebrew_cask():
   desc "Local AI assistant with self-learning expert modules"
   homepage "https://github.com/1h0lde4/ocbrain-v4.1"
   pkg "ocbrain-macos.pkg"
-  uninstall pkgutil: "io.ocbrain"
+  uninstall launchctl: "io.ocbrain", pkgutil: "io.ocbrain"
 end
 """)
     print(f"[build] Homebrew Cask written: {cask}")
