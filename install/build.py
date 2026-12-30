@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import date
 from pathlib import Path
 
@@ -43,32 +44,47 @@ def copy_license_documents(destination):
         shutil.copy2(source, destination / filename)
 
 
-def require_build_environment_license_report(platform):
-    """Return the platform license inventory or fail before packaging."""
-    report = DIST / f"third-party-licenses-{platform}.json"
-    if not report.is_file():
-        raise FileNotFoundError(
-            f"Required {platform} build-environment license report is missing: {report}"
+def _normalize_license_texts(record, index):
+    """Validate a record's LicenseTexts shape and return its usable texts."""
+    name = record.get("Name")
+    label = f"third-party package {name}" if isinstance(name, str) and name.strip() else f"record {index}"
+
+    license_texts = record.get("LicenseTexts", [])
+    if isinstance(license_texts, str):
+        if license_texts.strip().upper() in {"UNKNOWN", "NOASSERTION"}:
+            license_texts = []
+        else:
+            license_texts = [license_texts]
+    if not isinstance(license_texts, list):
+        raise ValueError(
+            f"Malformed verbatim license text for {label}"
         )
-    return report
+    if license_texts and all(
+        isinstance(value, str)
+        and value.strip().upper() in {"UNKNOWN", "NOASSERTION"}
+        for value in license_texts
+    ):
+        license_texts = []
+    elif any(
+        not isinstance(value, str)
+        or not value.strip()
+        or value.strip().upper() in {"UNKNOWN", "NOASSERTION"}
+        for value in license_texts
+    ):
+        raise ValueError(
+            f"Malformed verbatim license text for {label}"
+        )
+    return list(license_texts)
 
 
-def copy_build_environment_license_report(platform, destination):
-    """Install the platform build-environment license inventory in a package."""
-    source = require_build_environment_license_report(platform)
-    destination = Path(destination)
-    destination.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, destination / source.name)
+COMMON_LICENSE_PATHS = {
+    "Apache-2.0": "/usr/share/common-licenses/Apache-2.0",
+}
 
 
-def append_debian_third_party_license_texts(copyright_path, license_report_path):
-    """Append scanned third-party license and NOTICE texts to Debian copyright.
-
-    Debian Policy requires distribution license texts to be represented in the
-    copyright file. pip-licenses 6.x emits plural LicenseTexts and NoticeText
-    fields in JSON when the corresponding file-content flags are enabled.
-    """
-    report_path = Path(license_report_path)
+def _load_license_inventory(report_path):
+    """Load and validate a nonempty pip-licenses JSON record list."""
+    report_path = Path(report_path)
     try:
         records = json.loads(report_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -81,28 +97,11 @@ def append_debian_third_party_license_texts(copyright_path, license_report_path)
             f"Third-party license inventory is empty or malformed: {report_path}"
         )
 
-    common_license_paths = {
-        "Apache-2.0": "/usr/share/common-licenses/Apache-2.0",
-    }
-    sections = [
-        "",
-        "Third-party distribution license texts",
-        "========================================",
-        "",
-        "The following verbatim license text(s) were reported for Python",
-        "distributions present in the Linux build environment. They are",
-        "included here for the corresponding package records; this inventory",
-        "does not identify every native or other non-Python component embedded",
-        "in the application binary.",
-        "",
-    ]
-
     for index, record in enumerate(records):
         if not isinstance(record, dict):
             raise ValueError(
                 f"Malformed third-party license record at index {index}"
             )
-
         name = record.get("Name")
         version = record.get("Version")
         license_value = record.get("License")
@@ -122,32 +121,79 @@ def append_debian_third_party_license_texts(copyright_path, license_report_path)
             raise ValueError(
                 f"Third-party license record for {name} has no identified license"
             )
+        _normalize_license_texts(record, index)
+    return records
 
-        license_texts = record.get("LicenseTexts", [])
-        if isinstance(license_texts, str):
-            if license_texts.strip().upper() in {"UNKNOWN", "NOASSERTION"}:
-                license_texts = []
-            else:
-                license_texts = [license_texts]
-        if not isinstance(license_texts, list):
-            raise ValueError(
-                f"Malformed verbatim license text for third-party package {name}"
-            )
-        if license_texts and all(
-            isinstance(value, str)
-            and value.strip().upper() in {"UNKNOWN", "NOASSERTION"}
-            for value in license_texts
-        ):
-            license_texts = []
-        elif any(
-            not isinstance(value, str)
-            or not value.strip()
-            or value.strip().upper() in {"UNKNOWN", "NOASSERTION"}
-            for value in license_texts
+
+def _validate_license_text_coverage(records):
+    """Require verbatim text for every record except the Debian fallback."""
+    for index, record in enumerate(records):
+        if _normalize_license_texts(record, index):
+            continue
+        name = record["Name"]
+        version = record["Version"]
+        license_value = record["License"]
+        license_names = [
+            value.strip() for value in license_value.split(";") if value.strip()
+        ]
+        if not license_names or any(
+            value not in COMMON_LICENSE_PATHS for value in license_names
         ):
             raise ValueError(
-                f"Malformed verbatim license text for third-party package {name}"
+                f"Missing verbatim license text for third-party package "
+                f"{name} ({version}); declared license: {license_value}"
             )
+
+
+def require_build_environment_license_report(platform):
+    """Return a validated platform license inventory or fail before packaging."""
+    report = DIST / f"third-party-licenses-{platform}.json"
+    if not report.is_file():
+        raise FileNotFoundError(
+            f"Required {platform} build-environment license report is missing: {report}"
+        )
+    records = _load_license_inventory(report)
+    _validate_license_text_coverage(records)
+    return report
+
+
+def copy_build_environment_license_report(platform, destination):
+    """Install the platform build-environment license inventory in a package."""
+    source = require_build_environment_license_report(platform)
+    destination = Path(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination / source.name)
+
+
+def append_debian_third_party_license_texts(copyright_path, license_report_path):
+    """Append scanned third-party license texts to Debian copyright.
+
+    Debian Policy requires distribution license texts to be represented in the
+    copyright file. pip-licenses 6.x emits plural LicenseTexts and NoticeText
+    fields in JSON when the corresponding file-content flags are enabled.
+    """
+    report_path = Path(license_report_path)
+    records = _load_license_inventory(report_path)
+    _validate_license_text_coverage(records)
+    common_license_paths = COMMON_LICENSE_PATHS
+    sections = [
+        "",
+        "Third-party distribution license texts",
+        "========================================",
+        "",
+        "The following verbatim license text(s) were reported for Python",
+        "distributions present in the Linux build environment. They are",
+        "included here for the corresponding package records; this inventory",
+        "does not identify every native or other non-Python component embedded",
+        "in the application binary.",
+        "",
+    ]
+
+    for index, record in enumerate(records):
+        name = record["Name"]
+        version = record["Version"]
+        license_value = record["License"]
+        license_texts = _normalize_license_texts(record, index)
 
         sections.extend(
             [
@@ -172,13 +218,6 @@ def append_debian_third_party_license_texts(copyright_path, license_report_path)
             license_names = [
                 value.strip() for value in license_value.split(";") if value.strip()
             ]
-            if not license_names or any(
-                value not in common_license_paths for value in license_names
-            ):
-                raise ValueError(
-                    f"Missing verbatim license text for third-party package "
-                    f"{name} ({version}); declared license: {license_value}"
-                )
             for license_name in license_names:
                 sections.append(
                     f"License text for {license_name} is provided by the Debian "
@@ -207,18 +246,75 @@ def clean(target="all"):
         DIST.mkdir(parents=True, exist_ok=True)
 
 
+def stage_pyinstaller_modules(destination):
+    """Copy only source files from modules/ for PyInstaller's dynamic loader.
+
+    module_registry.py loads modules from the filesystem at runtime, so the
+    module source tree must travel with the binary.  Tracked/generated state
+    (knowledge.db stores, HNSW/pickle artifacts, weight directories, bytecode)
+    must never be bundled.
+    """
+    source_root = Path(ROOT) / "modules"
+    if not source_root.is_dir():
+        raise FileNotFoundError(f"Required modules source directory is missing: {source_root}")
+
+    destination = Path(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    skipped_parts = {"__pycache__", "knowledge.db", "weights"}
+    for source in sorted(source_root.rglob("*.py")):
+        relative = source.relative_to(source_root)
+        if any(part in skipped_parts for part in relative.parts):
+            continue
+        if source.is_symlink():
+            raise RuntimeError(f"Refusing to stage a symlinked module source: {source}")
+        if not source.is_file():
+            continue
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        copied += 1
+    if copied == 0:
+        raise FileNotFoundError(f"No module source files found under {source_root}")
+    return destination
+
+
 def build_binary():
     """PyInstaller → single self-contained binary (no Python needed on target)."""
     print("[build] Building binary with PyInstaller...")
+    for required in (
+        ROOT / "config",
+        ROOT / "interface" / "web",
+        ROOT / "version.txt",
+        ROOT / "main.py",
+    ):
+        if not required.exists():
+            raise FileNotFoundError(f"Required PyInstaller input is missing: {required}")
+
     sep = os.pathsep
-    subprocess.run([
-        "pyinstaller",
-        "--onefile",
-        "--name", "ocbrain",
-        "--add-data", f"{ROOT / 'config'}{sep}config",
-        "--add-data", f"{ROOT / 'interface' / 'web'}{sep}interface/web",
-        str(ROOT / "main.py"),
-    ], check=True)
+    with tempfile.TemporaryDirectory(prefix="ocbrain-pyinstaller-") as temporary:
+        temp_root = Path(temporary)
+        staged_modules = stage_pyinstaller_modules(temp_root / "modules")
+        command = [
+            "pyinstaller",
+            "--noconfirm",
+            "--onefile",
+            "--name", "ocbrain",
+            "--distpath", str(DIST),
+            "--workpath", str(temp_root / "work"),
+            "--specpath", str(temp_root / "spec"),
+            "--add-data", f"{ROOT / 'config'}{sep}config",
+            "--add-data", f"{ROOT / 'interface' / 'web'}{sep}interface/web",
+            "--add-data", f"{staged_modules}{sep}modules",
+            "--add-data", f"{ROOT / 'version.txt'}{sep}.",
+            "--collect-submodules", "modules",
+            str(ROOT / "main.py"),
+        ]
+        subprocess.run(command, check=True, cwd=str(ROOT))
+
+    binary = DIST / ("ocbrain.exe" if os.name == "nt" else "ocbrain")
+    if not binary.is_file():
+        raise FileNotFoundError(f"PyInstaller did not produce the expected binary: {binary}")
     copy_license_documents(DIST)
     print("[build] Binary built.")
 
@@ -226,22 +322,28 @@ def build_binary():
 def build_deb():
     """Build .deb package for Debian/Ubuntu."""
     print("[build] Building .deb...")
+    require_build_environment_license_report("linux")
+    binary = DIST / "ocbrain"
+    if not binary.is_file():
+        raise FileNotFoundError(f"Required Linux binary is missing: {binary}")
     pkg_dir = DIST / f"ocbrain_{VERSION}_amd64"
+    if pkg_dir.exists():
+        shutil.rmtree(pkg_dir)
     for sub in ["DEBIAN", "usr/bin", "usr/lib/systemd/user",
                 "usr/share/applications", "usr/share/doc/ocbrain"]:
         (pkg_dir / sub).mkdir(parents=True, exist_ok=True)
 
-    # Control file
+    # Control file. The PyInstaller binary is standalone; it does not require
+    # a system Python runtime.
     (pkg_dir / "DEBIAN" / "control").write_text(f"""Package: ocbrain
 Version: {VERSION}
 Architecture: amd64
 Maintainer: Moncif <hello@ocbrain.io>
-Depends: python3 (>= 3.11)
 Description: OCBrain — local self-learning AI assistant
 """)
 
     # Binary
-    shutil.copy(ROOT / "dist" / "ocbrain", pkg_dir / "usr/bin/ocbrain")
+    shutil.copy(binary, pkg_dir / "usr/bin/ocbrain")
     os.chmod(pkg_dir / "usr/bin/ocbrain", 0o755)
 
     # Systemd user service
@@ -321,6 +423,7 @@ item in the application binary.
 def build_rpm_spec():
     """Generate .spec file for RPM build (Fedora/RHEL/COPR)."""
     print("[build] Generating .spec for RPM...")
+    require_build_environment_license_report("linux")
     spec = DIST / "ocbrain.spec"
     today = date.today()
     weekdays = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -389,7 +492,6 @@ pkgdesc="Local AI assistant with self-learning expert modules"
 arch=('x86_64')
 url="https://github.com/1h0lde4/ocbrain-v4.1"
 license=('Apache-2.0')
-depends=('python>=3.11')
 source=(
   "ocbrain-linux-amd64::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-linux-amd64"
   "LICENSE::https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/LICENSE"
@@ -410,8 +512,11 @@ package() {{
 def build_nsis():
     """Generate NSIS installer script for Windows."""
     print("[build] Generating NSIS script for Windows...")
-    copy_license_documents(DIST)
+    binary = DIST / "ocbrain.exe"
+    if not binary.is_file():
+        raise FileNotFoundError(f"Required Windows binary is missing: {binary}")
     require_build_environment_license_report("windows")
+    copy_license_documents(DIST)
     nsi = DIST / "ocbrain_installer.nsi"
     nsi.write_text(f"""!define APP_NAME "OCBrain"
 !define APP_VERSION "{VERSION}"
@@ -447,9 +552,21 @@ SectionEnd
 
 
 def build_macos_pkg():
-    """Generate macOS LaunchAgent plist + package structure."""
+    """Generate macOS LaunchAgent plist + package structure and build the .pkg."""
     print("[build] Generating macOS package structure...")
+    src_bin = DIST / "ocbrain"
+    if not src_bin.is_file():
+        raise FileNotFoundError(f"Required macOS binary is missing: {src_bin}")
+    pkgbuild = shutil.which("pkgbuild")
+    if not pkgbuild:
+        raise RuntimeError(
+            "pkgbuild is required to build the macOS package; refusing to emit an incomplete staging tree"
+        )
+    require_build_environment_license_report("macos")
+
     pkg_dir = DIST / "ocbrain-macos"
+    if pkg_dir.exists():
+        shutil.rmtree(pkg_dir)
     la_dir  = pkg_dir / "Library" / "LaunchAgents"
     la_dir.mkdir(parents=True, exist_ok=True)
 
@@ -472,28 +589,25 @@ def build_macos_pkg():
     copy_license_documents(docs_dir)
     copy_build_environment_license_report("macos", docs_dir)
 
-    # Also build usr/local/bin structure for the binary if it was already built
     bin_dir = pkg_dir / "usr" / "local" / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
-    src_bin = DIST / "ocbrain"
-    if src_bin.exists():
-        shutil.copy(src_bin, bin_dir / "ocbrain")
-        os.chmod(bin_dir / "ocbrain", 0o755)
-        print("[build] macOS binary copied to package root.")
+    shutil.copy(src_bin, bin_dir / "ocbrain")
+    os.chmod(bin_dir / "ocbrain", 0o755)
+    print("[build] macOS binary copied to package root.")
 
-    # Check if pkgbuild tool is available, and run it to produce .pkg
-    if shutil.which("pkgbuild"):
-        print("[build] Building macOS package installer (.pkg) with pkgbuild...")
-        subprocess.run([
-            "pkgbuild",
-            "--identifier", "io.ocbrain",
-            "--version", VERSION,
-            "--root", str(pkg_dir),
-            str(DIST / "ocbrain-macos.pkg")
-        ], check=True)
-        print(f"[build] macOS .pkg built at {DIST / 'ocbrain-macos.pkg'}")
-    else:
-        print("[build] pkgbuild not found in PATH, skipping macOS .pkg creation (expected on non-macOS host).")
+    print("[build] Building macOS package installer (.pkg) with pkgbuild...")
+    subprocess.run([
+        pkgbuild,
+        "--identifier", "io.ocbrain",
+        "--version", VERSION,
+        "--root", str(pkg_dir),
+        str(DIST / "ocbrain-macos.pkg")
+    ], check=True)
+    if not (DIST / "ocbrain-macos.pkg").is_file():
+        raise FileNotFoundError(
+            f"pkgbuild did not produce the expected package: {DIST / 'ocbrain-macos.pkg'}"
+        )
+    print(f"[build] macOS .pkg built at {DIST / 'ocbrain-macos.pkg'}")
 
 
 def build_homebrew_cask():
@@ -520,27 +634,54 @@ end
 """)
     print(f"[build] Homebrew Cask written: {cask}")
 
+BUILDERS = {
+    "binary":    build_binary,
+    "deb":       build_deb,
+    "rpm":       build_rpm_spec,
+    "arch":      build_pkgbuild,
+    "windows":   build_nsis,
+    "macos":     build_macos_pkg,
+    "homebrew":  build_homebrew_cask,
+}
+
+
+def run_builder(target, builders=None):
+    """Run one target (or all targets), returning a non-zero status on failure."""
+    builders = BUILDERS if builders is None else builders
+    if target == "all":
+        clean("all")
+        failed = []
+        for name, builder in builders.items():
+            try:
+                builder()
+            except Exception as exc:
+                print(f"[build] {name} failed: {exc}", file=sys.stderr)
+                failed.append(name)
+        if failed:
+            print(
+                f"[build] Failed targets: {', '.join(failed)}",
+                file=sys.stderr,
+            )
+            return 1
+        return 0
+    if target not in builders:
+        print(
+            f"Unknown target: {target}. Available: {list(builders.keys())}",
+            file=sys.stderr,
+        )
+        return 2
+    clean(target)
+    try:
+        builders[target]()
+    except Exception as exc:
+        print(
+            f"[build] {target} failed: {exc}",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
 if __name__ == "__main__":
     target = sys.argv[1] if len(sys.argv) > 1 else "all"
-    clean(target)
-
-    builders = {
-        "binary":    build_binary,
-        "deb":       build_deb,
-        "rpm":       build_rpm_spec,
-        "arch":      build_pkgbuild,
-        "windows":   build_nsis,
-        "macos":     build_macos_pkg,
-        "homebrew":  build_homebrew_cask,
-    }
-
-    if target == "all":
-        for name, fn in builders.items():
-            try:
-                fn()
-            except Exception as e:
-                print(f"[build] {name} failed: {e}")
-    elif target in builders:
-        builders[target]()
-    else:
-        print(f"Unknown target: {target}. Available: {list(builders.keys())}")
+    raise SystemExit(run_builder(target))

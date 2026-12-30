@@ -26,6 +26,15 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
 
+      - name: Verify Linux build architecture
+        shell: bash
+        run: |
+          arch="$(uname -m)"
+          if [[ "$arch" != "x86_64" ]]; then
+            echo "::error::Linux release artifacts are named amd64 but this runner reports $arch"
+            exit 1
+          fi
+
       - name: Write version file
         env:
           RELEASE_VERSION: ${{ github.event.inputs.version }}
@@ -39,18 +48,16 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install chromadb==0.5.3 numpy==1.26.4 scipy==1.13.1
-          pip install -r requirements.txt
-          pip install pyinstaller
-
-      - name: Build Binary
-        run: python install/build.py binary
+          python -m pip install --upgrade "pip==26.3.1"
+          python -m pip install chromadb==0.5.3 numpy==1.26.4 scipy==1.13.1
+          python -m pip install -r requirements.txt
+          python -m pip install "pyinstaller==6.22.3"
 
       - name: Generate linux build-environment SBOM and license report
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p dist
           python -m venv .audit-tools
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             AUDIT_PY=".audit-tools/Scripts/python.exe"
@@ -77,7 +84,13 @@ jobs:
             --with-license-files --with-notices --with-notice-files --with-urls --with-authors --without-paths \
             --output-file "dist/third-party-licenses-linux.json"
 
+          python scripts/complete_license_inventory.py \
+            --report "dist/third-party-licenses-linux.json"
+
           python -m pip freeze --all > "dist/build-environment-linux.freeze.txt"
+
+      - name: Build Binary
+        run: python install/build.py binary
 
       - name: Build RPM Spec & PKGBUILD
         run: |
@@ -105,6 +118,7 @@ jobs:
             dist/build-environment-linux.sbom.cdx.json
             dist/build-environment-linux.freeze.txt
             dist/third-party-licenses-linux.json
+          if-no-files-found: error
 
   build-windows:
     runs-on: windows-latest
@@ -120,6 +134,16 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
 
+      - name: Verify Windows build architecture
+        shell: bash
+        run: |
+          arch="$(uname -m)"
+          processor="${PROCESSOR_ARCHITECTURE:-}"
+          if [[ "$arch" != "x86_64" ]] || [[ -n "$processor" && "$processor" != "AMD64" ]]; then
+            echo "::error::Windows release artifacts are named amd64 but this runner reports $arch/$processor"
+            exit 1
+          fi
+
       - name: Write version file
         env:
           RELEASE_VERSION: ${{ github.event.inputs.version }}
@@ -133,25 +157,23 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install chromadb==0.5.3 numpy==1.26.4 scipy==1.13.1
-          pip install -r requirements.txt
-          pip install pyinstaller
+          python -m pip install --upgrade "pip==26.3.1"
+          python -m pip install chromadb==0.5.3 numpy==1.26.4 scipy==1.13.1
+          python -m pip install -r requirements.txt
+          python -m pip install "pyinstaller==6.22.3"
 
       - name: Install NSIS
         run: |
-          choco install nsis -y
+          choco install nsis --version=3.13.0 --no-progress -y
           if not exist "C:\Program Files (x86)\NSIS\makensis.exe" exit /b 1
           "C:\Program Files (x86)\NSIS\makensis.exe" /VERSION
         shell: cmd
-
-      - name: Build Binary
-        run: python install/build.py binary
 
       - name: Generate windows build-environment SBOM and license report
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p dist
           python -m venv .audit-tools
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             AUDIT_PY=".audit-tools/Scripts/python.exe"
@@ -178,12 +200,19 @@ jobs:
             --with-license-files --with-notices --with-notice-files --with-urls --with-authors --without-paths \
             --output-file "dist/third-party-licenses-windows.json"
 
+          python scripts/complete_license_inventory.py \
+            --report "dist/third-party-licenses-windows.json"
+
           python -m pip freeze --all > "dist/build-environment-windows.freeze.txt"
+
+      - name: Build Binary
+        run: python install/build.py binary
 
       - name: Build Windows Installer
         run: |
-          python install/build.py windows
-          "C:\Program Files (x86)\NSIS\makensis.exe" dist\ocbrain_installer.nsi
+          python install/build.py windows || exit /b 1
+          cd dist || exit /b 1
+          "C:\Program Files (x86)\NSIS\makensis.exe" ocbrain_installer.nsi
         shell: cmd
 
       - name: Rename binary for release
@@ -199,13 +228,14 @@ jobs:
             dist/ocbrain-windows-amd64.exe
             dist/LICENSE
             dist/NOTICE
-            dist/*.exe
+            dist/ocbrain-*-setup.exe
             dist/build-environment-windows.sbom.cdx.json
             dist/build-environment-windows.freeze.txt
             dist/third-party-licenses-windows.json
+          if-no-files-found: error
 
   build-macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: Checkout exact dispatch commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -217,6 +247,15 @@ jobs:
         with:
           python-version: '3.12'
           cache: 'pip'
+
+      - name: Verify macOS build architecture
+        shell: bash
+        run: |
+          arch="$(uname -m)"
+          if [[ "$arch" != "x86_64" ]]; then
+            echo "::error::macOS release artifacts are named amd64 but this runner reports $arch"
+            exit 1
+          fi
 
       - name: Write version file
         env:
@@ -231,18 +270,16 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install chromadb==0.5.3 numpy==1.26.4 scipy==1.13.1
-          pip install -r requirements.txt
-          pip install pyinstaller
-
-      - name: Build Binary
-        run: python install/build.py binary
+          python -m pip install --upgrade "pip==26.3.1"
+          python -m pip install chromadb==0.5.3 numpy==1.26.4 scipy==1.13.1
+          python -m pip install -r requirements.txt
+          python -m pip install "pyinstaller==6.22.3"
 
       - name: Generate macos build-environment SBOM and license report
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p dist
           python -m venv .audit-tools
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             AUDIT_PY=".audit-tools/Scripts/python.exe"
@@ -269,7 +306,13 @@ jobs:
             --with-license-files --with-notices --with-notice-files --with-urls --with-authors --without-paths \
             --output-file "dist/third-party-licenses-macos.json"
 
+          python scripts/complete_license_inventory.py \
+            --report "dist/third-party-licenses-macos.json"
+
           python -m pip freeze --all > "dist/build-environment-macos.freeze.txt"
+
+      - name: Build Binary
+        run: python install/build.py binary
 
       - name: Build macOS PKG
         run: |
@@ -293,6 +336,7 @@ jobs:
             dist/build-environment-macos.sbom.cdx.json
             dist/build-environment-macos.freeze.txt
             dist/third-party-licenses-macos.json
+          if-no-files-found: error
 
   build-android:
     runs-on: ubuntu-latest
@@ -318,49 +362,32 @@ jobs:
           printf '%s\n' "${RELEASE_VERSION#v}" > version.txt
         shell: bash
 
-      - name: Install System Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y openjdk-17-jdk build-essential libffi-dev libssl-dev zip unzip
-
-      - name: Install python-for-android
-        run: |
-          pip install --upgrade pip
-          pip install python-for-android virtualenv
-
       - name: Build Android package
+        shell: bash
         run: |
-          # Stage only the source needed by the Termux bundle and p4a private payload.
-          # Include project licensing documents in both distribution forms.
+          set -euo pipefail
+          # Stage the curated Termux source bundle. Android APK assembly is not
+          # provided by this workflow; the Termux archive is the required deliverable.
           mkdir -p dist/android/package
-          cp -a main.py core modules config requirements.txt version.txt pyproject.toml setup.sh install.sh LICENSE NOTICE dist/android/package/
+          cp -a main.py core modules config interface learning install \
+            requirements.txt version.txt pyproject.toml setup.sh install.sh \
+            README.md LICENSE NOTICE dist/android/package/
 
           # Do not distribute runtime state, generated ChromaDB stores, model weights,
           # Python bytecode, or per-module trained artifacts from the source checkout.
           find dist/android/package -type d \
-            \( -name "__pycache__" -o -name "knowledge.db" \
-               -o -path "*/weights/active" -o -path "*/weights/previous" \
-               -o -path "*/weights/pending" \) -prune -exec rm -rf {} +
+            \( -name "__pycache__" -o -name "knowledge.db" -o -name "weights" \) \
+            -prune -exec rm -rf {} +
           find dist/android/package -type f \
-            \( -name "*.pyc" -o -name "*.pyo" \) -delete
+            \( -name "*.pyc" -o -name "*.pyo" -o -name "*.sqlite" \
+               -o -name "*.sqlite3" -o -name "*.db" -o -name "*.bin" \
+               -o -name "*.pickle" -o -name "*.pkl" -o -name ".env" \) -delete
 
           test -s dist/android/package/LICENSE
           test -s dist/android/package/NOTICE
           tar -czf dist/android/ocbrain-android-termux.tar.gz -C dist/android/package .
-          tar -tzf dist/android/ocbrain-android-termux.tar.gz | grep -Fx './LICENSE'
-          tar -tzf dist/android/ocbrain-android-termux.tar.gz | grep -Fx './NOTICE'
-
-          # The APK private payload uses the same curated source tree rather than
-          # the entire repository checkout. APK build success is still a separate
-          # release-validation gate; the Termux archive does not depend on it.
-          p4a apk --private dist/android/package \
-            --package=io.ocbrain \
-            --name="OCBrain" \
-            --version=$(cat version.txt) \
-            --bootstrap=sdl2 \
-            --requirements=python3,fastapi,uvicorn,httpx,aiohttp,aiofiles,pydantic,tomli,tomli-w,PyYAML,watchdog,spacy,chromadb,sentence-transformers,scipy,beautifulsoup4,trafilatura,feedparser,datasketch,pystray,Pillow,sqlalchemy,click,rich,requests,python-dotenv \
-            --arch=arm64-v8a \
-            --release || true
+          python scripts/verify_android_bundle.py \
+            dist/android/ocbrain-android-termux.tar.gz
 
       - name: Upload Android Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -368,7 +395,7 @@ jobs:
           name: android-artifacts
           path: |
             dist/android/ocbrain-android-termux.tar.gz
-            *.apk
+          if-no-files-found: error
 
   release:
     needs: [build-linux, build-windows, build-macos, build-android]
@@ -436,7 +463,6 @@ jobs:
           shopt -s nullglob
           deb_files=(release-dist/*.deb)
           spec_files=(release-dist/*.spec)
-          exe_files=(release-dist/*.exe)
           setup_files=(release-dist/ocbrain-*-setup.exe)
           pkg_files=(release-dist/*.pkg)
           cask_files=(release-dist/*.rb)
@@ -454,19 +480,12 @@ jobs:
           }
           check_release_group "Debian package" "${deb_files[@]}"
           check_release_group "RPM spec" "${spec_files[@]}"
-          check_release_group "Windows executable or installer" "${exe_files[@]}"
           check_release_group "Windows NSIS installer" "${setup_files[@]}"
           check_release_group "macOS package" "${pkg_files[@]}"
           check_release_group "Homebrew Cask" "${cask_files[@]}"
 
-          apk_files=(release-dist/*.apk)
-          if (( ${#apk_files[@]} == 0 )); then
-            echo "::notice::No Android APK was produced; the curated Termux archive remains a required Android deliverable."
-          else
-            for file in "${apk_files[@]}"; do
-              test -s "$file" || { echo "::error::Android APK is empty: $file"; exit 1; }
-            done
-          fi
+          # Validate report shapes and the Android source archive, not just bytes.
+          python3 scripts/verify_release_assets.py release-dist
 
       - name: Verify release source commit and tag
         shell: bash
@@ -544,7 +563,6 @@ jobs:
             release-dist/*.pkg
             release-dist/*.rb
             release-dist/ocbrain-android-termux.tar.gz
-            release-dist/*.apk
             release-dist/LICENSE
             release-dist/NOTICE
             release-dist/build-environment-linux.sbom.cdx.json
@@ -558,6 +576,6 @@ jobs:
             release-dist/third-party-licenses-macos.json
           draft: false
           prerelease: false
-          fail_on_unmatched_files: false
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

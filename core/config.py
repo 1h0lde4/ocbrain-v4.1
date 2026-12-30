@@ -5,6 +5,7 @@ Loads: settings.toml, sources.toml, models.toml (existing)
 Hot-reloads on file change. No restart needed for most settings.
 """
 import sys
+import os
 import threading
 import time
 from pathlib import Path
@@ -18,7 +19,29 @@ else:
 import tomli_w
 import yaml   # FIX BUG 5+6: load YAML config files
 
-CONFIG_DIR = Path(__file__).parent.parent / "config"
+
+def _runtime_root() -> Path:
+    """Return a persistent, writable root for config and state.
+
+    A source checkout keeps config next to the source tree (__file__-relative).
+    A frozen --onefile build must not: __file__ sits in a per-run temporary
+    (_MEIPASS) directory that is read-only and ephemeral, so config writes
+    would fail or be lost on every start.  Frozen builds use a persistent
+    per-user directory instead, mirroring interface/auth.py::default_token_path.
+    """
+    if getattr(sys, "frozen", False):
+        home = str(Path.home())
+        if sys.platform.startswith("win"):
+            base = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
+            return Path(os.path.join(base, "OCBrain"))
+        if sys.platform == "darwin":
+            return Path(os.path.join(home, "Library", "Application Support", "OCBrain"))
+        base = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
+        return Path(os.path.join(base, "ocbrain"))
+    return Path(__file__).resolve().parent.parent
+
+
+CONFIG_DIR = _runtime_root() / "config"
 
 # A6 audit fix: per-module state keys that are rare, identity/lifecycle-defining
 # writes (module stage transitions, which model backs a module) and must hit disk

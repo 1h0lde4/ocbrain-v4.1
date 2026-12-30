@@ -74,17 +74,18 @@ Unsloth's [documented `FastLanguageModel.from_pretrained` example](https://huggi
 
 ## 4. Tracked binary and data candidates
 
-The current tree contains **27** files matching database, archive, index, pickle, bytecode, or binary-extension checks:
+The current tree contains **32** files matching database, archive, index, pickle, bytecode, binary-extension, or synthetic data checks:
 
 | Candidate | Count | Provenance state |
 |---|---:|---|
 | `data/context.sqlite` | 1 | Added in a historical `Add files via upload` commit. Contents were not inspected; origin, included data, and rights basis remain OPEN. |
+| `data/evals/coding.json`, `data/evals/knowledge.json`, `data/evals/system_ctrl.json`, `data/evals/web_search.json`, `evals/dataset.json` | 5 | Small synthetic evaluation datasets. Contents were not inspected; origin, inclusion basis, and any third-party data rights remain OPEN. `evals/run_eval.py` is a tracked runner script. |
 | `modules/{empty_test,mock,system_ctrl}/knowledge.db/chroma.sqlite3` | 3 | Persisted ChromaDB stores. Contents were not inspected; data origin and any embedded text remain OPEN. |
 | `modules/mock/knowledge.db/<index>/` HNSW files (`data_level0.bin`, `header.bin`, `length.bin`, `link_lists.bin`) and `index_metadata.pickle` | 5 | Generated index/metadata artifacts. The index's source data and exact generation history have not been established by content inspection. |
 | `docs/studies/evidence/live-check-draft-plan-batch-20261012T121543Z.zip` | 1 | Historical commit message describes it as an original repeated-run evidence batch; archive contents have not been inspected in this pass. |
 | `tests/**/__pycache__/*.pyc` | 17 | Generated Python bytecode caches; not third-party source attribution evidence. |
 
-All 27 paths have the same Git blob hashes on the reviewed PR head and the examined `main` baseline. **PR #163 did not add or modify them.** The current `.gitignore` excludes `data/context.sqlite`, `modules/*/knowledge.db/`, `__pycache__/`, and `*.py[cod]`, but ignore rules do not untrack existing files.
+All 32 paths have the same Git blob hashes on the reviewed PR head and the examined `main` baseline. **PR #163 did not add or modify them.** The current `.gitignore` excludes `data/context.sqlite`, `modules/*/knowledge.db/`, `__pycache__/`, and `*.py[cod]`, but ignore rules do not untrack existing files.
 
 The database and evidence ZIP bytes were deliberately not opened in this pass. Do not infer that they contain personal data, third-party content, or infringing material; their contents and rights basis remain unknown. Conversely, their presence in a public Git tree means the question is not resolved merely by excluding them from a platform installer.
 
@@ -102,7 +103,7 @@ This is evidence about the Python wheel/sdist from that CI run only, not about n
 
 ### Native and Android packaging
 
-The release workflow's Android staging step copies `main.py`, `core`, `modules`, `config`, and packaging files into a curated directory, then prunes `knowledge.db`, `__pycache__`, the `weights/active`, `weights/previous`, and `weights/pending` directories, and `.pyc`/`.pyo` files before creating the Termux archive and using the same directory as the APK private payload. It does not copy the top-level `data/` directory. This is verified workflow source, not a successful Android build or archive inspection.
+The release workflow's Android staging step copies `main.py`, `core`, `modules`, `config`, `interface`, `learning`, `install`, and packaging/legal files into a curated directory, then prunes `__pycache__`, `knowledge.db`, `weights`, generated binary/pickle/database files, and `.env` before creating a Termux source archive. It does not copy the top-level `data/` directory. APK assembly (python-for-android) was removed from the workflow; the Termux archive is the required Android deliverable, and no Android APK is claimed or produced. This is verified workflow source, not a successful Android build or archive inspection.
 
 `install/build.py`'s PyInstaller command explicitly adds `config` and `interface/web`; Debian, RPM, Arch, Windows and macOS package generators stage the built binary and legal documents. No native installer or standalone binary from the official release workflow has yet been inspected in this pass.
 #### Debian copyright and third-party inventory integration
@@ -141,7 +142,7 @@ Installer inclusion and release controls at the reviewed source snapshot:
 
 These are source-level packaging controls and mocked staging tests. The official release workflow has not yet built and inspected the actual `.deb`, NSIS `.exe`, macOS `.pkg`, RPM payload, Arch package, or their embedded reports. The third-party reports are build-environment inventories, not evidence that every file inside each final installer was individually identified and rights-cleared.
 
-**Android exception:** the Android path produces the curated Termux archive and may produce an APK, but it does not generate an Android-target SBOM or third-party license report, and the APK build remains best-effort. The Termux archive carries `LICENSE` and `NOTICE` but no Android-specific dependency report. Android's p4a recipes, native libraries, and target package graph remain an explicit distribution-provenance gap.
+**Android exception:** the Android path produces the curated Termux archive only; APK assembly was removed from the workflow and no Android APK is produced. The Termux archive carries `LICENSE` and `NOTICE` but no Android-target SBOM or third-party license report. Android native libraries and target package graph remain an explicit distribution-provenance gap.
 ## 6. Build-environment license reports: inventory, not clearance
 
 ### GitHub Actions workflow dependencies
@@ -170,7 +171,7 @@ The repository Rulesets API returned an empty list during this pass. The main-br
 1. Identify exact model revisions/manifests and SHA-256 digests; retain model cards, license texts, acceptable-use terms, and any required notices for the models actually selected or downloaded.
 2. Establish the source/creator/license of the README-linked OCBrain image.
 3. Have the owner inspect or explicitly disposition the contents and retention of `data/context.sqlite`, the three ChromaDB stores/index metadata, and the evidence ZIP. Do not infer their rights or privacy status from filenames.
-4. Review the actual desktop SBOM/license reports and establish a fail-closed handling policy for unknown or incompatible dependency licenses. Generate and review an Android-target SBOM if an APK is produced.
+4. Review the actual desktop SBOM/license reports and establish a fail-closed handling policy for unknown or incompatible dependency licenses. The Android Termux archive lacks an Android-target SBOM/third-party license inventory; generate one if any Android artifact is distributed.
 5. Build and inspect the actual native package set before publication; the Python wheel/sdist check is not a substitute.
 6. Establish appropriate signed/immutable release-tag and branch-protection controls, or record why they are unavailable.
 7. Complete contributor and AI-assisted-content rights review; authenticate the owner's rights in all original materials and the rights basis for any generated output. Git commit attribution alone is insufficient.  
@@ -193,7 +194,7 @@ The Debian packaging rule is described in [Debian Policy §12.5](https://www.deb
 
 The release workflow now generates each desktop build-environment license inventory before the native packaging step that consumes it. The Linux inventory is required by the Debian package staging, is referenced as a source by the generated RPM spec, and is included and checksummed by the generated Arch PKGBUILD. The Windows NSIS script now includes the Windows inventory in the installed files and removes it on uninstall. The macOS package staging includes the macOS inventory under `/usr/share/doc/ocbrain`. Tests assert those generated file references and the workflow order.
 
-The inventory is a build-environment report from the Python packaging environment. It is not proof that every component actually embedded in a PyInstaller binary is represented, not a file-level license map, and not an automated compatibility verdict. The current workflow does not reject unknown or incompatible license identifiers as a policy gate. The Android Termux/APK path still has no Android-target SBOM/license inventory; it remains an open release obligation.
+The inventory is a build-environment report from the Python packaging environment. It is not proof that every component actually embedded in a PyInstaller binary is represented, not a file-level license map, and not an automated compatibility verdict. The current workflow does not reject unknown or incompatible license identifiers as a policy gate. The Android Termux archive has no Android-target SBOM/license inventory; it remains an open release obligation.
 
 The changes are source- and test-level evidence only. The official release workflow has not been run to build and inspect actual `.deb`, `.rpm`, Arch packages, NSIS installers, or macOS `.pkg` artifacts. The unit tests mock `dpkg-deb`/platform packagers or inspect generated recipes/scripts; they do not verify the contents of real native package archives. The previously inspected Python wheel/sdist artifacts are from the earlier CI snapshot identified in §5, not this native-packaging follow-up.
 

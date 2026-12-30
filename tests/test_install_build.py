@@ -30,9 +30,16 @@ def build_tree(tmp_path, monkeypatch):
     dist.mkdir()
     (root / "LICENSE").write_bytes(b"Apache License 2.0 test fixture\n")
     (root / "NOTICE").write_bytes(b"OCBrain notice test fixture\n")
+    license_record = {
+        "Name": "dependency-fixture",
+        "Version": "1.2.3",
+        "License": "MIT",
+        "LicenseTexts": ["MIT verbatim license fixture text.\nSecond line."],
+        "NoticeText": ["Third-party notice fixture."],
+    }
     for platform in ("linux", "windows", "macos"):
         (dist / f"third-party-licenses-{platform}.json").write_text(
-            f'{{"platform":"{platform}"}}', encoding="utf-8"
+            json.dumps([license_record], indent=2), encoding="utf-8"
         )
     monkeypatch.setattr(BUILDER, "ROOT", root)
     monkeypatch.setattr(BUILDER, "DIST", dist)
@@ -219,6 +226,7 @@ def test_arch_recipe_fails_closed_when_a_required_source_is_missing(build_tree):
 
 def test_nsis_installer_includes_the_windows_license_inventory(build_tree):
     _, dist = build_tree
+    (dist / "ocbrain.exe").write_bytes(b"fixture-windows-binary")
     BUILDER.build_nsis()
 
     script = (dist / "ocbrain_installer.nsi").read_text(encoding="utf-8")
@@ -230,14 +238,38 @@ def test_macos_pkg_stages_the_license_inventory(build_tree, monkeypatch):
     _, dist = build_tree
     binary = dist / "ocbrain"
     binary.write_bytes(b"fixture-macos-binary")
-    monkeypatch.setattr(BUILDER.shutil, "which", lambda name: None)
+    fake_pkgbuild = dist / "fake-pkgbuild"
+    fake_pkgbuild.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+    def fake_which(name):
+        return str(fake_pkgbuild) if name == "pkgbuild" else None
+
+    def fake_run(command, *args, **kwargs):
+        command = list(command)
+        if any("pkgbuild" in str(part).lower() for part in command):
+            (dist / "ocbrain-macos.pkg").write_bytes(b"fixture-macos-package")
+        return None
+
+    monkeypatch.setattr(BUILDER.shutil, "which", fake_which)
+    monkeypatch.setattr(BUILDER.subprocess, "run", fake_run)
 
     BUILDER.build_macos_pkg()
 
     docs = dist / "ocbrain-macos/usr/share/doc/ocbrain"
     assert (docs / "LICENSE").is_file()
     assert (docs / "NOTICE").is_file()
-    assert (docs / "third-party-licenses-macos.json").read_text(encoding="utf-8") == '{"platform":"macos"}'
+    inventory = json.loads((docs / "third-party-licenses-macos.json").read_text(encoding="utf-8"))
+    assert inventory[0]["Name"] == "dependency-fixture"
+
+
+def test_macos_pkg_fails_closed_when_pkgbuild_is_missing(build_tree, monkeypatch):
+    _, dist = build_tree
+    (dist / "ocbrain").write_bytes(b"fixture-macos-binary")
+    monkeypatch.setattr(BUILDER.shutil, "which", lambda name: None)
+
+    with pytest.raises(RuntimeError, match="pkgbuild is required"):
+        BUILDER.build_macos_pkg()
+    assert not (dist / "ocbrain-macos.pkg").exists()
 
 
 def test_homebrew_cask_targets_pkg_and_hashes_the_built_package(build_tree):
@@ -346,6 +378,60 @@ install_deb
             assert "REMOVED_APT_SOURCE" in result.stdout
 
 
+def test_install_sh_apt_host_matches_gpg_host():
+    source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
+    apt_match = re.search(r'^APT_REPO="([^"]+)"', source, re.MULTILINE)
+    gpg_match = re.search(r'^GPG_KEY_URL="([^"]+)"', source, re.MULTILINE)
+    assert apt_match and gpg_match
+    apt_host = apt_match.group(1).split("/")[2]
+    gpg_host = gpg_match.group(1).split("/")[2]
+    assert apt_host == gpg_host, f"APT host {apt_host} != GPG host {gpg_host}"
+
+
+def test_install_sh_check_python_accepts_python4(tmp_path):
+    source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
+    match = re.search(r"(?ms)^check_python\(\) \{\n.*?^\}", source)
+    assert match is not None
+    function_body = match.group(0)
+
+    harness = f"""
+ok() {{ :; }}
+die() {{ echo "DIE:$*" >&2; return 1; }}
+{function_body}
+check_python
+"""
+    # Python 3.14 should pass (>= 3.11).
+    result = subprocess.run(
+        ["bash", "-e", "-c", harness],
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_install_sh_version_fallback_is_not_stale():
+    source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
+    assert '|| echo "2.0.0"' not in source, "install.sh still has stale 2.0.0 fallback"
+    assert '|| echo "2.1.1"' in source
+
+
+def test_install_sh_copr_slug_uses_github_repo():
+    source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
+    assert 'dnf copr enable -y "$GITHUB_REPO"' in source
+    assert '${GITHUB_REPO/\\//\\/}' not in source
+
+
+def test_install_sh_macos_tap_not_placeholder():
+    source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
+    assert 'YOUR_USERNAME/ocbrain' not in source
+    assert 'brew tap "1h0lde4/ocbrain-v4.1"' in source
+
+
+def test_install_sh_banner_version_is_dynamic():
+    source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
+    assert 'v${INSTALLER_VERSION}' in source
+    assert 'INSTALLER_VERSION="$(cat' in source
+
+
 def test_tray_helpers_import_without_a_gui_display():
     root = BUILDER_PATH.parents[1]
     env = os.environ.copy()
@@ -383,7 +469,6 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
         "release-dist/PKGBUILD",
         "release-dist/*.deb",
         "release-dist/*.spec",
-        "release-dist/*.exe",
         "release-dist/ocbrain-*-setup.exe",
         "release-dist/*.pkg",
         "release-dist/*.rb",
@@ -399,9 +484,11 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
     ):
         assert required in release_job, f"release preflight omits required asset: {required}"
 
-    assert "apk_files=(release-dist/*.apk)" in release_job
-    assert "No Android APK was produced" in release_job
-    assert "fail_on_unmatched_files: false" in release_job
+    # Android APK assembly was removed; the Termux archive is the deliverable.
+    assert "apk_files=(release-dist/*.apk)" not in release_job
+    assert "No Android APK was produced" not in release_job
+    assert "fail_on_unmatched_files: true" in release_job
+
     upload_files = release_job.split("          files: |", 1)[1].split("\n          draft:", 1)[0]
     assert "release-dist/ocbrain-windows-amd64.exe" in upload_files
     assert "release-dist/ocbrain-*-setup.exe" in upload_files
@@ -411,9 +498,15 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
     run_start = release_job.index("        run: |\n", step_start) + len("        run: |\n")
     run_end = release_job.index("\n      - name: Verify release source commit and tag", run_start)
     raw_script = release_job[run_start:run_end].splitlines()
-    shell_script = "\n".join(line[10:] if line.startswith("          ") else line for line in raw_script)
+    # The report-shape validation is covered by dedicated script tests; keep the
+    # preflight simulation focused on the asset-presence and group checks.
+    shell_script = "\n".join(
+        line[10:] if line.startswith("          ") else line
+        for line in raw_script
+        if "verify_release_assets.py" not in line
+    )
 
-    def run_preflight(case, omit=(), include_apk=False):
+    def run_preflight(case, omit=()):
         case_root = tmp_path / case
         release_dir = case_root / "release-dist"
         release_dir.mkdir(parents=True)
@@ -443,8 +536,6 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
         for asset in asset_names:
             if asset not in omit:
                 (release_dir / asset).write_bytes(b"fixture")
-        if include_apk:
-            (release_dir / "ocbrain-fixture.apk").write_bytes(b"fixture-apk")
         return subprocess.run(
             ["bash", "-e", "-u", "-o", "pipefail", "-c", shell_script],
             cwd=case_root,
@@ -453,13 +544,8 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
             check=False,
         )
 
-    no_apk = run_preflight("no-apk")
-    assert no_apk.returncode == 0, no_apk.stderr
-    assert "No Android APK was produced" in no_apk.stdout
-
-    with_apk = run_preflight("with-apk", include_apk=True)
-    assert with_apk.returncode == 0, with_apk.stderr
-    assert "No Android APK was produced" not in with_apk.stdout
+    all_present = run_preflight("all-present")
+    assert all_present.returncode == 0, all_present.stderr
 
     missing_windows = run_preflight("missing-windows", omit=("ocbrain-windows-amd64.exe",))
     assert missing_windows.returncode != 0

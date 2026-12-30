@@ -10,7 +10,7 @@ set -euo pipefail
 GITHUB_REPO="1h0lde4/ocbrain-v4.1"
 GITHUB_RAW="https://raw.githubusercontent.com/${GITHUB_REPO}/main"
 GITHUB_API="https://api.github.com/repos/${GITHUB_REPO}/releases/latest"
-APT_REPO="https://1h0ld4r.github.io/ocbrain/apt"
+APT_REPO="https://1h0lde4.github.io/ocbrain/apt"
 GPG_KEY_URL="https://1h0lde4.github.io/ocbrain/apt/ocbrain.gpg"
 
 RED='\033[0;31m'; GRN='\033[0;32m'; YLW='\033[1;33m'; BLU='\033[0;34m'; NC='\033[0m'
@@ -19,10 +19,13 @@ ok()    { echo -e "${GRN}[ocbrain]${NC} ✓ $*"; }
 warn()  { echo -e "${YLW}[ocbrain]${NC} ⚠ $*"; }
 die()   { echo -e "${RED}[ocbrain]${NC} ✗ $*"; exit 1; }
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+INSTALLER_VERSION="$(cat "$SCRIPT_DIR/../version.txt" 2>/dev/null || echo "2.1.1")"
+
 banner() {
     echo ""
     echo "  ╔══════════════════════════════════════╗"
-    echo "  ║   OCBrain  Installer  v2.0   ║"
+    echo "  ║   OCBrain  Installer  v${INSTALLER_VERSION}   ║"
     echo "  ║   github.com/${GITHUB_REPO}  ║"
     echo "  ╚══════════════════════════════════════╝"
     echo ""
@@ -44,18 +47,21 @@ detect_os() {
 
 check_python() {
     command -v python3 &>/dev/null || die "Python 3 not found. Install Python 3.11+ first."
-    local ver major minor
-    ver=$(python3 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')")
-    major=$(echo "$ver" | cut -d. -f1)
-    minor=$(echo "$ver" | cut -d. -f2)
-    [[ "$major" -ge 3 && "$minor" -ge 11 ]] || die "Python 3.11+ required (found $ver)"
+    local ver
+    ver=$(python3 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')")
+    # Tuple comparison: Python 4.x is acceptable; only reject below (3, 11, 0).
+    python3 -c "
+import sys
+if sys.version_info[:3] < (3, 11, 0):
+    raise SystemExit(1)
+" || die "Python 3.11+ required (found $ver)"
     ok "Python $ver"
 }
 
 get_latest_version() {
     curl -fsSL "$GITHUB_API" 2>/dev/null \
         | grep '"tag_name"' | cut -d'"' -f4 | tr -d 'v' \
-        || echo "2.0.0"
+        || echo "2.1.1"
 }
 
 # ── Installation methods ──────────────────────────────────────
@@ -65,14 +71,6 @@ install_pip() {
     pip3 install --upgrade pip --quiet
     pip3 install "git+https://github.com/${GITHUB_REPO}.git" --quiet
     ok "Installed via pip"
-}
-
-install_pip_release() {
-    local ver="$1"
-    info "Installing release v${ver} via pip..."
-    pip3 install --upgrade pip --quiet
-    pip3 install "https://github.com/${GITHUB_REPO}/archive/refs/tags/v${ver}.tar.gz" --quiet
-    ok "Installed v${ver} via pip"
 }
 
 install_deb() {
@@ -99,6 +97,9 @@ install_deb() {
                 if sudo apt-get install -y ocbrain 2>/dev/null; then
                     ok "Installed via apt"
                     return
+                else
+                    warn "OCBrain package install failed — removing its source and falling back to pip"
+                    sudo rm -f /etc/apt/sources.list.d/ocbrain.list /usr/share/keyrings/ocbrain.gpg || true
                 fi
             else
                 warn "OCBrain APT metadata refresh failed — removing its source and falling back to pip"
@@ -120,7 +121,7 @@ install_deb() {
 install_rpm() {
     info "Installing via dnf (Fedora/RHEL)..."
     if command -v dnf &>/dev/null; then
-        if sudo dnf copr enable -y "${GITHUB_REPO/\//\/}" 2>/dev/null; then
+        if sudo dnf copr enable -y "$GITHUB_REPO" 2>/dev/null; then
             sudo dnf install -y ocbrain 2>/dev/null && { ok "Installed via dnf"; return; }
         fi
     fi
@@ -148,17 +149,31 @@ install_macos() {
         info "Installing Homebrew..."
         /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
     fi
-    if brew tap "YOUR_USERNAME/ocbrain" 2>/dev/null && \
+    if brew tap "1h0lde4/ocbrain-v4.1" 2>/dev/null && \
        brew install --cask ocbrain 2>/dev/null; then
         ok "Installed via Homebrew"
     else
         warn "Homebrew tap not ready — falling back to pip"
         install_pip
     fi
-    # LaunchAgent autostart
-    local plist="$HOME/Library/LaunchAgents/io.ocbrain.plist"
+    # LaunchAgent autostart (generated locally, never fetched from a remote URL).
+    local plist_dir="$HOME/Library/LaunchAgents"
+    local plist="$plist_dir/io.ocbrain.plist"
+    mkdir -p "$plist_dir"
     if [[ ! -f "$plist" ]]; then
-        curl -fsSL "${GITHUB_RAW}/install/io.ocbrain.plist" -o "$plist" 2>/dev/null || true
+        cat > "$plist" << 'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>             <string>io.ocbrain</string>
+  <key>ProgramArguments</key>  <array><string>ocbrain</string></array>
+  <key>RunAtLoad</key>         <true/>
+  <key>KeepAlive</key>         <true/>
+</dict>
+</plist>
+PLIST
         launchctl load "$plist" 2>/dev/null || true
     fi
 }

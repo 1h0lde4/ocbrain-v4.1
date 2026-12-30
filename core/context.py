@@ -5,7 +5,9 @@ Memory cache: format_for_prompt() returns cached string for same session turn.
 """
 import json
 import logging
+import os
 import sqlite3
+import sys
 import threading
 import time
 from pathlib import Path
@@ -13,7 +15,22 @@ from typing import Optional
 
 log = logging.getLogger(__name__)
 
-DB_PATH = Path(__file__).parent.parent / "data" / "context.sqlite"
+
+def _runtime_root() -> Path:
+    """Return a persistent, writable root for runtime state (see core/config.py)."""
+    if getattr(sys, "frozen", False):
+        home = str(Path.home())
+        if sys.platform.startswith("win"):
+            base = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
+            return Path(os.path.join(base, "OCBrain"))
+        if sys.platform == "darwin":
+            return Path(os.path.join(home, "Library", "Application Support", "OCBrain"))
+        base = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
+        return Path(os.path.join(base, "ocbrain"))
+    return Path(__file__).resolve().parent.parent
+
+
+DB_PATH = _runtime_root() / "data" / "context.sqlite"
 
 
 class Turn:
