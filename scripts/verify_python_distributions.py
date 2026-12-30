@@ -5,8 +5,11 @@ from __future__ import annotations
 
 import argparse
 import email
+import os
+import subprocess
 import sys
 import tarfile
+import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
@@ -115,6 +118,55 @@ def verify_wheel(path: Path) -> None:
         fail(f"{path.name} is not a valid wheel ZIP: {exc}")
 
 
+def verify_wheel_runtime(path: Path) -> None:
+    """Import the unpacked wheel in an isolated site-packages layout and test runtime paths."""
+    with tempfile.TemporaryDirectory(prefix="ocbrain-wheel-smoke-") as temporary:
+        root = Path(temporary)
+        site_packages = root / "site-packages"
+        site_packages.mkdir()
+        with zipfile.ZipFile(path) as archive:
+            archive.extractall(site_packages)
+
+        # The updater's requests dependency is not needed by current_version(); provide
+        # a tiny import stub so this distribution-only job need not install runtime deps.
+        (site_packages / "requests.py").write_text("", encoding="utf-8")
+        smoke = """
+from importlib.metadata import version
+from pathlib import Path
+from core.runtime.paths import CONFIG_DIR, DATA_DIR, MODULES_DIR, PROJECT_ROOT, RUNTIME_ROOT, IS_SOURCE_CHECKOUT
+from core.brain_version import BrainVersionManager
+from interface.updater import current_version
+
+assert version("ocbrain") == "1.0.0"
+assert not IS_SOURCE_CHECKOUT
+assert RUNTIME_ROOT != PROJECT_ROOT
+assert BrainVersionManager().app_version == "1.0.0"
+assert current_version() == "1.0.0"
+for name in ("models.toml", "settings.toml", "settings.yaml", "sources.toml", "user_prefs.yaml"):
+    assert (CONFIG_DIR / name).is_file(), name
+assert (MODULES_DIR / "coding" / "module.py").is_file()
+assert DATA_DIR.is_dir()
+print("wheel runtime smoke test passed")
+"""
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(site_packages)
+        env["XDG_DATA_HOME"] = str(root / "xdg-data")
+        env["LOCALAPPDATA"] = str(root / "local-app-data")
+        env["HOME"] = str(root / "home")
+        result = subprocess.run(
+            [sys.executable, "-c", smoke],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            fail(
+                f"{path.name} failed installed-wheel runtime smoke test: "
+                f"stdout={result.stdout!r}; stderr={result.stderr!r}"
+            )
+
+
 def verify_sdist(path: Path) -> None:
     try:
         with tarfile.open(path, "r:gz") as archive:
@@ -186,11 +238,12 @@ def main() -> int:
         fail(f"expected exactly one ocbrain sdist, found {len(sdists)}")
 
     verify_wheel(wheels[0])
+    verify_wheel_runtime(wheels[0])
     verify_sdist(sdists[0])
 
     print(f"PASS: {wheels[0].name}")
     print(f"PASS: {sdists[0].name}")
-    print("PEP 639 metadata, LICENSE/NOTICE files, safe archive paths, and generated-artifact exclusions verified.")
+    print("PEP 639 metadata, LICENSE/NOTICE files, installed-wheel runtime, safe archive paths, and generated-artifact exclusions verified.")
     return 0
 
 
