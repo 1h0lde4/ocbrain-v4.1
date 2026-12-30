@@ -324,7 +324,7 @@ jobs:
             release-dist/*.spec
             release-dist/PKGBUILD
             release-dist/ocbrain-windows-amd64.exe
-            release-dist/*.exe
+            release-dist/ocbrain-*-setup.exe
             release-dist/ocbrain-macos-amd64
             release-dist/*.pkg
             release-dist/*.rb
