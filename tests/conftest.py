@@ -17,12 +17,12 @@ def _isolate_context_database() -> None:
     database so no test opens or writes the checkout's copy (DEBT-012)."""
     tmp = tempfile.mkdtemp(prefix="ocbrain-test-context-")
     atexit.register(shutil.rmtree, tmp, ignore_errors=True)
-    checkout_db = str(Path(__file__).resolve().parent.parent / "data" / "context.sqlite")
+    checkout_db = os.path.realpath(Path(__file__).resolve().parent.parent / "data" / "context.sqlite")
     test_db = os.path.join(tmp, "context.sqlite")
     real_connect = sqlite3.connect
 
     def redirect(database, *args, **kwargs):
-        return real_connect(test_db if str(database) == checkout_db else database, *args, **kwargs)
+        return real_connect(test_db if os.path.realpath(str(database)) == checkout_db else database, *args, **kwargs)
 
     sqlite3.connect = redirect
     try:
