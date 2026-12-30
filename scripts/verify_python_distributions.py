@@ -66,6 +66,20 @@ def verify_wheel(path: Path) -> None:
             if "main.py" not in names:
                 fail(f"{path.name} omits main.py, required by the ocbrain-start console entry point")
 
+            entry_point_paths = [
+                name for name in names
+                if name.endswith(".dist-info/entry_points.txt")
+            ]
+            if len(entry_point_paths) != 1:
+                fail(f"{path.name} must contain exactly one .dist-info/entry_points.txt")
+            entry_points = archive.read(entry_point_paths[0]).decode("utf-8")
+            for required_entry in (
+                "ocbrain = interface.cli:cli",
+                "ocbrain-start = main:main",
+            ):
+                if required_entry not in entry_points.splitlines():
+                    fail(f"{path.name} is missing console entry point: {required_entry}")
+
             metadata_paths = [
                 name for name in names
                 if name.endswith(".dist-info/METADATA")
