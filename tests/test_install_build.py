@@ -358,6 +358,123 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
     assert "Required release asset group is empty: Windows NSIS installer" in missing_setup.stdout
 
 
+@pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="release guard fixture requires bash")
+def test_release_tag_guard_creates_and_verifies_exact_remote_commit(tmp_path):
+    root = BUILDER_PATH.parents[1]
+    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    step_start = workflow.index("      - name: Verify release source commit and tag")
+    run_start = workflow.index("        run: |\\n", step_start) + len("        run: |\\n")
+    run_end = workflow.index("\\n      - name: Create Release and Upload Assets", run_start)
+    raw_lines = workflow[run_start:run_end].splitlines()
+    shell_script = "\\n".join(
+        line[10:] if line.startswith("          ") else line
+        for line in raw_lines
+    )
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_git = fake_bin / "git"
+    fake_git.write_text(
+        """#!/usr/bin/env python3
+import os
+import pathlib
+import sys
+
+state = pathlib.Path(os.environ["FAKE_TAG_STATE"])
+mode = os.environ.get("FAKE_TAG_MODE", "none")
+log = pathlib.Path(os.environ["FAKE_GIT_LOG"])
+with log.open("a", encoding="utf-8") as stream:
+    stream.write(" ".join(sys.argv[1:]) + "\\n")
+
+if sys.argv[1] == "ls-remote":
+    ref = sys.argv[-1]
+    if state.exists():
+        sha, kind = state.read_text(encoding="utf-8").splitlines()
+        if ref.endswith("^{}"):
+            if kind == "annotated":
+                print(sha, ref, sep="\\t")
+        elif kind == "lightweight":
+            print(sha, ref, sep="\\t")
+    raise SystemExit(0)
+
+if sys.argv[1] == "push":
+    source_sha = sys.argv[-1].split(":", 1)[0]
+    if mode == "race":
+        state.write_text("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\\nrace\\n", encoding="utf-8")
+        raise SystemExit(1)
+    if state.exists():
+        raise SystemExit(1)
+    state.write_text(source_sha + "\\nlightweight\\n", encoding="utf-8")
+    raise SystemExit(0)
+
+raise SystemExit(2)
+""",
+        encoding="utf-8",
+    )
+    fake_git.chmod(0o755)
+
+    build_sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    other_sha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+    def run_guard(name, *, mode="none", initial=None, ref="refs/heads/main", tag="v2.1.1"):
+        case = tmp_path / name
+        case.mkdir()
+        state = case / "tag.state"
+        log = case / "git.log"
+        if initial is not None:
+            state.write_text(initial[0] + "\\n" + initial[1] + "\\n", encoding="utf-8")
+        env = {
+            **os.environ,
+            "PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+            "FAKE_TAG_STATE": str(state),
+            "FAKE_GIT_LOG": str(log),
+            "FAKE_TAG_MODE": mode,
+            "REPOSITORY_URL": "https://github.com/example/ocbrain.git",
+            "RELEASE_REF": ref,
+            "RELEASE_SHA": build_sha,
+            "RELEASE_TAG": tag,
+        }
+        result = subprocess.run(
+            ["bash", "-e", "-c", shell_script],
+            cwd=case,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        return result, state, log
+
+    created, state, log = run_guard("create-missing")
+    assert created.returncode == 0, created.stderr
+    assert state.read_text(encoding="utf-8").splitlines() == [build_sha, "lightweight"]
+    assert "push origin" in log.read_text(encoding="utf-8")
+
+    for kind in ("lightweight", "annotated"):
+        reused, state, log = run_guard(f"reuse-{kind}", initial=(build_sha, kind))
+        assert reused.returncode == 0, reused.stderr
+        assert " push " not in f" {log.read_text(encoding='utf-8')} "
+
+    mismatch, _, _ = run_guard("mismatch", initial=(other_sha, "lightweight"))
+    assert mismatch.returncode != 0
+    assert "already points to" in mismatch.stderr
+
+    non_main, _, log = run_guard("non-main", ref="refs/heads/release")
+    assert non_main.returncode != 0
+    assert not log.exists()
+
+    prerelease, _, log = run_guard("prerelease", tag="v2.1.1-rc.1")
+    assert prerelease.returncode != 0
+    assert not log.exists()
+
+    unprefixed, _, log = run_guard("unprefixed", tag="2.1.1")
+    assert unprefixed.returncode != 0
+    assert not log.exists()
+
+    race, state, _ = run_guard("concurrent-create-race", mode="race")
+    assert race.returncode != 0
+    assert state.read_text(encoding="utf-8").splitlines()[0] == other_sha
+
 def test_release_tag_guard_uses_shell_newlines_for_remote_ref_parsing():
     root = BUILDER_PATH.parents[1]
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
