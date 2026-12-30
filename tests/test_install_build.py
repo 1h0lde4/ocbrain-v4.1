@@ -537,8 +537,11 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
         release_dir.mkdir(parents=True)
         asset_names = (
             "ocbrain-linux-amd64",
+            "ocbrain-start-linux-amd64",
             "ocbrain-windows-amd64.exe",
+            "ocbrain-start-windows-amd64.exe",
             "ocbrain-macos-amd64",
+            "ocbrain-start-macos-amd64",
             "ocbrain-android-termux.tar.gz",
             "LICENSE",
             "NOTICE",
