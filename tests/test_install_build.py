@@ -6,6 +6,7 @@ import importlib.util
 import os
 import re
 import subprocess
+import shutil
 import sys
 import tomllib
 from pathlib import Path
