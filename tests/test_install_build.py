@@ -159,7 +159,7 @@ def test_nsis_installer_includes_the_windows_license_inventory(build_tree):
 
     script = (dist / "ocbrain_installer.nsi").read_text(encoding="utf-8")
     assert 'File "third-party-licenses-windows.json"' in script
-    assert 'Delete "$INSTDIR\\\\third-party-licenses-windows.json"' in script
+    assert 'Delete "$INSTDIR\\third-party-licenses-windows.json"' in script
 
 
 def test_macos_pkg_stages_the_license_inventory(build_tree, monkeypatch):
