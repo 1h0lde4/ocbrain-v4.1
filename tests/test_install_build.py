@@ -52,7 +52,8 @@ def build_tree(tmp_path, monkeypatch):
 def test_debian_package_uses_usr_bin_and_usr_lib_for_managed_files(build_tree, monkeypatch):
     root, dist = build_tree
     binary = dist / "ocbrain"
-    binary.write_bytes(b"fixture-linux-binary")
+    binary.write_bytes(b"fixture-linux-cli")
+    (dist / "ocbrain-start").write_bytes(b"fixture-linux-service")
     license_report = dist / "third-party-licenses-linux.json"
     license_report.write_text(
         """[
@@ -82,8 +83,8 @@ def test_debian_package_uses_usr_bin_and_usr_lib_for_managed_files(build_tree, m
     assert not (package / "usr/local").exists()
     service = (package / "usr/lib/systemd/user/ocbrain.service").read_text()
     desktop = (package / "usr/share/applications/ocbrain.desktop").read_text()
-    assert "ExecStart=/usr/bin/ocbrain" in service
-    assert "Exec=/usr/bin/ocbrain" in desktop
+    assert "ExecStart=/usr/bin/ocbrain-start" in service
+    assert "Exec=/usr/bin/ocbrain-start" in desktop
 
     docs = package / "usr/share/doc/ocbrain"
     assert (docs / "LICENSE").read_bytes() == (root / "LICENSE").read_bytes()
@@ -195,11 +196,12 @@ def test_builder_has_one_executable_entry_point():
 def test_arch_recipe_uses_spdx_and_hashes_exact_source_bytes(build_tree):
     root, dist = build_tree
     binary = dist / "ocbrain"
-    binary.write_bytes(b"fixture-linux-binary\x00\x01")
+    binary.write_bytes(b"fixture-linux-cli\x00\x01")
+    (dist / "ocbrain-start").write_bytes(b"fixture-linux-service\x00\x01")
     license_report = dist / "third-party-licenses-linux.json"
     expected_hashes = [
         hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in (binary, root / "LICENSE", root / "NOTICE", license_report)
+        for path in (binary, dist / "ocbrain-start", root / "LICENSE", root / "NOTICE", license_report)
     ]
 
     BUILDER.build_pkgbuild()
@@ -208,9 +210,11 @@ def test_arch_recipe_uses_spdx_and_hashes_exact_source_bytes(build_tree):
     assert "license=('Apache-2.0')" in recipe
     assert "https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain-linux-amd64" in recipe
     assert "third-party-licenses-linux.json::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/third-party-licenses-linux.json" in recipe
-    assert f"sha256sums=('{expected_hashes[0]}' '{expected_hashes[1]}' '{expected_hashes[2]}' '{expected_hashes[3]}')" in recipe
+    assert "ocbrain-start-linux-amd64" in recipe
+    assert f"sha256sums=('{expected_hashes[0]}' '{expected_hashes[1]}' '{expected_hashes[2]}' '{expected_hashes[3]}' '{expected_hashes[4]}')" in recipe
     assert "SKIP" not in recipe
     assert 'install -Dm755 "$srcdir/ocbrain-linux-amd64" "$pkgdir/usr/bin/ocbrain"' in recipe
+    assert 'install -Dm755 "$srcdir/ocbrain-start-linux-amd64" "$pkgdir/usr/bin/ocbrain-start"' in recipe
     assert "/usr/local/bin/ocbrain" not in recipe
     assert 'install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/ocbrain/LICENSE"' in recipe
     assert 'install -Dm644 "$srcdir/NOTICE" "$pkgdir/usr/share/licenses/ocbrain/NOTICE"' in recipe
@@ -226,18 +230,24 @@ def test_arch_recipe_fails_closed_when_a_required_source_is_missing(build_tree):
 
 def test_nsis_installer_includes_the_windows_license_inventory(build_tree):
     _, dist = build_tree
-    (dist / "ocbrain.exe").write_bytes(b"fixture-windows-binary")
+    (dist / "ocbrain.exe").write_bytes(b"fixture-windows-cli")
+    (dist / "ocbrain-start.exe").write_bytes(b"fixture-windows-service")
     BUILDER.build_nsis()
 
     script = (dist / "ocbrain_installer.nsi").read_text(encoding="utf-8")
     assert 'File "third-party-licenses-windows.json"' in script
+    assert 'File "ocbrain-start.exe"' in script
+    assert 'ocbrain-start.exe' in script
+    assert 'Delete "$INSTDIR\\ocbrain-start.exe"' in script
+    assert 'Delete "$INSTDIR\\uninstall.exe"' in script
     assert 'Delete "$INSTDIR\\third-party-licenses-windows.json"' in script
 
 
 def test_macos_pkg_stages_the_license_inventory(build_tree, monkeypatch):
     _, dist = build_tree
     binary = dist / "ocbrain"
-    binary.write_bytes(b"fixture-macos-binary")
+    binary.write_bytes(b"fixture-macos-cli")
+    (dist / "ocbrain-start").write_bytes(b"fixture-macos-service")
     fake_pkgbuild = dist / "fake-pkgbuild"
     fake_pkgbuild.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
 
@@ -264,7 +274,8 @@ def test_macos_pkg_stages_the_license_inventory(build_tree, monkeypatch):
 
 def test_macos_pkg_fails_closed_when_pkgbuild_is_missing(build_tree, monkeypatch):
     _, dist = build_tree
-    (dist / "ocbrain").write_bytes(b"fixture-macos-binary")
+    (dist / "ocbrain").write_bytes(b"fixture-macos-cli")
+    (dist / "ocbrain-start").write_bytes(b"fixture-macos-service")
     monkeypatch.setattr(BUILDER.shutil, "which", lambda name: None)
 
     with pytest.raises(RuntimeError, match="pkgbuild is required"):
@@ -304,15 +315,17 @@ def test_rpm_spec_declares_and_installs_its_binary_and_legal_sources(build_tree)
     spec = (dist / "ocbrain.spec").read_text(encoding="utf-8")
     assert "License: Apache-2.0" in spec
     assert "Source0: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain-linux-amd64" in spec
-    assert "Source1: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v9.8.7/LICENSE" in spec
-    assert "Source2: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v9.8.7/NOTICE" in spec
-    assert "Source3: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/third-party-licenses-linux.json" in spec
+    assert "Source1: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain-start-linux-amd64" in spec
+    assert "Source2: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v9.8.7/LICENSE" in spec
+    assert "Source3: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v9.8.7/NOTICE" in spec
+    assert "Source4: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/third-party-licenses-linux.json" in spec
     assert "install -D -m 755 %{SOURCE0} %{buildroot}%{_bindir}/ocbrain" in spec
-    assert "install -D -m 644 %{SOURCE1} %{buildroot}/usr/share/licenses/ocbrain/LICENSE" in spec
-    assert "install -D -m 644 %{SOURCE2} %{buildroot}/usr/share/licenses/ocbrain/NOTICE" in spec
-    assert "install -D -m 644 %{SOURCE3} %{buildroot}/usr/share/doc/ocbrain/third-party-licenses-linux.json" in spec
+    assert "install -D -m 755 %{SOURCE1} %{buildroot}%{_bindir}/ocbrain-start" in spec
+    assert "install -D -m 644 %{SOURCE2} %{buildroot}/usr/share/licenses/ocbrain/LICENSE" in spec
+    assert "install -D -m 644 %{SOURCE3} %{buildroot}/usr/share/licenses/ocbrain/NOTICE" in spec
+    assert "install -D -m 644 %{SOURCE4} %{buildroot}/usr/share/doc/ocbrain/third-party-licenses-linux.json" in spec
     assert "/usr/share/doc/ocbrain/third-party-licenses-linux.json" in spec
-    assert "%files\n%{_bindir}/ocbrain" in spec
+    assert "%files\n%{_bindir}/ocbrain\n%{_bindir}/ocbrain-start" in spec
     assert "/usr/local/" not in spec
     assert "$(date" not in spec
     changelog_headers = [line for line in spec.splitlines() if line.startswith("* ")]
