@@ -178,8 +178,17 @@ def _red_mark(violation: type[ContractViolation], debt: str, finding: str, tc: s
 # Backend parametrization
 # ======================================================================
 
+def _backend() -> DockerBackend:
+    # A host without registry access names a locally built canary image here;
+    # unset, the pinned product image is used.
+    local_canary = os.environ.get("OCBRAIN_TEST_CANARY_IMAGE")
+    if local_canary:
+        return DockerBackend(image_ref=_IMAGE, canary_image=local_canary)
+    return DockerBackend(image_ref=_IMAGE)
+
+
 _BACKEND_FACTORIES: dict[str, Callable[[], DockerBackend]] = {
-    "docker": lambda: DockerBackend(image_ref=_IMAGE),
+    "docker": lambda: _backend(),
 }
 
 

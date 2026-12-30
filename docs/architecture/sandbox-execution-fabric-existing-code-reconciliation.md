@@ -1928,3 +1928,51 @@ As recorded at the time, this was a decision for the owner, and nothing was chan
 **Owner decision (2026-12-22): approved.** Asked whether to remove the four TC-03 expected-failure markers, change their four CI manifest entries to expected-pass and update the two tests that check those lists, the owner answered "Yes". Applied: the TC-03 case carries no marker (the B01 meta-test names it as the one earned case and fails if a marker returns); the four manifest entries are `b01-contract:tc03_*`, PASS, `security_contract`, unconditional (manifest 0.5.0); the manifest unit tests count four B01 xfails and four passes. This is earlier than spec §16's B13, is not a merge authorization, and closes no debt: TC-01, TC-02 and TC-04 are still expected to fail.
 
 One consequence follows from the pass being unconditional: on a Docker host without B11's networks TC-03 would now fail outright, which is the intended regression signal.
+
+## 26. B12: fixed proxy port, canary and fail-closed `create()` (2026-12-25)
+
+Branch `sandbox-network-isolation/b12-canary` (from `b11-lifecycle`), PR #160, base `sandbox-network-isolation/b01-base`. Code at `0e96fc4`, with the review fixes of 26.5 after it. Not merged.
+
+### 26.1 Owner decision
+
+On 2026-12-24 the owner answered "Accept b12 solution" to: a digest-pinned official busybox canary image, and a `ci.yml` step that downloads it and installs the two host rules on GitHub's temporary runner only.
+
+### 26.2 What was built
+
+- The proxy binds `SANDBOX_PROXY_PORT` 3128 on the sandbox's own gateway; a bind collision refuses the create.
+- The canary (`docker run`, `--pull never`, read-only, no capabilities, on the sandbox's network) must reach the proxy port and must not reach a listener the controller binds on `0.0.0.0`, judged both by its own exit status and by the listener. It is bounded at 30 s. Anything else raises `DockerBackendEnforcementError` and unwinds.
+- `SANDBOX_CANARY_IMAGE` is the busybox 1.37.0-musl index digest listed in `docker-library/repo-info`. No environment variable or request field changes it; the constructor argument is for tests. There is no off switch.
+- Re-run policy: every networked create runs the canary. The timer that spec section 7.5 also suggests is **not implemented** (for the owner to confirm).
+- `ci.yml` pulls the image and runs `provision_network_isolation.sh install` and `verify`.
+
+### 26.3 Evidence
+
+| Check | Where | Result |
+|---|---|---|
+| Hosted CI on `0e96fc4`, real pinned image, real rules | GitHub runner | 3047 passed, 31 skipped, 1 xfailed, 4 failed: the XPASS(strict) cases of 26.4 |
+| Rules absent; rules removed after install | VM | refused, "not enforced", baseline restored (TC-06) |
+| Canary image not provisioned | VM | refused, baseline restored |
+| Another service on 3128 | VM | refused, bind error, baseline restored (TC-12) |
+| Controller without `net_admin` | VM | create, run, destroy succeed (TC-21) |
+| Contract suite | VM | 8 passed, 2 skipped, 3 failed: TC-01 and TC-02 (XPASS), TC-03 `scan` |
+
+The VM canary was built from the host's busybox 1.36.1, not the pinned image; the VM is the one of section 24.8. The `scan` failure, rerun alone, is `HarnessError`: the probe hit the sandbox time limit under software emulation. It is not a contract violation and the case passed on hosted CI. The VM checks used a fixed capacity of 8.
+
+### 26.4 Open: four markers
+
+With the rules installed, TC-01, TC-02 and both TC-04 cases pass, so their strict markers report XPASS and the `tests` job is red. Removing them is B13's scope (spec section 16) and was not part of the decision in 26.1. **For the owner.** Until B13 records its evidence, DEBT-039 and DEBT-040 stay open in `KNOWN_ISSUES.md`.
+
+The evidence in 26.3 was collected before the review of 26.5.
+
+### 26.5 Review of the B12 diff and fixes (2026-12-30)
+
+A second agent, without the author's notes, reviewed `a246192..8104679` (code, CI and tests), with no Docker daemon. It found no way for the pinned image to get a sandbox accepted that should be refused. Its four findings, all addressed:
+
+1. A canary container that could not be removed was forgotten when the network removal then succeeded: the slot was released and nothing was logged. It is now recorded as stranded and the slot stays held until a later pass removes it. The fake daemon hid this by letting an exited canary keep its network busy; it no longer does. That a real daemon removes a network whose only container has exited was not checked here.
+2. The canary carried `ocbrain.sandbox=1`, the value of the networks. It now carries `ocbrain.sandbox=true`, as sandbox containers do.
+3. The verdict accepted any exit status of the negative probe except 0, 126 and 127, including 124 and 143, where `nc` was killed while still running. Only 1, a failed connect, now counts.
+4. Nothing failed if the proxy lost its fixed port or a stranded canary was not retried. Tests now cover both; each was checked by breaking the code.
+
+Residual, from the design in spec section 7.3: the negative probe shows that one ephemeral host port is unreachable, not that the DROP rule is installed. A host with its own default-deny INPUT that also allows 3128 would pass without the DROP rule, and whatever else that host allows would be reachable from the sandbox. **For the owner.**
+
+Hosted CI on `f9f3195` (the fixes): 3051 passed, 31 skipped, 1 xfailed, 4 failed, the same XPASS(strict) cases as 26.4, with 0 unlisted outcomes. Real sandboxes were still created there, so the pinned image's `nc` exits 1 on a blocked connect. The VM checks were not rerun on the fixed code.
