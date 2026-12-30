@@ -4,15 +4,34 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'The release version tag (e.g., v2.0.0)'
+        description: 'Stable release version tag; publishing requires DEVELOPMENT_STAGE=Stable'
         required: true
-        default: 'v2.1.1'
+        default: 'v1.0.0'
 
 permissions:
   contents: read
 
 jobs:
+  validate-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact dispatch commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Require explicit stable-stage authorization
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$(tr -d '\r\n' < DEVELOPMENT_STAGE)"
+          if [[ "$stage" != "Stable" ]]; then
+            echo "::error::Stable release blocked: DEVELOPMENT_STAGE is '$stage', expected 'Stable'."
+            exit 1
+          fi
+
   build-linux:
+    needs: validate-release
     runs-on: ubuntu-latest
     steps:
       - name: Checkout exact dispatch commit
@@ -121,6 +140,7 @@ jobs:
           if-no-files-found: error
 
   build-windows:
+    needs: validate-release
     runs-on: windows-latest
     steps:
       - name: Checkout exact dispatch commit
@@ -235,6 +255,7 @@ jobs:
           if-no-files-found: error
 
   build-macos:
+    needs: validate-release
     runs-on: macos-15-intel
     steps:
       - name: Checkout exact dispatch commit
@@ -339,6 +360,7 @@ jobs:
           if-no-files-found: error
 
   build-android:
+    needs: validate-release
     runs-on: ubuntu-latest
     steps:
       - name: Checkout exact dispatch commit
@@ -398,7 +420,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [build-linux, build-windows, build-macos, build-android]
+    needs: [validate-release, build-linux, build-windows, build-macos, build-android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
