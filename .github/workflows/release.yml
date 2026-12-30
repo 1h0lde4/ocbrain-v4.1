@@ -282,6 +282,7 @@ jobs:
           deb_files=(release-dist/*.deb)
           spec_files=(release-dist/*.spec)
           exe_files=(release-dist/*.exe)
+          setup_files=(release-dist/ocbrain-*-setup.exe)
           pkg_files=(release-dist/*.pkg)
           cask_files=(release-dist/*.rb)
           check_release_group() {
@@ -299,6 +300,7 @@ jobs:
           check_release_group "Debian package" "${deb_files[@]}"
           check_release_group "RPM spec" "${spec_files[@]}"
           check_release_group "Windows executable or installer" "${exe_files[@]}"
+          check_release_group "Windows NSIS installer" "${setup_files[@]}"
           check_release_group "macOS package" "${pkg_files[@]}"
           check_release_group "Homebrew Cask" "${cask_files[@]}"
 
