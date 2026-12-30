@@ -1,7 +1,7 @@
 # License History and Transition Record
 
 **Status:** Evidence-based historical record; not a legal opinion, ownership instrument, license adoption, or governance act.  
-**Prepared:** 29 December 2026  
+**Prepared:** 30 December 2026  
 **Working baseline examined:** `main` at `8b6cc4329e3560143d45cd2d754509b4ecce48d3` (28 December 2026).  
 **Implementation branch:** `legal/apache-2.0-licensing-and-rights-policy`
 
@@ -23,11 +23,15 @@ The initial commit is:
 - Root `LICENSE` existed in this commit.
 - Initial LICENSE blob: `33db9f61f0809de206601b6e40fe483584210c83`
 - License text: MIT License.
-- The initial LICENSE contained a copyright attribution to a separate third-party project. The exact attribution remains visible in the original Git object but is not reproduced in current project materials.
+- The initial LICENSE contained the line `Copyright (c) 2025 OpenClaw`. The owner has clarified that this line was included by mistake and was not intended to attribute OCBrain authorship or ownership to the separate OpenClaw project.
 - The initial README also identified MIT.
 - The initial `pyproject.toml` declared MIT.
 
-The declarant's current clarification, dated **29 December 2026**, is that the project named in the historical copyright attribution is a separate project belonging to another party, not OCBrain and not an earlier identity of OCBrain. This is declarant-stated information, not independent authentication. No affiliation, succession, common ownership, permission, or source-code provenance is inferred from the historical attribution.
+The owner further clarifies that OCBrain previously used the identity **OpenClaw Brain**. That name reflected the original objective of developing a separately implemented local cognitive-brain service intended to integrate with the separate OpenClaw project through an API, reducing reliance on paid external AI providers. The project later outgrew that objective and adopted its current identity, **OCBrain (OverClocked Brain)**.
+
+The owner states that existing implementations were studied for research and technical understanding, while OCBrain itself was independently implemented from scratch. The owner expressly states that no source code from the separate OpenClaw project was copied, incorporated, ported, or adapted into OCBrain. These are owner/declarant statements, not independent forensic findings. The mistaken copyright line is not evidence of source-code reuse, common ownership, affiliation, or permission to use third-party materials.
+
+
 
 ### 2.2 LICENSE deletion — 23 June 2026
 
@@ -74,12 +78,16 @@ The GitHub Releases API returned no release records during this retrieval. That 
 The declarant has stated that:
 
 - Moncif declares himself the sole owner and sole human contributor to OCBrain.
-- The separate project named in the initial copyright attribution belongs to another party and is not OCBrain, a predecessor of OCBrain, or an OCBrain rights-holder.
+- OCBrain previously used the identity **OpenClaw Brain**. That identity reflected the original objective of creating a separately implemented local cognitive-brain service intended to integrate with the separate OpenClaw project through an API, reducing reliance on paid external AI providers. The project later outgrew that objective and adopted its current identity, **OCBrain (OverClocked Brain)**.
+- Existing implementations were studied for research and technical understanding. The declarant states that OCBrain was independently implemented from scratch and that no source code from the separate OpenClaw project was copied, incorporated, ported, or adapted.
+- The initial LICENSE line `Copyright (c) 2025 OpenClaw` was included by mistake and was not intended to attribute OCBrain authorship or ownership to the separate project.
 - `cd` was a shell command, not a person or collaborator.
 - AI tools/providers were used as development assistance, not as human collaborators or co-owners.
 - No external human collaboration, outside agreement, employment arrangement, contractual principal, or third-party governance authority existed as of the 29 December 2026 declaration.
 
-These are declarant statements, not independently authenticated findings. The historical third-party attribution is not adopted as an OCBrain copyright notice and does not establish that any source code, documentation, assets, or other materials associated with that separate project may be included or relicensed by OCBrain.
+These are declarant statements, not independently authenticated findings. The independent-implementation statement is not represented as the result of an independent forensic source-code audit. The former identity, integration objective, research activity, and erroneous copyright line do not establish source-code reuse, common ownership, affiliation, sponsorship, endorsement, or permission to use third-party materials.
+
+
 
 ## 5. Prospective licensing direction
 
@@ -106,14 +114,13 @@ The historical MIT and AGPL materials must be retained in repository history. Th
 
 ## 7. Remaining review items before merge and release
 
-The declarant's separation clarification has been received and recorded. The historical third-party attribution creates a provenance-review item. Remaining review items are:
+The owner's clarifications about the former project identity, original integration objective, independent implementation, and mistaken initial copyright line have been received and recorded as declarant statements. Remaining review items are:
 
-1. Complete a source-level provenance review, including any material potentially derived from the separate third-party project named in the historical attribution. Identify copied, adapted, generated, vendored, or embedded content and establish an applicable rights basis for each item. Do not apply Apache 2.0 to material unless the relevant rights-holder is entitled to grant it.
+1. Complete a neutral, repository-wide provenance review of materials actually incorporated into OCBrain, including third-party code and dependencies, vendored or adapted snippets, documentation and quotations, assets, fonts, images, icons, datasets, models and model weights, generated content, archives, databases, and other embedded material. Record the origin and applicable rights basis for each item included in a distribution. Do not infer source-code reuse from the former identity, original integration objective, research activity, or mistaken copyright line. Do not apply Apache 2.0 to material unless the relevant rights-holder is entitled to grant it.
 2. Determine whether source or binary copies were distributed outside GitHub while MIT or AGPL notices were present, and preserve any associated grants. This is relevant to historical-rights analysis; the prospective Apache transition does not purport to revoke prior permissions.
 3. Before official releases, prepare a reasonably complete dependency and third-party notice inventory, including packaged assets and generated distributions.
 
-These are release-assurance and historical-review items. The transition branch does not claim that every third-party or AI-assisted item has been independently cleared.
-The implementation branch now carries Apache 2.0 as the proposed prospective license for original OCBrain materials that the declarant states he is entitled to license. The branch does not claim that every third-party or AI-assisted item has been independently cleared, and it does not revoke prior grants. The default `main` branch remains unchanged until a merge. Any release should preserve the applicable third-party notices and identify the exact source version and license distributed.
+These are general release-assurance and historical-rights review items. The transition branch does not claim that every third-party or AI-assisted item has been independently cleared. The owner-stated independent-implementation declaration is not represented as an independent forensic audit. The default `main` branch remains unchanged until a merge. Any release should preserve applicable third-party notices and identify the exact source version and license distributed.
 
 ## 8. Evidence references
 

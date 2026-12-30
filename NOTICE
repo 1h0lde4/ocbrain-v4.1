@@ -1,14 +1,27 @@
 OCBrain
 Copyright 2026 Moncif (N4Z / 1h0lde4), for original project materials to which he holds the relevant rights.
 
-Project and third-party boundary
-The declarant states that OCBrain is a separate project and is not affiliated
-with, sponsored by, owned by, or a successor to any third-party project.
-The initial repository snapshot contained a historical copyright attribution
-to a separate project that the declarant states belongs to another party.
-This notice does not determine whether any repository material was derived
-from or lawfully obtained from that project. Source provenance must be
-assessed independently before any blanket licensing claim is made.
+Historical project context and attribution correction
+The owner states that OCBrain previously used the identity "OpenClaw Brain".
+That name reflected the original objective of developing a separately
+implemented local cognitive-brain service intended to integrate with the
+separate OpenClaw project through an API, reducing reliance on paid external
+AI providers. The project later outgrew that initial objective and adopted
+its current identity, OCBrain (OverClocked Brain).
+
+The initial repository LICENSE mistakenly included the line
+"Copyright (c) 2025 OpenClaw". The owner confirms that this was an erroneous
+entry, not an intended attribution of OCBrain authorship or ownership to the
+separate project. The owner further declares that OCBrain was independently
+implemented from scratch after studying existing implementations, and that
+no source code from the separate OpenClaw project was copied, incorporated,
+ported, or adapted into OCBrain.
+
+These are owner/declarant statements, not independent forensic findings.
+The historical name, integration objective, research activity, and erroneous
+copyright entry do not establish source-code reuse, common ownership,
+affiliation, sponsorship, endorsement, or permission to use third-party
+materials.
 
 Third-party materials
 Third-party software, dependencies, fonts, images, icons, datasets, models,
