@@ -125,9 +125,24 @@ def append_debian_third_party_license_texts(copyright_path, license_report_path)
 
         license_texts = record.get("LicenseTexts", [])
         if isinstance(license_texts, str):
-            license_texts = [license_texts]
-        if not isinstance(license_texts, list) or any(
-            not isinstance(value, str) or not value.strip()
+            if license_texts.strip().upper() in {"UNKNOWN", "NOASSERTION"}:
+                license_texts = []
+            else:
+                license_texts = [license_texts]
+        if not isinstance(license_texts, list):
+            raise ValueError(
+                f"Malformed verbatim license text for third-party package {name}"
+            )
+        if license_texts and all(
+            isinstance(value, str)
+            and value.strip().upper() in {"UNKNOWN", "NOASSERTION"}
+            for value in license_texts
+        ):
+            license_texts = []
+        elif any(
+            not isinstance(value, str)
+            or not value.strip()
+            or value.strip().upper() in {"UNKNOWN", "NOASSERTION"}
             for value in license_texts
         ):
             raise ValueError(
@@ -171,26 +186,11 @@ def append_debian_third_party_license_texts(copyright_path, license_report_path)
                 )
             sections.append("")
 
-        notice_texts = record.get("NoticeText", record.get("NoticeTexts", []))
-        if isinstance(notice_texts, str):
-            notice_texts = [notice_texts]
-        if not isinstance(notice_texts, list) or any(
-            not isinstance(value, str) or not value.strip()
-            for value in notice_texts
-        ):
-            raise ValueError(
-                f"Malformed third-party NOTICE text for package {name}"
-            )
-        for notice_index, notice_text in enumerate(notice_texts, start=1):
-            sections.extend(
-                [
-                    f"Third-party NOTICE text {notice_index} for {name} {version}:",
-                    "",
-                    notice_text,
-                    "" if notice_text.endswith("\n") else "",
-                    "",
-                ]
-            )
+        # pip-licenses 6.0.2 emits a singular NoticeText output field. Its
+        # formatter selects the first value from the distribution's notice
+        # list, so it cannot establish a complete set of third-party NOTICE
+        # texts. Keep the report as a sidecar; do not treat that field as
+        # exhaustive NOTICE preservation in the Debian copyright file.
 
     copyright_file = Path(copyright_path)
     with copyright_file.open("a", encoding="utf-8", newline="") as stream:
@@ -296,10 +296,13 @@ Third-party software, dependencies, assets, models, datasets, and other
 separately licensed materials are not relicensed by the project Apache
 license. They retain their own applicable copyright and license terms.
 The companion third-party-licenses-linux.json records the source
-inventory. Verbatim license texts reported for its Python distributions are
-appended below. This inventory is not a file-level determination of which
-components PyInstaller embeds, and it does not establish clearance for every
-native library or other non-Python item in the application binary.
+inventory, including NOTICE information reported by the scanner. The 6.0.2
+scanner output exposes NOTICE text through a singular field and does not
+establish a complete set of NOTICE files; that part of third-party notice
+preservation remains an explicit release obligation. This inventory is not
+a file-level determination of which components PyInstaller embeds, and it
+does not establish clearance for every native library or other non-Python
+item in the application binary.
 """,
         encoding="utf-8",
     )
