@@ -3,6 +3,8 @@
 import ast
 import hashlib
 import importlib.util
+import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -27,6 +29,22 @@ def build_tree(tmp_path, monkeypatch):
     monkeypatch.setattr(BUILDER, "DIST", dist)
     monkeypatch.setattr(BUILDER, "VERSION", "9.8.7")
     return root, dist
+
+
+
+def test_requirements_cover_all_project_core_dependencies():
+    root = BUILDER_PATH.parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    declared = {
+        re.match(r"^([A-Za-z0-9_.-]+)", item).group(1).lower().replace("_", "-")
+        for item in project["project"]["dependencies"]
+    }
+    installed = {
+        re.match(r"^([A-Za-z0-9_.-]+)", line).group(1).lower().replace("_", "-")
+        for line in (root / "requirements.txt").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    }
+    assert declared <= installed, f"requirements.txt omits project core dependencies: {sorted(declared - installed)}"
 
 
 def test_builder_has_one_executable_entry_point():
