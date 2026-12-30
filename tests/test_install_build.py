@@ -231,6 +231,7 @@ def test_release_requires_primary_assets_and_allows_missing_apk():
         "release-dist/*.deb",
         "release-dist/*.spec",
         "release-dist/*.exe",
+        "release-dist/ocbrain-*-setup.exe",
         "release-dist/*.pkg",
         "release-dist/*.rb",
     ):
