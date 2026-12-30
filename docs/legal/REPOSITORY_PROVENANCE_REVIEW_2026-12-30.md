@@ -79,7 +79,7 @@ The current tree contains **32** files matching database, archive, index, pickle
 | Candidate | Count | Provenance state |
 |---|---:|---|
 | `data/context.sqlite` | 1 | Added in a historical `Add files via upload` commit. Contents were not inspected; origin, included data, and rights basis remain OPEN. |
-| `data/evals/coding.json`, `data/evals/knowledge.json`, `data/evals/system_ctrl.json`, `data/evals/web_search.json`, `evals/dataset.json` | 5 | Small synthetic evaluation datasets. Contents were not inspected; origin, inclusion basis, and any third-party data rights remain OPEN. `evals/run_eval.py` is a tracked runner script. |
+| `data/evals/coding.json`, `data/evals/knowledge.json`, `data/evals/system_ctrl.json`, `data/evals/web_search.json`, `evals/dataset.json` | 5 | Contents inspected at PR head: short generic coding examples, general-knowledge Q&A, system-control action examples, and factual evaluation prompts. No external dataset identifiers, source citations, creator attribution, or license metadata are present in the files; no long verbatim passage was obvious in this bounded review. Their actual authorship/source, creation date, and rights basis remain OPEN. `evals/run_eval.py` is a tracked runner script. |
 | `modules/{empty_test,mock,system_ctrl}/knowledge.db/chroma.sqlite3` | 3 | Persisted ChromaDB stores. Contents were not inspected; data origin and any embedded text remain OPEN. |
 | `modules/mock/knowledge.db/<index>/` HNSW files (`data_level0.bin`, `header.bin`, `length.bin`, `link_lists.bin`) and `index_metadata.pickle` | 5 | Generated index/metadata artifacts. The index's source data and exact generation history have not been established by content inspection. |
 | `docs/studies/evidence/live-check-draft-plan-batch-20261012T121543Z.zip` | 1 | Historical commit message describes it as an original repeated-run evidence batch; archive contents have not been inspected in this pass. |
@@ -87,7 +87,7 @@ The current tree contains **32** files matching database, archive, index, pickle
 
 All 32 paths have the same Git blob hashes on the reviewed PR head and the examined `main` baseline. **PR #163 did not add or modify them.** The current `.gitignore` excludes `data/context.sqlite`, `modules/*/knowledge.db/`, `__pycache__/`, and `*.py[cod]`, but ignore rules do not untrack existing files.
 
-The database and evidence ZIP bytes were deliberately not opened in this pass. Do not infer that they contain personal data, third-party content, or infringing material; their contents and rights basis remain unknown. Conversely, their presence in a public Git tree means the question is not resolved merely by excluding them from a platform installer.
+The five evaluation JSON files were opened and inspected as described in the table. The SQLite database, persisted ChromaDB stores/indexes, and evidence ZIP bytes were deliberately not opened in this pass. Do not infer that these opaque files contain personal data, third-party content, or infringing material; their contents and rights basis remain unknown. Conversely, their presence in a public Git tree means the question is not resolved merely by excluding them from a platform installer.
 
 ## 5. Distribution boundary checked
 
