@@ -4,6 +4,7 @@ Loads: settings.toml, sources.toml, models.toml (existing)
        settings.yaml, user_prefs.yaml            (new in user's version)
 Hot-reloads on file change. No restart needed for most settings.
 """
+import sys
 import threading
 import time
 from pathlib import Path
