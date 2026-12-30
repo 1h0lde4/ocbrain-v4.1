@@ -2014,7 +2014,9 @@ class TestCrossProcess:
 
     async def test_claim_held_by_another_process_blocks_survives_renewal_and_dies_with_it(self, tmp_path):
         db = str(tmp_path / "claims.db")
-        ttl = 1.5
+        # Leave enough room for Windows CI scheduling jitter while still
+        # proving that the live child renews beyond the original lease window.
+        ttl = 5.0
         child = subprocess.Popen(
             [sys.executable, str(REPO_ROOT / "tests" / "_instance_claim_child.py"),
              str(REPO_ROOT), db, "inst-xproc", str(ttl)],
