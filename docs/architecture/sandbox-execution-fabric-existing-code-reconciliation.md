@@ -1974,3 +1974,5 @@ A second agent, without the author's notes, reviewed `a246192..8104679` (code, C
 4. Nothing failed if the proxy lost its fixed port or a stranded canary was not retried. Tests now cover both; each was checked by breaking the code.
 
 Residual, from the design in spec section 7.3: the negative probe shows that one ephemeral host port is unreachable, not that the DROP rule is installed. A host with its own default-deny INPUT that also allows 3128 would pass without the DROP rule, and whatever else that host allows would be reachable from the sandbox. **For the owner.**
+
+Hosted CI on `f9f3195` (the fixes): 3051 passed, 31 skipped, 1 xfailed, 4 failed, the same XPASS(strict) cases as 26.4, with 0 unlisted outcomes. Real sandboxes were still created there, so the pinned image's `nc` exits 1 on a blocked connect. The VM checks were not rerun on the fixed code.
