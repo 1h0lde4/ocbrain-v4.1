@@ -275,7 +275,7 @@ jobs:
     # branch-protection change). Green only if the matrix result AND both independent
     # per-interpreter receipts are exactly `success`. It never relies on the matrix result alone.
     name: tests
-    needs: [tests_matrix]
+    needs: [tests_matrix, python-distributions, token-acl-windows, workflow-claim-windows]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -284,6 +284,9 @@ jobs:
           MATRIX_RESULT: ${{ needs.tests_matrix.result }}
           PYTHON_311_RESULT: ${{ needs.tests_matrix.outputs.python_311_result }}
           PYTHON_312_RESULT: ${{ needs.tests_matrix.outputs.python_312_result }}
+          PYTHON_DISTRIBUTIONS_RESULT: ${{ needs.python-distributions.result }}
+          TOKEN_ACL_WINDOWS_RESULT: ${{ needs.token-acl-windows.result }}
+          WORKFLOW_CLAIM_WINDOWS_RESULT: ${{ needs.workflow-claim-windows.result }}
         run: |
           fail=0
           check() {
@@ -295,6 +298,9 @@ jobs:
           check "tests_matrix result" "$MATRIX_RESULT"
           check "Python 3.11 completion receipt" "$PYTHON_311_RESULT"
           check "Python 3.12 completion receipt" "$PYTHON_312_RESULT"
+          check "Python distributions" "$PYTHON_DISTRIBUTIONS_RESULT"
+          check "Windows token ACL" "$TOKEN_ACL_WINDOWS_RESULT"
+          check "Windows workflow claim" "$WORKFLOW_CLAIM_WINDOWS_RESULT"
           exit "$fail"
 
   token-acl-windows:
