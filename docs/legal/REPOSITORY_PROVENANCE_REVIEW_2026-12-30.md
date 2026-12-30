@@ -104,6 +104,13 @@ The release workflow's Android staging step copies `main.py`, `core`, `modules`,
 
 `install/build.py`'s PyInstaller command explicitly adds `config` and `interface/web`; Debian, RPM, Arch, Windows and macOS package generators stage the built binary and legal documents. No native installer or standalone binary from the official release workflow has yet been inspected in this pass.
 
+### Declared dependency surface and resolution reproducibility
+
+At reviewed PR head `544b658a9cb34cdaf0b3b1d811e20c88a7148ac6`, `requirements.txt` contains 27 direct entries (including the two pytest packages); `pyproject.toml` declares 25 runtime dependencies plus optional `training`, `voice`, and `dev` extras. Most requirements use lower-bound ranges, with upper bounds only for Sentence Transformers (`<4.0`) and spaCy (`<4.0`) among the core ML/model packages. ChromaDB is the only core runtime package exactly pinned (`chromadb==0.5.3`). Build-system dependencies (`setuptools>=77.0.3`, `wheel`) are also ranges.
+
+The optional `training` extra includes PyTorch, TRL, Transformers, Datasets, PEFT, and BitsAndBytes; `voice` includes OpenAI Whisper, pyttsx3, sounddevice, soundfile, and keyboard; `dev` includes pytest, pytest-asyncio, pytest-mock, and PyInstaller. The `all` extra selects training and voice.
+
+No `uv.lock`, `poetry.lock`, `Pipfile.lock`, `pdm.lock`, or equivalent resolved dependency lock was found in the tracked tree. Exact transitive versions and platform-specific dependency resolution can therefore vary between build environments. These declarations identify the dependency surface, but no full per-package license/notice compatibility review or license-policy verdict was performed here. The release SBOM/license reports described below are necessary evidence inputs, not automatic legal clearance.
 ## 6. Build-environment license reports: inventory, not clearance
 
 ### GitHub Actions workflow dependencies
