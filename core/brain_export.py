@@ -19,9 +19,9 @@ from pathlib import Path
 from typing import Optional, Union
 
 from core.module_paths import module_child
-from core.runtime.paths import DATA_DIR, MODULES_DIR, PROJECT_ROOT, RESOURCE_ROOT
+from core.runtime.paths import DATA_DIR, MODULES_DIR, RUNTIME_ROOT, RESOURCE_ROOT
 
-ROOT    = PROJECT_ROOT
+ROOT    = RUNTIME_ROOT
 MODULES = MODULES_DIR
 DATA    = DATA_DIR
 EXPORTS = DATA_DIR / "exports"
