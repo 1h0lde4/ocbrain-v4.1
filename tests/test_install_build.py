@@ -411,7 +411,8 @@ check_python
 def test_install_sh_version_fallback_is_not_stale():
     source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
     assert '|| echo "2.0.0"' not in source, "install.sh still has stale 2.0.0 fallback"
-    assert '|| echo "2.1.1"' in source
+    assert '|| echo "1.0.0"' in source
+    assert 'cat "$SCRIPT_DIR/version.txt"' in source
 
 
 def test_install_sh_copr_slug_uses_github_repo():
@@ -518,9 +519,9 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
             "LICENSE",
             "NOTICE",
             "PKGBUILD",
-            "ocbrain_2.1.1_amd64.deb",
+            "ocbrain_1.0.0_amd64.deb",
             "ocbrain.spec",
-            "ocbrain-2.1.1-setup.exe",
+            "ocbrain-1.0.0-setup.exe",
             "ocbrain-macos.pkg",
             "ocbrain.rb",
             "build-environment-linux.sbom.cdx.json",
@@ -551,7 +552,7 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
     assert missing_windows.returncode != 0
     assert "Required release asset missing or empty" in missing_windows.stdout
 
-    missing_setup = run_preflight("missing-nsis", omit=("ocbrain-2.1.1-setup.exe",))
+    missing_setup = run_preflight("missing-nsis", omit=("ocbrain-1.0.0-setup.exe",))
     assert missing_setup.returncode != 0
     assert "Required release asset group is empty: Windows NSIS installer" in missing_setup.stdout
 
@@ -753,6 +754,27 @@ step_project
     )
     assert valid.returncode == 0, valid.stderr
     assert "PIP_INSTALL" in valid.stdout
+
+
+def test_project_version_and_stage_are_formalized_as_pre_alpha():
+    root = BUILDER_PATH.parents[1]
+    assert (root / "version.txt").read_text(encoding="utf-8").strip() == "1.0.0"
+    assert (root / "DEVELOPMENT_STAGE").read_text(encoding="utf-8").strip() == "Pre-Alpha"
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    assert "Development Status :: 2 - Pre-Alpha" in project["project"]["classifiers"]
+    assert "Development Status :: 4 - Beta" not in project["project"]["classifiers"]
+
+
+def test_release_workflow_blocks_stable_publication_until_stable_stage():
+    root = BUILDER_PATH.parents[1]
+    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "  validate-release:" in workflow
+    assert "DEVELOPMENT_STAGE" in workflow
+    assert '[[ "$stage" != "Stable" ]]' in workflow
+    for job in ("build-linux", "build-windows", "build-macos", "build-android"):
+        section = workflow.split(f"  {job}:\n", 1)[1].split("\n  ", 1)[0]
+        assert "needs: validate-release" in section
+    assert "needs: [validate-release, build-linux, build-windows, build-macos, build-android]" in workflow
 
 
 def test_release_workflow_default_matches_project_version():
