@@ -12,8 +12,10 @@ from importlib.metadata import PackageNotFoundError, version as distribution_ver
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-BRAIN_STATE_PATH = Path(__file__).parent.parent / "data" / "brain_state.json"
-APP_VERSION_PATH = Path(__file__).parent.parent / "version.txt"
+from core.runtime.paths import DATA_DIR, RESOURCE_ROOT
+
+BRAIN_STATE_PATH = DATA_DIR / "brain_state.json"
+APP_VERSION_PATH = RESOURCE_ROOT / "version.txt"
 
 def current_app_version() -> str:
     """Resolve the app version from a source/frozen file or installed wheel metadata."""
