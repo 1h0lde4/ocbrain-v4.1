@@ -41,6 +41,8 @@ def test_debian_package_uses_usr_bin_and_usr_lib_for_managed_files(build_tree, m
     root, dist = build_tree
     binary = dist / "ocbrain"
     binary.write_bytes(b"fixture-linux-binary")
+    license_report = dist / "third-party-licenses-linux.json"
+    license_report.write_text('{"inventory":"fixture"}', encoding="utf-8")
 
     commands = []
     monkeypatch.setattr(
@@ -59,6 +61,16 @@ def test_debian_package_uses_usr_bin_and_usr_lib_for_managed_files(build_tree, m
     desktop = (package / "usr/share/applications/ocbrain.desktop").read_text()
     assert "ExecStart=/usr/bin/ocbrain" in service
     assert "Exec=/usr/bin/ocbrain" in desktop
+
+    docs = package / "usr/share/doc/ocbrain"
+    assert (docs / "LICENSE").read_bytes() == (root / "LICENSE").read_bytes()
+    assert (docs / "NOTICE").read_bytes() == (root / "NOTICE").read_bytes()
+    copyright_text = (docs / "copyright").read_text(encoding="utf-8")
+    assert "Upstream source: https://github.com/1h0lde4/ocbrain-v4.1" in copyright_text
+    assert "Upstream contact: Moncif <hello@ocbrain.io>" in copyright_text
+    assert "/usr/share/common-licenses/Apache-2.0" in copyright_text
+    assert (docs / license_report.name).read_text(encoding="utf-8") == '{"inventory":"fixture"}'
+
     assert commands == [(["dpkg-deb", "--build", str(package)], True)]
 
 
@@ -662,6 +674,11 @@ def test_release_workflow_generates_and_publishes_platform_audit_reports():
     assert workflow.count('TARGET_PYTHON="$(python -c \'import sys; print(sys.executable)\')"') == 3
     assert workflow.count("--gather-license-texts") == 3
     assert workflow.count("--with-license-file --with-notice-file --with-urls --with-authors --no-license-path") == 3
+
+    linux_job = workflow.split("  build-linux:", 1)[1].split("  build-windows:", 1)[0]
+    assert linux_job.index("Generate linux build-environment SBOM and license report") < linux_job.index(
+        "Build Debian Package"
+    )
 
     for platform in ("linux", "windows", "macos"):
         sbom = f"build-environment-{platform}.sbom.cdx.json"
