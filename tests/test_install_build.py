@@ -844,8 +844,9 @@ def test_release_workflow_blocks_stable_publication_until_stable_stage():
     assert '[[ "$stage" != "Stable" ]]' in workflow
     for job in ("build-linux", "build-windows", "build-macos", "build-android"):
         section = workflow.split(f"  {job}:\n", 1)[1].split("\n  ", 1)[0]
-        assert "needs: validate-release" in section
-    assert "needs: [validate-release, build-linux, build-windows, build-macos, build-android]" in workflow
+        assert "needs: validate-release" not in section
+    release = workflow.split("  release:\n", 1)[1]
+    assert "needs: [validate-release, build-linux, build-windows, build-macos, build-android]" in release
 
 
 def test_release_workflow_default_matches_project_version():
