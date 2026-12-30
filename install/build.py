@@ -125,8 +125,7 @@ Upstream source: https://github.com/1h0lde4/ocbrain-v4.1
 Upstream contact: Moncif <hello@ocbrain.io>
 
 Project copyright:
-Copyright 2026 Moncif (N4Z / 1h0lde4), for original project materials to which
-the relevant rights-holder is entitled to license them.
+Copyright 2026 Moncif (N4Z / 1h0lde4), for original project materials to which he holds the relevant rights.
 See /usr/share/doc/ocbrain/NOTICE for the full attribution scope and historical
 correction. The claim does not cover third-party materials.
 
