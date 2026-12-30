@@ -267,6 +267,7 @@ jobs:
           set -euo pipefail
           required_files=(
             release-dist/ocbrain-linux-amd64
+            release-dist/ocbrain-windows-amd64.exe
             release-dist/ocbrain-macos-amd64
             release-dist/ocbrain-android-termux.tar.gz
             release-dist/LICENSE
@@ -283,17 +284,23 @@ jobs:
           exe_files=(release-dist/*.exe)
           pkg_files=(release-dist/*.pkg)
           cask_files=(release-dist/*.rb)
-          for group in deb_files spec_files exe_files pkg_files cask_files; do
-            eval 'count=${#'"$group"'[@]}'
-            if (( count == 0 )); then
+          check_release_group() {
+            local group="$1"
+            shift
+            if (( $# == 0 )); then
               echo "::error::Required release asset group is empty: $group"
-              exit 1
+              return 1
             fi
-            eval 'files=( "${'"$group"'[@]}" )'
-            for file in "${files[@]}"; do
-              test -s "$file" || { echo "::error::Required release asset is empty: $file"; exit 1; }
+            local file
+            for file in "$@"; do
+              test -s "$file" || { echo "::error::Required release asset is empty: $file"; return 1; }
             done
-          done
+          }
+          check_release_group "Debian package" "${deb_files[@]}"
+          check_release_group "RPM spec" "${spec_files[@]}"
+          check_release_group "Windows executable or installer" "${exe_files[@]}"
+          check_release_group "macOS package" "${pkg_files[@]}"
+          check_release_group "Homebrew Cask" "${cask_files[@]}"
 
           apk_files=(release-dist/*.apk)
           if (( ${#apk_files[@]} == 0 )); then
