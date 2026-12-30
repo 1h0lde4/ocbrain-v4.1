@@ -211,3 +211,30 @@ def test_tray_helpers_import_without_a_gui_display():
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_release_requires_primary_assets_and_allows_missing_apk():
+    root = BUILDER_PATH.parents[1]
+    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    release_job = workflow.split("  release:", 1)[1]
+
+    assert "Verify required release assets" in release_job
+    for required in (
+        "release-dist/ocbrain-linux-amd64",
+        "release-dist/ocbrain-windows-amd64.exe",
+        "release-dist/ocbrain-macos-amd64",
+        "release-dist/ocbrain-android-termux.tar.gz",
+        "release-dist/LICENSE",
+        "release-dist/NOTICE",
+        "release-dist/PKGBUILD",
+        "release-dist/*.deb",
+        "release-dist/*.spec",
+        "release-dist/*.exe",
+        "release-dist/*.pkg",
+        "release-dist/*.rb",
+    ):
+        assert required in release_job, f"release preflight omits required asset: {required}"
+
+    assert "apk_files=(release-dist/*.apk)" in release_job
+    assert "No Android APK was produced" in release_job
+    assert "fail_on_unmatched_files: false" in release_job
