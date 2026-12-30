@@ -213,7 +213,7 @@ def test_tray_helpers_import_without_a_gui_display():
     assert result.returncode == 0, result.stderr
 
 
-def test_release_requires_primary_assets_and_allows_missing_apk():
+def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
     root = BUILDER_PATH.parents[1]
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     release_job = workflow.split("  release:", 1)[1]
@@ -240,3 +240,57 @@ def test_release_requires_primary_assets_and_allows_missing_apk():
     assert "apk_files=(release-dist/*.apk)" in release_job
     assert "No Android APK was produced" in release_job
     assert "fail_on_unmatched_files: false" in release_job
+
+    step_start = release_job.index("      - name: Verify required release assets")
+    run_start = release_job.index("        run: |\\n", step_start) + len("        run: |\\n")
+    run_end = release_job.index("\\n      - name: Create Release and Upload Assets", run_start)
+    raw_script = release_job[run_start:run_end].splitlines()
+    shell_script = "\\n".join(line[10:] if line.startswith("          ") else line for line in raw_script)
+
+    def run_preflight(case, omit=(), include_apk=False):
+        case_root = tmp_path / case
+        release_dir = case_root / "release-dist"
+        release_dir.mkdir(parents=True)
+        asset_names = (
+            "ocbrain-linux-amd64",
+            "ocbrain-windows-amd64.exe",
+            "ocbrain-macos-amd64",
+            "ocbrain-android-termux.tar.gz",
+            "LICENSE",
+            "NOTICE",
+            "PKGBUILD",
+            "ocbrain_2.1.1_amd64.deb",
+            "ocbrain.spec",
+            "ocbrain-2.1.1-setup.exe",
+            "ocbrain-macos.pkg",
+            "ocbrain.rb",
+        )
+        for asset in asset_names:
+            if asset not in omit:
+                (release_dir / asset).write_bytes(b"fixture")
+        if include_apk:
+            (release_dir / "ocbrain-fixture.apk").write_bytes(b"fixture-apk")
+        return subprocess.run(
+            ["bash", "-e", "-u", "-o", "pipefail", "-c", shell_script],
+            cwd=case_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    no_apk = run_preflight("no-apk")
+    assert no_apk.returncode == 0, no_apk.stderr
+    assert "No Android APK was produced" in no_apk.stdout
+
+    with_apk = run_preflight("with-apk", include_apk=True)
+    assert with_apk.returncode == 0, with_apk.stderr
+    assert "No Android APK was produced" not in with_apk.stdout
+
+    missing_windows = run_preflight("missing-windows", omit=("ocbrain-windows-amd64.exe",))
+    assert missing_windows.returncode != 0
+    assert "Required release asset missing or empty" in missing_windows.stdout
+
+    missing_setup = run_preflight("missing-nsis", omit=("ocbrain-2.1.1-setup.exe",))
+    assert missing_setup.returncode != 0
+    assert "Required release asset group is empty: Windows NSIS installer" in missing_setup.stdout
+\n
