@@ -90,11 +90,11 @@ ocbrain       = "interface.cli:cli"
 ocbrain-start = "main:main"
 
 [project.urls]
-Homepage      = "https://github.com/1h0lde4/OCBrain"
-Repository    = "https://github.com/1h0lde4/OCBrain"
-Issues        = "https://github.com/1h0lde4/OCBrain/issues"
-Releases      = "https://github.com/1h0lde4/OCBrain/releases"
-Documentation = "https://github.com/1h0lde4/OCBrain#readme"
+Homepage      = "https://github.com/1h0lde4/ocbrain-v4.1"
+Repository    = "https://github.com/1h0lde4/ocbrain-v4.1"
+Issues        = "https://github.com/1h0lde4/ocbrain-v4.1/issues"
+Releases      = "https://github.com/1h0lde4/ocbrain-v4.1/releases"
+Documentation = "https://github.com/1h0lde4/ocbrain-v4.1#readme"
 
 [tool.setuptools.packages.find]
 where   = ["."]
