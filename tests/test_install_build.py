@@ -1,0 +1,112 @@
+"""Regression tests for the release packaging metadata generators."""
+
+import ast
+import hashlib
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+
+BUILDER_PATH = Path(__file__).resolve().parents[1] / "install" / "build.py"
+SPEC = importlib.util.spec_from_file_location("ocbrain_release_builder", BUILDER_PATH)
+assert SPEC is not None and SPEC.loader is not None
+BUILDER = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(BUILDER)
+
+
+@pytest.fixture
+def build_tree(tmp_path, monkeypatch):
+    root = tmp_path / "ocbrain"
+    dist = root / "dist"
+    root.mkdir()
+    dist.mkdir()
+    (root / "LICENSE").write_bytes(b"Apache License 2.0 test fixture\n")
+    (root / "NOTICE").write_bytes(b"OCBrain notice test fixture\n")
+    monkeypatch.setattr(BUILDER, "ROOT", root)
+    monkeypatch.setattr(BUILDER, "DIST", dist)
+    monkeypatch.setattr(BUILDER, "VERSION", "9.8.7")
+    return root, dist
+
+
+def test_builder_has_one_executable_entry_point():
+    source = BUILDER_PATH.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    main_guards = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.If)
+        and isinstance(node.test, ast.Compare)
+        and isinstance(node.test.left, ast.Name)
+        and node.test.left.id == "__name__"
+        and len(node.test.comparators) == 1
+        and isinstance(node.test.comparators[0], ast.Constant)
+        and node.test.comparators[0].value == "__main__"
+    ]
+    assert len(main_guards) == 1
+
+
+def test_arch_recipe_uses_spdx_and_hashes_exact_source_bytes(build_tree):
+    root, dist = build_tree
+    binary = dist / "ocbrain"
+    binary.write_bytes(b"fixture-linux-binary\x00\x01")
+    expected_hashes = [
+        hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in (binary, root / "LICENSE", root / "NOTICE")
+    ]
+
+    BUILDER.build_pkgbuild()
+
+    recipe = (dist / "PKGBUILD").read_text(encoding="utf-8")
+    assert "license=('Apache-2.0')" in recipe
+    assert "https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain-linux-amd64" in recipe
+    assert f"sha256sums=('{expected_hashes[0]}' '{expected_hashes[1]}' '{expected_hashes[2]}')" in recipe
+    assert "SKIP" not in recipe
+    assert '"/usr/share/licenses/ocbrain/LICENSE"' in recipe
+    assert '"/usr/share/licenses/ocbrain/NOTICE"' in recipe
+
+
+def test_arch_recipe_fails_closed_when_a_required_source_is_missing(build_tree):
+    _, dist = build_tree
+    with pytest.raises(FileNotFoundError, match="required source is missing"):
+        BUILDER.build_pkgbuild()
+    assert not (dist / "PKGBUILD").exists()
+
+
+def test_homebrew_cask_targets_pkg_and_hashes_the_built_package(build_tree):
+    _, dist = build_tree
+    package = dist / "ocbrain-macos.pkg"
+    package.write_bytes(b"fixture-macos-package\x00\x02")
+    expected_hash = hashlib.sha256(package.read_bytes()).hexdigest()
+
+    BUILDER.build_homebrew_cask()
+
+    cask = (dist / "ocbrain.rb").read_text(encoding="utf-8")
+    assert 'cask "ocbrain" do' in cask
+    assert 'version "9.8.7"' in cask
+    assert f'sha256 "{expected_hash}"' in cask
+    assert 'pkg "ocbrain-macos.pkg"' in cask
+    assert 'uninstall pkgutil: "io.ocbrain"' in cask
+    assert 'app "OCBrain.app"' not in cask
+
+
+def test_homebrew_cask_fails_closed_when_the_pkg_is_missing(build_tree):
+    _, dist = build_tree
+    with pytest.raises(FileNotFoundError, match="macOS package is missing"):
+        BUILDER.build_homebrew_cask()
+    assert not (dist / "ocbrain.rb").exists()
+
+
+def test_rpm_spec_declares_and_installs_its_binary_and_legal_sources(build_tree):
+    _, dist = build_tree
+
+    BUILDER.build_rpm_spec()
+
+    spec = (dist / "ocbrain.spec").read_text(encoding="utf-8")
+    assert "License: Apache-2.0" in spec
+    assert "Source0: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain-linux-amd64" in spec
+    assert "Source1: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v9.8.7/LICENSE" in spec
+    assert "Source2: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v9.8.7/NOTICE" in spec
+    assert "install -D -m 755 %{SOURCE0} %{buildroot}/usr/local/bin/ocbrain" in spec
+    assert "install -D -m 644 %{SOURCE1} %{buildroot}/usr/share/licenses/ocbrain/LICENSE" in spec
+    assert "install -D -m 644 %{SOURCE2} %{buildroot}/usr/share/licenses/ocbrain/NOTICE" in spec
