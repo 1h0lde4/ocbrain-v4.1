@@ -6,9 +6,9 @@ import shutil
 from pathlib import Path
 from core.config import config, Config
 from core.module_paths import module_child
+from core.runtime.paths import MODULES_DIR, SOURCE_MODULES_DIR
 
-TEMPLATE_DIR = Path(__file__).parent.parent / "modules" / "_template"
-MODULES_DIR  = Path(__file__).parent.parent / "modules"
+TEMPLATE_DIR = SOURCE_MODULES_DIR / "_template"
 
 
 def create(
