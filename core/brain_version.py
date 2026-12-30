@@ -15,6 +15,20 @@ from pathlib import Path
 BRAIN_STATE_PATH = Path(__file__).parent.parent / "data" / "brain_state.json"
 APP_VERSION_PATH = Path(__file__).parent.parent / "version.txt"
 
+def current_app_version() -> str:
+    """Resolve the app version from a source/frozen file or installed wheel metadata."""
+    try:
+        value = APP_VERSION_PATH.read_text(encoding="utf-8").strip()
+        if value:
+            return value
+    except OSError:
+        pass
+    try:
+        return distribution_version("ocbrain")
+    except PackageNotFoundError:
+        return "0.0.0"
+
+
 
 @dataclass
 class ModuleBrainState:
@@ -31,7 +45,7 @@ class ModuleBrainState:
 @dataclass
 class BrainState:
     brain_version: str = "2.0.0"
-    app_version: str = "2.0.0"
+    app_version: str = field(default_factory=current_app_version)
     created_at: str = ""
     last_updated: str = ""
     schema_version: int = 2          # increments when migrations run
@@ -51,6 +65,7 @@ class BrainVersionManager:
     def __init__(self):
         BRAIN_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
         self._state = self._load()
+        self._state.app_version = current_app_version()
 
     def _load(self) -> BrainState:
         if BRAIN_STATE_PATH.exists():
@@ -78,16 +93,7 @@ class BrainVersionManager:
 
     @property
     def app_version(self) -> str:
-        try:
-            value = APP_VERSION_PATH.read_text(encoding="utf-8").strip()
-            if value:
-                return value
-        except OSError:
-            pass
-        try:
-            return distribution_version("ocbrain")
-        except PackageNotFoundError:
-            return "0.0.0"
+        return current_app_version()
 
     @property
     def schema_version(self) -> int:
