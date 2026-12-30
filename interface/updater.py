@@ -17,7 +17,7 @@ import requests
 
 log = logging.getLogger("ocbrain")
 
-GITHUB_REPO   = "1h0lde4/OCBrain"
+GITHUB_REPO   = "1h0lde4/ocbrain-v4.1"
 PROJECT_ROOT  = Path(__file__).parent.parent
 VERSION_FILE  = PROJECT_ROOT / "version.txt"
 ROLLBACK_FILE = PROJECT_ROOT / ".rollback_commit"
