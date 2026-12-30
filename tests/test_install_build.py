@@ -454,3 +454,20 @@ def test_release_workflow_generates_and_publishes_platform_audit_reports():
         assert f"release-dist/{sbom}" in release_assets
         assert f"release-dist/{freeze}" in release_assets
         assert f"release-dist/{licenses}" in release_assets
+
+
+def test_release_tag_is_bound_to_the_exact_main_build_commit():
+    root = BUILDER_PATH.parents[1]
+    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    release_job = workflow.split("  release:", 1)[1]
+    release_action = release_job.split("      - name: Create Release and Upload Assets", 1)[1]
+
+    assert "Verify release source commit and tag" in release_job
+    assert 'RELEASE_REF: ${{ github.ref }}' in release_job
+    assert 'RELEASE_SHA: ${{ github.sha }}' in release_job
+    assert 'if [[ "$RELEASE_REF" != "refs/heads/main" ]]' in release_job
+    assert 'if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]' in release_job
+    assert 'git ls-remote "$REPOSITORY_URL" "${tag_ref}^{}"' in release_job
+    assert 'existing_tag_commit" != "$RELEASE_SHA"' in release_job
+    assert 'target_commitish: ${{ github.sha }}' in release_action
+

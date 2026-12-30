@@ -427,10 +427,49 @@ jobs:
             done
           fi
 
+      - name: Verify release source commit and tag
+        shell: bash
+        env:
+          RELEASE_REF: ${{ github.ref }}
+          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_TAG: ${{ github.event.inputs.version }}
+          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}.git
+        run: |
+          set -euo pipefail
+
+          if [[ "$RELEASE_REF" != "refs/heads/main" ]]; then
+            echo "::error::Official releases must be built from refs/heads/main; got $RELEASE_REF"
+            exit 1
+          fi
+
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Release version must be a v-prefixed semantic version; got '$RELEASE_TAG'"
+            exit 1
+          fi
+
+          tag_ref="refs/tags/$RELEASE_TAG"
+          # Check an annotated tag's peeled commit first, then a lightweight tag.
+          peeled_ref="$(git ls-remote "$REPOSITORY_URL" "${tag_ref}^{}")"
+          existing_tag_commit="$(printf '%s\n' "$peeled_ref" | awk 'NR == 1 { print $1 }')"
+
+          if [[ -z "$existing_tag_commit" ]]; then
+            lightweight_ref="$(git ls-remote "$REPOSITORY_URL" "$tag_ref")"
+            existing_tag_commit="$(printf '%s\n' "$lightweight_ref" | awk 'NR == 1 { print $1 }')"
+          fi
+
+          if [[ -n "$existing_tag_commit" && "$existing_tag_commit" != "$RELEASE_SHA" ]]; then
+            echo "::error::Release tag $RELEASE_TAG already points to $existing_tag_commit, not this build commit $RELEASE_SHA"
+            echo "::error::Refusing to publish artifacts built from a different source commit."
+            exit 1
+          fi
+
+          echo "Release $RELEASE_TAG will identify build commit $RELEASE_SHA"
+
       - name: Create Release and Upload Assets
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ github.event.inputs.version }}
+          target_commitish: ${{ github.sha }}
           name: Release ${{ github.event.inputs.version }}
           files: |
             release-dist/ocbrain-linux-amd64
