@@ -333,9 +333,11 @@ def build_deb():
     """Build .deb package for Debian/Ubuntu."""
     print("[build] Building .deb...")
     require_build_environment_license_report("linux")
-    binary = DIST / "ocbrain"
-    if not binary.is_file():
-        raise FileNotFoundError(f"Required Linux binary is missing: {binary}")
+    cli_binary = DIST / "ocbrain"
+    service_binary = DIST / "ocbrain-start"
+    for binary in (cli_binary, service_binary):
+        if not binary.is_file():
+            raise FileNotFoundError(f"Required Linux binary is missing: {binary}")
     pkg_dir = DIST / f"ocbrain_{VERSION}_amd64"
     if pkg_dir.exists():
         shutil.rmtree(pkg_dir)
@@ -353,8 +355,10 @@ Description: OCBrain — local self-learning AI assistant
 """)
 
     # Binary
-    shutil.copy(binary, pkg_dir / "usr/bin/ocbrain")
+    shutil.copy(cli_binary, pkg_dir / "usr/bin/ocbrain")
+    shutil.copy(service_binary, pkg_dir / "usr/bin/ocbrain-start")
     os.chmod(pkg_dir / "usr/bin/ocbrain", 0o755)
+    os.chmod(pkg_dir / "usr/bin/ocbrain-start", 0o755)
 
     # Systemd user service
     (pkg_dir / "usr/lib/systemd/user/ocbrain.service").write_text("""[Unit]
@@ -362,7 +366,7 @@ Description=OCBrain
 After=network.target
 
 [Service]
-ExecStart=/usr/bin/ocbrain
+ExecStart=/usr/bin/ocbrain-start
 Restart=on-failure
 RestartSec=5
 
@@ -373,7 +377,7 @@ WantedBy=default.target
     # Desktop entry
     (pkg_dir / "usr/share/applications/ocbrain.desktop").write_text("""[Desktop Entry]
 Name=OCBrain
-Exec=/usr/bin/ocbrain
+Exec=/usr/bin/ocbrain-start
 Icon=ocbrain
 Type=Application
 Categories=Utility;
@@ -480,16 +484,18 @@ def build_pkgbuild():
     # The Linux release workflow builds the binary before invoking this generator.
     # Hash the exact bytes that will be uploaded, plus both required legal documents.
     binary_path = DIST / "ocbrain"
+    service_binary_path = DIST / "ocbrain-start"
     license_path = ROOT / "LICENSE"
     notice_path = ROOT / "NOTICE"
     license_report_path = require_build_environment_license_report("linux")
-    for source_path in (binary_path, license_path, notice_path, license_report_path):
+    for source_path in (binary_path, service_binary_path, license_path, notice_path, license_report_path):
         if not source_path.is_file():
             raise FileNotFoundError(
                 f"Cannot generate verified PKGBUILD; required source is missing: {source_path}"
             )
 
     binary_sha256 = hashlib.sha256(binary_path.read_bytes()).hexdigest()
+    service_binary_sha256 = hashlib.sha256(service_binary_path.read_bytes()).hexdigest()
     license_sha256 = hashlib.sha256(license_path.read_bytes()).hexdigest()
     notice_sha256 = hashlib.sha256(notice_path.read_bytes()).hexdigest()
     license_report_sha256 = hashlib.sha256(license_report_path.read_bytes()).hexdigest()
@@ -504,14 +510,16 @@ url="https://github.com/1h0lde4/ocbrain-v4.1"
 license=('Apache-2.0')
 source=(
   "ocbrain-linux-amd64::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-linux-amd64"
+  "ocbrain-start-linux-amd64::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-start-linux-amd64"
   "LICENSE::https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/LICENSE"
   "NOTICE::https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/NOTICE"
   "third-party-licenses-linux.json::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/third-party-licenses-linux.json"
 )
-sha256sums=('{binary_sha256}' '{license_sha256}' '{notice_sha256}' '{license_report_sha256}')
+sha256sums=('{binary_sha256}' '{service_binary_sha256}' '{license_sha256}' '{notice_sha256}' '{license_report_sha256}')
 
 package() {{
   install -Dm755 "$srcdir/ocbrain-linux-amd64" "$pkgdir/usr/bin/ocbrain"
+  install -Dm755 "$srcdir/ocbrain-start-linux-amd64" "$pkgdir/usr/bin/ocbrain-start"
   install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/ocbrain/LICENSE"
   install -Dm644 "$srcdir/NOTICE" "$pkgdir/usr/share/licenses/ocbrain/NOTICE"
   install -Dm644 "$srcdir/third-party-licenses-linux.json" "$pkgdir/usr/share/doc/ocbrain/third-party-licenses-linux.json"
