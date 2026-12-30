@@ -31,7 +31,6 @@ jobs:
           fi
 
   build-linux:
-    needs: validate-release
     runs-on: ubuntu-latest
     steps:
       - name: Checkout exact dispatch commit
@@ -142,7 +141,6 @@ jobs:
           if-no-files-found: error
 
   build-windows:
-    needs: validate-release
     runs-on: windows-latest
     steps:
       - name: Checkout exact dispatch commit
@@ -259,7 +257,6 @@ jobs:
           if-no-files-found: error
 
   build-macos:
-    needs: validate-release
     runs-on: macos-15-intel
     steps:
       - name: Checkout exact dispatch commit
@@ -366,7 +363,6 @@ jobs:
           if-no-files-found: error
 
   build-android:
-    needs: validate-release
     runs-on: ubuntu-latest
     steps:
       - name: Checkout exact dispatch commit
