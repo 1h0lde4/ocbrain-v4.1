@@ -168,7 +168,7 @@ install_macos() {
 <plist version="1.0">
 <dict>
   <key>Label</key>             <string>io.ocbrain</string>
-  <key>ProgramArguments</key>  <array><string>ocbrain</string></array>
+  <key>ProgramArguments</key>  <array><string>ocbrain-start</string></array>
   <key>RunAtLoad</key>         <true/>
   <key>KeepAlive</key>         <true/>
 </dict>
