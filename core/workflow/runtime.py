@@ -34,7 +34,7 @@ from core.runtime.execution_budget import ExecutionBudget
 from core.runtime.execution_graph import ExecutionStatus
 from core.runtime.execution_graph import execution_registry
 from core.runtime.progress import ProgressMonitor
-from core.runtime.watchdog import GraphExecutionWatchdog
+from core.runtime.watchdog import GraphExecutionWatchdog, WatchdogState, WatchdogStopOutcome
 from core.runtime.working_memory import WorkingMemory
 from core.governance.governance_kernel import BudgetGovernor, GovernanceVerdict
 from core.workers.base import GOVERNANCE_VERDICT_KEY, GOVERNOR_KEY, WorkerResult
@@ -341,6 +341,22 @@ class WorkflowResult:
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass
+class _RunProgress:
+    """What ``_run_graph`` has already done, so a native-cancellation finalizer never repeats it.
+
+    Plain facts written by the run itself immediately before/after the awaits they describe;
+    nothing here is derived from the event stream.
+    """
+
+    phase: str = "setup"                       # where a cancellation would land (payload ``phase``)
+    watchdog_stop_attempted: bool = False
+    watchdog_outcome: Optional[WatchdogStopOutcome] = None
+    root_outcome: Optional[str] = None         # "completed" | "failed" once the root status was recorded
+    execution_event_emitted: bool = False      # execution.completed | execution.failed
+    workflow_completed_emitted: bool = False   # workflow.completed
+
+
 # ── Workflow Runtime ──────────────────────────────────────────────────────────
 
 class WorkflowRuntime:
@@ -363,8 +379,15 @@ class WorkflowRuntime:
 
     Contract:
         async def execute(definition, **kwargs) -> WorkflowResult
-        Never raises — failures become WorkflowResult(success=False).
+        Never raises for a failure — failures become WorkflowResult(success=False).
+        A native ``asyncio.CancelledError`` is NOT a failure: it propagates after the run has
+        been finalized (stage C-d, issue #105; see ``_finalize_native_cancellation``).
     """
+
+    # Bound (seconds) on the best-effort terminal events published while a native cancellation is
+    # propagating: cancellation must stay prompt even if the event store is slow or hangs. A new
+    # cancellation delivered during this window propagates at once.
+    CANCEL_FINALIZE_TIMEOUT_S: float = 2.0
 
     def __init__(
         self,
@@ -386,6 +409,11 @@ class WorkflowRuntime:
         self._unstopped_runs: set = set()  # runs that did not confirm a stop; kept referenced, drained on end
         self._total_executions: int = 0
         self._total_failures: int = 0
+        self._total_cancellations: int = 0   # C-d: a native cancellation is NOT a failure
+        # Watchdogs whose stop() returned TIMED_OUT (child abandoned, may still be pending) are
+        # retained by the OWNER so they stay observable and are reported at shutdown (C-b design
+        # section 16 / F-13). Pruned lazily once a watchdog reaches STOPPED.
+        self._abandoned_watchdogs: list = []
         logger.info("WorkflowRuntime initialized (instance claim scope=%s)",
                     self._instance_guard.scope.value)
 
@@ -428,7 +456,7 @@ class WorkflowRuntime:
 
         Architecture:
             KERNEL_ARCHITECTURE_v1.0.md §8 — Workflow Model.
-            Failure Containment principle: never raises.
+            Failure Containment principle: never raises for a failure.
 
         Args:
             definition: The workflow DAG to execute.
@@ -438,7 +466,9 @@ class WorkflowRuntime:
             cancellation_token: For workflow-level cancellation.
 
         Returns:
-            WorkflowResult — always. Never raises.
+            WorkflowResult for every outcome except a native cancellation of the
+            calling task, which propagates as ``asyncio.CancelledError`` after the
+            execution has been finalized (never converted into a result).
         """
         instance_id = str(uuid.uuid4())
         node_states: Dict[str, WorkflowNodeState] = {
@@ -836,7 +866,8 @@ class WorkflowRuntime:
             6. Emit workflow.completed
 
         Returns:
-            WorkflowResult — always. Never raises.
+            WorkflowResult for every outcome except a native cancellation, which
+            propagates after ``_finalize_native_cancellation`` (stage C-d, #105).
         """
         start_time = time.time()
         self._total_executions += 1
@@ -854,6 +885,56 @@ class WorkflowRuntime:
         if not isinstance(budget, ExecutionBudget):
             budget = self.default_budget_for(query)
         watchdog = GraphExecutionWatchdog(graph, budget, cancel_token, monitor)
+        progress = _RunProgress()
+        execution_registry.reopen(execution_id)   # a re-run of an existing id re-opens its subscribers
+        # One terminal-finalization path for a native cancellation at EVERY await from here on
+        # (before watchdog.start(), the three watchdog.stop() sites, the terminal emissions):
+        # finalize, then re-raise. The registry is marked finished on every exit, independent of
+        # any event having been persisted or broadcast.
+        try:
+            return await self._run_graph(
+                definition, instance_id, node_states, node_results,
+                query=query, session_id=session_id, metadata=metadata,
+                cancel_token=cancel_token, resumed_from=resumed_from,
+                execution_id=execution_id, start_time=start_time, graph=graph,
+                monitor=monitor, budget=budget, watchdog=watchdog, progress=progress,
+            )
+        except asyncio.CancelledError:
+            await self._finalize_native_cancellation(
+                definition=definition, instance_id=instance_id, execution_id=execution_id,
+                graph=graph, watchdog=watchdog, progress=progress,
+                node_states=node_states, node_results=node_results, start_time=start_time,
+            )
+            raise
+        finally:
+            execution_registry.mark_finished(execution_id)
+
+    async def _run_graph(
+        self,
+        definition: WorkflowDefinition,
+        instance_id: str,
+        node_states: Dict[str, WorkflowNodeState],
+        node_results: Dict[str, WorkerResult],
+        *,
+        query: str,
+        session_id: str,
+        metadata: Optional[Dict[str, Any]],
+        cancel_token: CancellationToken,
+        resumed_from: Optional[str],
+        execution_id: str,
+        start_time: float,
+        graph: Any,
+        monitor: ProgressMonitor,
+        budget: ExecutionBudget,
+        watchdog: GraphExecutionWatchdog,
+        progress: _RunProgress,
+    ) -> WorkflowResult:
+        """The body of ``_run`` after the graph and watchdog objects exist.
+
+        A native ``CancelledError`` is NOT handled here: it propagates to ``_run``, whose single
+        handler finalizes the run. ``progress`` records which steps already happened.
+        """
+        progress.phase = "preparing"
         await monitor.record_status(
             graph.root.node_id, ExecutionStatus.RUNNING,
             summary="Execution resumed" if resumed_from else "Execution started",
@@ -883,7 +964,8 @@ class WorkflowRuntime:
         errors = definition.validate()
         if errors:
             self._total_failures += 1
-            await watchdog.stop()
+            progress.phase = "watchdog_stop"
+            await self._stop_watchdog(watchdog, progress)
             return WorkflowResult(
                 success=False,
                 workflow_id=definition.workflow_id,
@@ -893,6 +975,7 @@ class WorkflowRuntime:
             )
 
         # ── Step 2: Emit workflow.started / workflow.resumed ─────────────
+        progress.phase = "workflow_started"
         await self._emit_event("workflow.resumed" if resumed_from else "workflow.started", {
             "workflow_id": definition.workflow_id,
             "instance_id": instance_id,
@@ -911,6 +994,7 @@ class WorkflowRuntime:
             **(metadata or {}), "instance_id": instance_id,
             "execution_id": execution_id,
         }
+        progress.phase = "execute"
         try:
             last_result = await self._execute_from(
                 definition=definition,
@@ -923,19 +1007,14 @@ class WorkflowRuntime:
                 metadata=run_metadata,
                 cancel_token=cancel_token,
             )
-        except asyncio.CancelledError:
-            # Native cancellation (the enforced stop of a lost claim, a cancelled caller, a
-            # worker that propagates it): the watchdog must not be orphaned and the reporting
-            # surface must not be left showing a running execution. Then propagate.
-            self._total_failures += 1
-            await self._finalize_cancelled(graph, monitor, watchdog)
-            raise
         except Exception as e:
             # Should never happen — _execute_from contains failures.
-            # But if it does, we contain it here.
+            # But if it does, we contain it here. (A native CancelledError is a BaseException: it is
+            # deliberately not caught here; _run finalizes it, stage C-d.)
             logger.error("WorkflowRuntime: unexpected error: %s", e, exc_info=True)
             self._total_failures += 1
-            await watchdog.stop()
+            progress.phase = "watchdog_stop"
+            await self._stop_watchdog(watchdog, progress)
             return WorkflowResult(
                 success=False,
                 workflow_id=definition.workflow_id,
@@ -1000,12 +1079,15 @@ class WorkflowRuntime:
         if not success:
             self._total_failures += 1
 
+        progress.phase = "root_status"
         await monitor.record_status(
             graph.root.node_id,
             ExecutionStatus.COMPLETED if success else ExecutionStatus.FAILED,
             summary="Execution completed" if success else "Execution failed",
             current_action="",
         )
+        progress.root_outcome = "completed" if success else "failed"
+        progress.phase = "terminal_event"
         await self._emit_event(
             "execution.completed" if success else "execution.failed",
             {
@@ -1017,7 +1099,9 @@ class WorkflowRuntime:
             },
             fence_instance=instance_id,   # authoritative outcome: a stale holder cannot publish it
         )
-        await watchdog.stop()
+        progress.execution_event_emitted = True
+        progress.phase = "watchdog_stop"
+        await self._stop_watchdog(watchdog, progress)
 
         if constraint_violations:
             error_text = "Output did not satisfy constraints: " + "; ".join(constraint_violations)
@@ -1041,6 +1125,7 @@ class WorkflowRuntime:
         )
 
         # ── Step 5: Emit workflow.completed ──────────────────────────────
+        progress.phase = "workflow_completed"
         await self._emit_event("workflow.completed", {
             "workflow_id": definition.workflow_id,
             "instance_id": instance_id,
@@ -1048,21 +1133,185 @@ class WorkflowRuntime:
             "duration_ms": duration_ms,
             "nodes_executed": len(node_results),
         }, fence_instance=instance_id)    # authoritative terminal record (success OR failure)
+        progress.workflow_completed_emitted = True
 
         return result
 
-    async def _finalize_cancelled(
-        self, graph: Any, monitor: ProgressMonitor, watchdog: GraphExecutionWatchdog,
-    ) -> None:
-        """Leave no orphaned watchdog and no 'running' execution behind a cancelled run."""
+    # ── native-cancellation finalization (stage C-d, issue #105) ─────────────────────────────────
+
+    async def _stop_watchdog(
+        self, watchdog: GraphExecutionWatchdog, progress: _RunProgress,
+    ) -> WatchdogStopOutcome:
+        """Stop the run's watchdog, keep the outcome, and retain an abandoned one.
+
+        ``watchdog.stop()`` is bounded (C-b) and never raises the child's exception; a caller's own
+        ``CancelledError`` propagates unchanged. An abandoned child (``TIMED_OUT``: supervision
+        expired, the child MAY STILL BE PENDING) is retained by this owner so that it remains
+        observable and is reported at shutdown, instead of being dropped with the run.
+        """
+        progress.watchdog_stop_attempted = True
         try:
-            await watchdog.stop()
-            await monitor.record_status(
-                graph.root.node_id, ExecutionStatus.CANCELLED,
-                summary="Execution cancelled", current_action="",
+            outcome = await watchdog.stop()
+        except BaseException:
+            if watchdog.state in (WatchdogState.STOPPING, WatchdogState.ABANDONED):
+                self._retain_abandoned(watchdog)   # supervision continues without the cancelled caller
+            raise
+        progress.watchdog_outcome = outcome
+        if outcome is WatchdogStopOutcome.TIMED_OUT:
+            self._retain_abandoned(watchdog)
+        return outcome
+
+    def _retain_abandoned(self, watchdog: GraphExecutionWatchdog) -> None:
+        self._abandoned_watchdogs[:] = [
+            w for w in self._abandoned_watchdogs if w.state is not WatchdogState.STOPPED
+        ]
+        if not any(w is watchdog for w in self._abandoned_watchdogs):
+            self._abandoned_watchdogs.append(watchdog)
+            logger.error(
+                "WorkflowRuntime: a graph watchdog did not confirm it stopped (state=%s); it is "
+                "retained by the runtime and reported at shutdown", watchdog.state.value,
             )
-        except Exception as e:  # cleanup must never replace the cancellation it follows
-            logger.warning("WorkflowRuntime: cancellation cleanup failed: %s", e)
+
+    def abandoned_watchdogs(self) -> List[GraphExecutionWatchdog]:
+        """Watchdogs whose child task was abandoned and has not (yet) been confirmed stopped.
+
+        Read-only observability for the owner of the process; a watchdog drops out of this list once
+        it reaches ``STOPPED`` (its child ended after all).
+        """
+        self._abandoned_watchdogs[:] = [
+            w for w in self._abandoned_watchdogs if w.state is not WatchdogState.STOPPED
+        ]
+        return list(self._abandoned_watchdogs)
+
+    async def shutdown_abandoned(self, wait_s: float) -> List[GraphExecutionWatchdog]:
+        """Process-shutdown policy S2, owner half (Q-B14): wait at most ``wait_s`` for abandoned
+        watchdog children to end, then report and RETURN the ones that have not.
+
+        It never cancels again and never claims termination: asyncio has no forced stop. What to do
+        with survivors (terminate the process) is the process owner's decision, see ``main.py``.
+        The short poll is confined to shutdown: an abandoned watchdog has no completion awaitable.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + wait_s
+        while self.abandoned_watchdogs() and loop.time() < deadline:
+            await asyncio.sleep(min(0.05, max(0.0, deadline - loop.time())))
+        remaining = self.abandoned_watchdogs()
+        if remaining:
+            logger.error(
+                "WorkflowRuntime: %d graph watchdog task(s) still not stopped after waiting %.1fs "
+                "at shutdown (states: %s)", len(remaining), wait_s,
+                ", ".join(w.state.value for w in remaining),
+            )
+        return remaining
+
+    @staticmethod
+    def _cancel_node_states(node_states: Dict[str, WorkflowNodeState]) -> None:
+        """Workflow-level node states: RUNNING -> CANCELLED, monotonic (terminal and never-started
+        nodes are untouched). In memory only: no checkpoint is written (the last durable checkpoint
+        stays the node-boundary state, exactly what a crash would have left; D-08 rules on resume)."""
+        now = time.time()
+        for state in node_states.values():
+            if state.status == NodeStatus.RUNNING:
+                state.status = NodeStatus.CANCELLED
+                state.completed_at = now
+
+    async def _finalize_native_cancellation(
+        self,
+        *,
+        definition: WorkflowDefinition,
+        instance_id: str,
+        execution_id: str,
+        graph: Any,
+        watchdog: GraphExecutionWatchdog,
+        progress: _RunProgress,
+        node_states: Dict[str, WorkflowNodeState],
+        node_results: Dict[str, WorkerResult],
+        start_time: float,
+    ) -> None:
+        """Finalize a run whose task received a native ``asyncio.CancelledError``; the caller re-raises.
+
+        Called from ``_run``'s single cancellation handler, i.e. from ANY await after the graph
+        exists. It never replaces the cancellation, never retries, never branches, and is
+        idempotent with respect to what the run already did (``progress``):
+
+        1. stop the watchdog if that did not already happen (bounded by C-b; the outcome is kept and
+           an abandoned child is retained);
+        2. finalize the graph MONOTONICALLY and SYNCHRONOUSLY, in a ``finally`` so that not even a
+           second cancellation can leave the execution "running" (root and active nodes ->
+           CANCELLED; COMPLETED/FAILED/CANCELLED never rewritten; never-started nodes untouched);
+        3. publish, best-effort and bounded as a whole, the terminal events: ``execution.cancelled``
+           and ``workflow.completed{success:false, cancelled:true}`` (study 9.3, D-05, D-10). When
+           the root had already reached COMPLETED/FAILED (cancellation after the outcome, D-09) that
+           outcome is retained, any of its terminal events that were not yet published are published,
+           and ``workflow.completed`` carries ``cancelled:true`` next to the real ``success``.
+
+        A SECOND cancellation delivered while this runs propagates at once (steps 2 is still
+        applied). The cancellation is counted in ``total_cancellations``, never in ``total_failures``.
+        Subscribers do not depend on any of these events: ``_run`` marks the registry finished.
+        """
+        self._total_cancellations += 1
+        cleanup = "complete"
+        try:
+            if progress.watchdog_outcome is None:
+                try:
+                    await self._stop_watchdog(watchdog, progress)
+                except asyncio.CancelledError:
+                    raise                                   # a second cancellation: propagate at once
+                except Exception as exc:                    # cleanup must never replace the cancellation
+                    cleanup = "failed"
+                    logger.warning("WorkflowRuntime: watchdog stop failed during cancellation: %r", exc)
+        finally:
+            nothing_started = all(s.status == NodeStatus.PENDING for s in node_states.values())
+            graph.cancel_active_nodes()
+            self._cancel_node_states(node_states)
+
+        outcome = progress.watchdog_outcome
+        if outcome is WatchdogStopOutcome.TIMED_OUT:
+            cleanup = "timed_out"
+        elif outcome is WatchdogStopOutcome.CHILD_ERROR:
+            cleanup = "failed"
+
+        root_status = graph.root.status
+        duration_ms = (time.time() - start_time) * 1000
+        base = {"execution_id": execution_id, "node_id": graph.root.node_id}
+        try:
+            async with asyncio.timeout(self.CANCEL_FINALIZE_TIMEOUT_S):
+                if root_status is ExecutionStatus.CANCELLED:
+                    await self._emit_event("execution.cancelled", {
+                        **base,
+                        "status": "cancelled",
+                        "summary": "Execution cancelled",
+                        "cause": "unattributed",          # a native Task.cancel() carries no typed cause (D-03: C-g)
+                        "mechanism": "task_cancel",
+                        "phase": progress.phase,
+                        "observed": "node_stack_unwound",  # never claims the workflow TASK has terminated
+                        "cleanup": cleanup,
+                        "effects": "none" if nothing_started else "unknown",
+                    }, fence_instance=instance_id)
+                elif not progress.execution_event_emitted:
+                    # The outcome was already decided (COMPLETED/FAILED) and kept; publish its terminal
+                    # event if the cancellation arrived before it went out.
+                    ok = root_status is ExecutionStatus.COMPLETED
+                    await self._emit_event(
+                        "execution.completed" if ok else "execution.failed",
+                        {**base, "status": root_status.value, "cancelled": True,
+                         "summary": "Execution completed" if ok else "Execution failed"},
+                        fence_instance=instance_id,
+                    )
+                if not progress.workflow_completed_emitted:
+                    await self._emit_event("workflow.completed", {
+                        "workflow_id": definition.workflow_id,
+                        "instance_id": instance_id,
+                        "success": root_status is ExecutionStatus.COMPLETED,
+                        "cancelled": True,
+                        "duration_ms": duration_ms,
+                        "nodes_executed": len(node_results),
+                    }, fence_instance=instance_id)
+        except TimeoutError:
+            logger.warning(
+                "WorkflowRuntime: terminal events for cancelled execution '%s' abandoned after %.1fs",
+                execution_id, self.CANCEL_FINALIZE_TIMEOUT_S,
+            )
 
     async def _execute_from(
         self,
@@ -1342,4 +1591,5 @@ class WorkflowRuntime:
         return {
             "total_executions": self._total_executions,
             "total_failures": self._total_failures,
+            "total_cancellations": self._total_cancellations,
         }
