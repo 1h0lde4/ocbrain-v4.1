@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import uuid
+from importlib.metadata import PackageNotFoundError, version as distribution_version
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -26,10 +27,16 @@ ROLLBACK_FILE = PROJECT_ROOT / ".rollback_commit"
 # ── Version helpers ───────────────────────────────────────────────────────────
 
 def current_version() -> str:
-    """Always read from version.txt — never hardcode."""
+    """Read the source/frozen version file, then installed wheel metadata."""
     try:
-        return VERSION_FILE.read_text().strip()
-    except FileNotFoundError:
+        value = VERSION_FILE.read_text(encoding="utf-8").strip()
+        if value:
+            return value
+    except OSError:
+        pass
+    try:
+        return distribution_version("ocbrain")
+    except PackageNotFoundError:
         return "0.0.0"
 
 
