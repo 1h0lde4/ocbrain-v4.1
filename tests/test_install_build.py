@@ -358,6 +358,18 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
     assert "Required release asset group is empty: Windows NSIS installer" in missing_setup.stdout
 
 
+def test_release_tag_guard_uses_shell_newlines_for_remote_ref_parsing():
+    root = BUILDER_PATH.parents[1]
+    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    guard = workflow.split("      - name: Verify release source commit and tag", 1)[1]
+    guard = guard.split("      - name: Create Release and Upload Assets", 1)[0]
+
+    # A literal backslash-n in printf output would become part of the commit SHA
+    # and make the exact-ref comparison fail for every existing or newly-created tag.
+    assert "printf '%s\\\\n'" not in guard
+    assert guard.count("printf '%s\\n'") == 2
+
+
 def test_builder_requires_a_nonempty_canonical_version_file(tmp_path):
     missing = tmp_path / "missing-version.txt"
     with pytest.raises(FileNotFoundError, match="version file is missing"):

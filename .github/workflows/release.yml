@@ -474,10 +474,10 @@ jobs:
           # Verify the remote ref after creation or reuse. For annotated tags,
           # the peeled ref is the commit; for lightweight tags, use the direct ref.
           peeled_ref="$(git ls-remote "$REPOSITORY_URL" "${tag_ref}^{}")"
-          actual_tag_commit="$(printf '%s\\n' "$peeled_ref" | awk 'NR == 1 { print $1 }')"
+          actual_tag_commit="$(printf '%s\n' "$peeled_ref" | awk 'NR == 1 { print $1 }')"
           if [[ -z "$actual_tag_commit" ]]; then
             direct_ref="$(git ls-remote "$REPOSITORY_URL" "$tag_ref")"
-            actual_tag_commit="$(printf '%s\\n' "$direct_ref" | awk 'NR == 1 { print $1 }')"
+            actual_tag_commit="$(printf '%s\n' "$direct_ref" | awk 'NR == 1 { print $1 }')"
           fi
           if [[ "$actual_tag_commit" != "$RELEASE_SHA" ]]; then
             echo "::error::Release tag $RELEASE_TAG resolved to '$actual_tag_commit' after creation; expected '$RELEASE_SHA'"
