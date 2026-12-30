@@ -23,6 +23,9 @@ The recursive Git tree at the reviewed head contains **616 blobs across 699 tree
 
 These are structural observations, not proof that all code, documentation, or dependency use is original or license-compatible.
 
+### PR commit attribution metadata
+
+The GitHub pull-request commits endpoint returned 109 commits for PR #163 across its two pages. All 109 records identify the GitHub author login `1h0lde4`; the commit author/committer display name is `N4Z`. This is repository metadata only. It does not independently establish the human origin of every line, the rights to AI-assisted output, the absence of copied/adapted material, or authority to relicense contributions. The repository NOTICE itself discloses AI development assistance and expressly preserves third-party/provider terms. Contributor and AI-output rights review therefore remains open; no independent contributor-rights instrument or CLA was established by this pass.
 ### Externally hosted visual asset
 
 `README.md` links an image with alt text `OCBrain` from `https://github.com/user-attachments/assets/2830440e-a250-45ee-95f6-095530b7ddd1`. The Git tree does not contain that image binary. The repository record does not identify its creator, source, or license. Its provenance remains OPEN; the link alone does not establish third-party ownership or project ownership.
