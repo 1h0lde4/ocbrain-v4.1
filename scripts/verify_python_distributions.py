@@ -16,9 +16,11 @@ BANNED_SUFFIXES = {
     ".bin", ".pickle", ".pkl", ".onnx", ".safetensors",
     ".pt", ".pth", ".gguf", ".zip",
 }
-BANNED_PARTS = {
-    "__pycache__", "knowledge.db", "weights/active",
-    "weights/previous", "weights/pending",
+BANNED_PARTS = {"__pycache__", "knowledge.db"}
+BANNED_PATH_SEQUENCES = {
+    ("weights", "active"),
+    ("weights", "previous"),
+    ("weights", "pending"),
 }
 
 
@@ -32,6 +34,12 @@ def check_member_path(name: str, artifact: str) -> None:
         fail(f"{artifact} contains an unsafe archive path: {name!r}")
     if any(part in BANNED_PARTS for part in path.parts):
         fail(f"{artifact} contains generated/runtime state: {name}")
+    if any(
+        path.parts[index:index + len(sequence)] == sequence
+        for sequence in BANNED_PATH_SEQUENCES
+        for index in range(len(path.parts) - len(sequence) + 1)
+    ):
+        fail(f"{artifact} contains generated model-weight state: {name}")
     if path.suffix.lower() in BANNED_SUFFIXES:
         fail(f"{artifact} contains a disallowed generated/binary artifact: {name}")
 
@@ -55,6 +63,8 @@ def verify_wheel(path: Path) -> None:
             names = archive.namelist()
             for name in names:
                 check_member_path(name, path.name)
+            if "main.py" not in names:
+                fail(f"{path.name} omits main.py, required by the ocbrain-start console entry point")
 
             metadata_paths = [
                 name for name in names
@@ -94,6 +104,12 @@ def verify_sdist(path: Path) -> None:
             license_files = check_metadata(raw_pkg_info.read(), path.name)
 
             root = pkg_info[0].name.rsplit("/", 1)[0]
+            required_source_files = (f"{root}/LICENSE", f"{root}/NOTICE", f"{root}/README.md", f"{root}/version.txt", f"{root}/main.py")
+            for required_file in required_source_files:
+                matching = [member for member in members if member.name == required_file]
+                if len(matching) != 1 or not matching[0].isfile():
+                    fail(f"{path.name} must contain exactly one regular file {required_file}")
+
             for license_file in license_files:
                 expected = f"{root}/{license_file}"
                 matches = [member for member in members if member.name == expected]
