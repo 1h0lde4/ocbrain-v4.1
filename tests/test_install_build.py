@@ -32,6 +32,16 @@ def build_tree(tmp_path, monkeypatch):
 
 
 
+
+def test_active_install_and_project_urls_use_the_current_repository():
+    root = BUILDER_PATH.parents[1]
+    canonical = "1h0lde4/ocbrain-v4.1"
+    for relative in ("install.sh", "pyproject.toml", "interface/updater.py", "install/build.py"):
+        source = (root / relative).read_text(encoding="utf-8")
+        assert canonical in source, f"{relative} does not reference the current repository"
+        assert "1h0lde4/OCBrain" not in source, f"{relative} still references the stale repository slug"
+
+
 def test_requirements_cover_all_project_core_dependencies():
     root = BUILDER_PATH.parents[1]
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
