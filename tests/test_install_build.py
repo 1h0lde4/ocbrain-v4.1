@@ -4,6 +4,7 @@ import ast
 import hashlib
 import importlib.util
 import re
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -142,7 +143,7 @@ def test_rpm_spec_declares_and_installs_its_binary_and_legal_sources(build_tree)
 
 def test_debian_installer_falls_back_when_apt_metadata_refresh_fails():
     source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
-    match = re.search(r"(?ms)^install_deb\\(\\) \\{\\n.*?^\\}", source)
+    match = re.search(r"(?ms)^install_deb\(\) \{\n.*?^\}", source)
     assert match is not None, "could not extract install_deb() for the fallback test"
     function_body = match.group(0)
 
