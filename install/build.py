@@ -530,9 +530,11 @@ package() {{
 def build_nsis():
     """Generate NSIS installer script for Windows."""
     print("[build] Generating NSIS script for Windows...")
-    binary = DIST / "ocbrain.exe"
-    if not binary.is_file():
-        raise FileNotFoundError(f"Required Windows binary is missing: {binary}")
+    cli_binary = DIST / "ocbrain.exe"
+    service_binary = DIST / "ocbrain-start.exe"
+    for binary in (cli_binary, service_binary):
+        if not binary.is_file():
+            raise FileNotFoundError(f"Required Windows binary is missing: {binary}")
     require_build_environment_license_report("windows")
     copy_license_documents(DIST)
     nsi = DIST / "ocbrain_installer.nsi"
@@ -548,21 +550,24 @@ RequestExecutionLevel admin
 Section "Install"
   SetOutPath "$INSTDIR"
   File "ocbrain.exe"
+  File "ocbrain-start.exe"
   File "LICENSE"
   File "NOTICE"
   File "third-party-licenses-windows.json"
-  CreateShortCut "$DESKTOP\\OCBrain.lnk" "$INSTDIR\\ocbrain.exe"
-  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "OCBrain" "$INSTDIR\\ocbrain.exe"
+  CreateShortCut "$DESKTOP\\OCBrain.lnk" "$INSTDIR\\ocbrain-start.exe"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "OCBrain" "$INSTDIR\\ocbrain-start.exe"
   WriteUninstaller "$INSTDIR\\uninstall.exe"
 SectionEnd
 
 Section "Uninstall"
   Delete "$INSTDIR\\ocbrain.exe"
+  Delete "$INSTDIR\\ocbrain-start.exe"
   Delete "$INSTDIR\\LICENSE"
   Delete "$INSTDIR\\NOTICE"
   Delete "$INSTDIR\\third-party-licenses-windows.json"
   Delete "$DESKTOP\\OCBrain.lnk"
   DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "OCBrain"
+  Delete "$INSTDIR\\uninstall.exe"
   RMDir "$INSTDIR"
 SectionEnd
 """)
@@ -572,9 +577,11 @@ SectionEnd
 def build_macos_pkg():
     """Generate macOS LaunchAgent plist + package structure and build the .pkg."""
     print("[build] Generating macOS package structure...")
-    src_bin = DIST / "ocbrain"
-    if not src_bin.is_file():
-        raise FileNotFoundError(f"Required macOS binary is missing: {src_bin}")
+    cli_bin = DIST / "ocbrain"
+    service_bin = DIST / "ocbrain-start"
+    for binary in (cli_bin, service_bin):
+        if not binary.is_file():
+            raise FileNotFoundError(f"Required macOS binary is missing: {binary}")
     pkgbuild = shutil.which("pkgbuild")
     if not pkgbuild:
         raise RuntimeError(
@@ -594,7 +601,7 @@ def build_macos_pkg():
 <plist version="1.0">
 <dict>
   <key>Label</key>             <string>io.ocbrain</string>
-  <key>ProgramArguments</key>  <array><string>/usr/local/bin/ocbrain</string></array>
+  <key>ProgramArguments</key>  <array><string>/usr/local/bin/ocbrain-start</string></array>
   <key>RunAtLoad</key>         <true/>
   <key>KeepAlive</key>         <true/>
   <key>StandardOutPath</key>   <string>/tmp/ocbrain.log</string>
@@ -609,8 +616,10 @@ def build_macos_pkg():
 
     bin_dir = pkg_dir / "usr" / "local" / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy(src_bin, bin_dir / "ocbrain")
+    shutil.copy(cli_bin, bin_dir / "ocbrain")
+    shutil.copy(service_bin, bin_dir / "ocbrain-start")
     os.chmod(bin_dir / "ocbrain", 0o755)
+    os.chmod(bin_dir / "ocbrain-start", 0o755)
     print("[build] macOS binary copied to package root.")
 
     print("[build] Building macOS package installer (.pkg) with pkgbuild...")
