@@ -581,7 +581,7 @@ def test_release_version_input_is_validated_as_data_before_shell_execution(tmp_p
             for line in run_body.splitlines()
         ).strip()
         assert r'[[ ! "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]' in script
-        expected_printf = "printf '%s\n' " + '"' + "$" + "{RELEASE_VERSION#v}" + '" > version.txt'
+        expected_printf = r"printf '%s\n' " + '"' + "$" + "{RELEASE_VERSION#v}" + '" > version.txt'
         assert expected_printf in script
         scripts.append(script)
 
