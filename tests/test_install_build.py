@@ -599,6 +599,12 @@ def test_release_tag_is_bound_to_the_exact_main_build_commit():
     release_job = workflow.split("  release:", 1)[1]
     release_action = release_job.split("      - name: Create Release and Upload Assets", 1)[1]
 
+    checkout = release_job.split("      - name: Checkout exact release source commit", 1)[1].split(
+        "      - name: Download Linux Artifacts", 1
+    )[0]
+    assert "actions/checkout@" in checkout
+    assert "ref: ${{ github.sha }}" in checkout
+    assert "persist-credentials: true" in checkout
     assert "Verify release source commit and tag" in release_job
     assert 'RELEASE_REF: ${{ github.ref }}' in release_job
     assert 'RELEASE_SHA: ${{ github.sha }}' in release_job
