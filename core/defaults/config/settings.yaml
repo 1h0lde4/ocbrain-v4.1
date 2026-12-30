@@ -13,7 +13,7 @@ modules:
     - knowledge
     - system_ctrl
   weights_dir: "weights/"
-  memory_dir: "memory/"
+  memory_dir:  "memory/"
 
 learning:
   enabled: true
