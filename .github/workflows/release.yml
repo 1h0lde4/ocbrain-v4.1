@@ -6,7 +6,7 @@ on:
       version:
         description: 'The release version tag (e.g., v2.0.0)'
         required: true
-        default: 'v1.0.0'
+        default: 'v2.1.1'
 
 permissions:
   contents: write
