@@ -125,9 +125,10 @@ Upstream source: https://github.com/1h0lde4/ocbrain-v4.1
 Upstream contact: Moncif <hello@ocbrain.io>
 
 Project copyright:
-See /usr/share/doc/ocbrain/NOTICE for the project copyright attribution and
-its scope. The attribution applies only to original OCBrain project materials
-for which the relevant rights-holder is entitled to license them.
+Copyright 2026 Moncif (N4Z / 1h0lde4), for original project materials to which
+the relevant rights-holder is entitled to license them.
+See /usr/share/doc/ocbrain/NOTICE for the full attribution scope and historical
+correction. The claim does not cover third-party materials.
 
 Project license:
 Those original OCBrain materials are licensed under the Apache License,
