@@ -8,6 +8,8 @@ from typing import List, Dict, Any, Optional
 
 from core.runtime.paths import DATA_DIR
 
+from core.runtime.paths import MEMORY_DIR
+
 logger = logging.getLogger("ocbrain.memory.vault")
 
 class MemoryVault:
