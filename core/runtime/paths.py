@@ -76,6 +76,8 @@ def _sync_module_sources() -> None:
         raise FileNotFoundError(
             f"Packaged OCBrain module sources are missing: {SOURCE_MODULES_DIR}"
         )
+    if MODULES_DIR.is_symlink():
+        raise RuntimeError(f"Refusing to use module storage directory symlink: {MODULES_DIR}")
     MODULES_DIR.mkdir(parents=True, exist_ok=True)
     for current, directory_names, file_names in os.walk(SOURCE_MODULES_DIR, followlinks=False):
         current_path = Path(current)
