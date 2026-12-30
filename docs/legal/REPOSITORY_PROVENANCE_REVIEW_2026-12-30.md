@@ -26,6 +26,16 @@ These are structural observations, not proof that all code, documentation, or de
 ### PR commit attribution metadata
 
 At PR head `9fe7c3f2c2f2dd310beb2aa86337f96f5271e46b`, the GitHub pull-request commits endpoint returned 109 commit objects across its two pages. All 109 records identify the GitHub author login `1h0lde4`; the commit author/committer display name is `N4Z`. This is repository metadata only. It does not independently establish the human origin of every line, the rights to AI-assisted output, the absence of copied/adapted material, or authority to relicense contributions. The repository NOTICE itself discloses AI development assistance and expressly preserves third-party/provider terms. Contributor and AI-output rights review therefore remains open; no independent contributor-rights instrument or CLA was established by this pass.
+### Research-study quotation and source traceability
+
+Two tracked research-study files were reviewed directly at PR head `98ab5f65e083500290c749b1ced0aace7949fa55`:
+
+| File | Structure found | Provenance/quotation issue |
+|---|---|---|
+| `docs/Research/ocbrain-repo-restudy-2026-09-08.md` | 365 lines; no fenced code blocks, Markdown blockquotes, or HTTP(S) URLs. | Contains passages explicitly labelled as direct quotations. Quoted spans above 25 words were detected at lines 76, 110, 112, 124, 126, and 153. Repository owner/name identifiers appear in headings, but no direct source links, file paths, or immutable source revisions accompany those excerpts. |
+| `docs/archive/research/OCBRAIN_EXTERNAL_REPO_STUDY.md` | 516 lines; no fenced code blocks, Markdown blockquotes, or HTTP(S) URLs. | Contains short quoted phrases and repository owner/name identifiers for the studied projects, but no direct source links, file paths, or immutable source revisions. No quoted span above 25 words was detected by the same simple scan. |
+
+Neither file contains an embedded fenced source-code sample. The findings are comparative architectural prose; the quotation/link gap is a traceability and attribution issue, not evidence that OCBrain copied or adapted source code. Before relying on these studies as distributable documentation, link each named upstream repository and the specific README/document/source path for direct quotations; reduce lengthy verbatim passages to short excerpts or sourced paraphrases; and record the source revision/date where it is available. The scan is lexical/structural and does not determine fair use, copyrightability, or license compatibility.
 ### Legacy OpenClaw string-reference triage
 
 A keyword search of the default-branch snapshot (`main` at `82530971680b66d2d7387c264de2dae5c797d056`) returned seven paths containing `OpenClaw`: `core/brain_api.py`, `core/event_bus.py`, `install/build.py`, `config/settings.yaml`, `tests/test_system_ctrl.py`, `docs/Research/ocbrain-repo-restudy-2026-09-08.md`, and `docs/archive/research/OCBRAIN_EXTERNAL_REPO_STUDY.md`. Each of those seven paths was then fetched directly at PR head `9fe7c3f2c2f2dd310beb2aa86337f96f5271e46b`; none contained an `OpenClaw` string in that snapshot. The remaining references in the PR snapshot are in legal/history materials, where they describe the former `OpenClaw Brain` project identity, the intended separate-project API-integration objective, and the owner's declaration regarding the mistaken copyright line.
@@ -118,7 +128,9 @@ The repository Rulesets API returned an empty list during this pass. The main-br
 4. Review the actual desktop SBOM/license reports and establish a fail-closed handling policy for unknown or incompatible dependency licenses. Generate and review an Android-target SBOM if an APK is produced.
 5. Build and inspect the actual native package set before publication; the Python wheel/sdist check is not a substitute.
 6. Establish appropriate signed/immutable release-tag and branch-protection controls, or record why they are unavailable.
-7. Complete contributor, AI-assisted content, copied/adapted code, documentation/quotation, dataset, and historical-distribution review. This structural scan is not an exhaustive forensic originality audit.
+7. Complete contributor and AI-assisted-content rights review; authenticate the owner's rights in all original materials and the rights basis for any generated output. Git commit attribution alone is insufficient.  
+8. Add direct upstream links, source-file paths, and available revision/date references to the two external research studies; shorten extended verbatim passages or convert them to sourced paraphrases.  
+9. Complete copied/adapted code, documentation/quotation, dataset, and historical-distribution review. This structural scan is not an exhaustive forensic originality audit.
 
 **Disposition:** PARTIAL / OPEN. No third-party item is declared cleared solely from this register. No files were removed or altered on the basis of opaque contents, no license was granted on behalf of third parties, and no release or tag was created.
 
