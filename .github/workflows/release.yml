@@ -73,7 +73,7 @@ jobs:
 
           "$AUDIT_LICENSES" --python "$TARGET_PYTHON" \
             --from=mixed --format=json \
-            --with-license-file --with-notice-file --with-urls --with-authors \
+            --with-license-file --with-notice-file --with-urls --with-authors --no-license-path \
             --output-file "dist/third-party-licenses-linux.json"
 
           python -m pip freeze --all > "dist/build-environment-linux.freeze.txt"
@@ -164,7 +164,7 @@ jobs:
 
           "$AUDIT_LICENSES" --python "$TARGET_PYTHON" \
             --from=mixed --format=json \
-            --with-license-file --with-notice-file --with-urls --with-authors \
+            --with-license-file --with-notice-file --with-urls --with-authors --no-license-path \
             --output-file "dist/third-party-licenses-windows.json"
 
           python -m pip freeze --all > "dist/build-environment-windows.freeze.txt"
@@ -246,7 +246,7 @@ jobs:
 
           "$AUDIT_LICENSES" --python "$TARGET_PYTHON" \
             --from=mixed --format=json \
-            --with-license-file --with-notice-file --with-urls --with-authors \
+            --with-license-file --with-notice-file --with-urls --with-authors --no-license-path \
             --output-file "dist/third-party-licenses-macos.json"
 
           python -m pip freeze --all > "dist/build-environment-macos.freeze.txt"
