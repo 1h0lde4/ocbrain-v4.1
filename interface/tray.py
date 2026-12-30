@@ -7,12 +7,12 @@ import webbrowser
 from pathlib import Path
 from typing import Optional
 
-try:
-    import pystray
-    from PIL import Image, ImageDraw
-    TRAY_AVAILABLE = True
-except ImportError:
-    TRAY_AVAILABLE = False
+# Load the GUI backend only when the tray is actually started. Importing
+# pystray selects a platform backend and may require an active display server.
+pystray = None
+Image = None
+ImageDraw = None
+TRAY_AVAILABLE = False
 
 from core.config import config
 
@@ -82,9 +82,22 @@ def _quit_app(icon, item):
 
 
 def start(orchestrator=None):
+    global _icon, pystray, Image, ImageDraw, TRAY_AVAILABLE
+
     if not TRAY_AVAILABLE:
-        print("[tray] pystray or Pillow not installed — tray icon disabled.")
-        return
+        try:
+            import pystray as _pystray
+            from PIL import Image as _Image, ImageDraw as _ImageDraw
+        except Exception as exc:
+            # pystray can fail with a display-backend exception (not only ImportError)
+            # on headless Linux systems. Disable the optional tray without breaking
+            # the rest of OCBrain's interfaces or importable helper functions.
+            print(f"[tray] System tray unavailable: {exc}")
+            return
+        pystray = _pystray
+        Image = _Image
+        ImageDraw = _ImageDraw
+        TRAY_AVAILABLE = True
 
     def _build_menu():
         learning_on = config.get("learning.training_enabled", True)
