@@ -19,11 +19,12 @@ from pathlib import Path
 from typing import Optional, Union
 
 from core.module_paths import module_child
+from core.runtime.paths import DATA_DIR, MODULES_DIR, PROJECT_ROOT, RESOURCE_ROOT
 
-ROOT    = Path(__file__).parent.parent
-MODULES = ROOT / "modules"
-DATA    = ROOT / "data"
-EXPORTS = ROOT / "data" / "exports"
+ROOT    = PROJECT_ROOT
+MODULES = MODULES_DIR
+DATA    = DATA_DIR
+EXPORTS = DATA_DIR / "exports"
 
 
 # ── /import boundary (CTX-EXPORT-001, issue #54) ──────────────────────────────
@@ -142,7 +143,7 @@ def export_module(module_name: str, output_path: Optional[Path] = None) -> Path:
         "training_pairs":  brain_info.get("total_training_pairs", 0),
         "kb_chunks":       brain_info.get("total_kb_chunks", 0),
         "exported_at":     time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "app_version":     _safe_read(ROOT / "version.txt", "0.0.0"),
+        "app_version":     _safe_read(RESOURCE_ROOT / "version.txt", "0.0.0"),
     }
 
     with tempfile.TemporaryDirectory() as tmp:
