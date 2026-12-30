@@ -75,17 +75,19 @@ def test_binary_builder_emits_separate_cli_and_service_executables(build_tree, m
     def fake_run(command, check, cwd):
         commands.append(command)
         name = command[command.index("--name") + 1]
-        (dist / name).write_bytes(f"binary:{name}".encode("utf-8"))
+        suffix = ".exe" if os.name == "nt" else ""
+        (dist / f"{name}{suffix}").write_bytes(f"binary:{name}".encode("utf-8"))
 
     monkeypatch.setattr(BUILDER, "stage_pyinstaller_modules", stage_modules)
     monkeypatch.setattr(BUILDER.subprocess, "run", fake_run)
 
     BUILDER.build_binary()
 
-    assert (dist / "ocbrain").read_bytes() == b"binary:ocbrain"
-    assert (dist / "ocbrain-start").read_bytes() == b"binary:ocbrain-start"
+    suffix = ".exe" if os.name == "nt" else ""
+    assert (dist / f"ocbrain{suffix}").read_bytes() == b"binary:ocbrain"
+    assert (dist / f"ocbrain-start{suffix}").read_bytes() == b"binary:ocbrain-start"
     assert len(commands) == 2
-    assert commands[0][-1].endswith("interface/cli.py")
+    assert commands[0][-1].replace("\\", "/").endswith("interface/cli.py")
     assert commands[1][-1].endswith("main.py")
     assert "--collect-submodules" not in commands[0]
     assert "--collect-submodules" in commands[1]
