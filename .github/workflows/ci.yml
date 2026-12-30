@@ -272,14 +272,14 @@ jobs:
 
   tests:
     # AGGREGATE: the single required check; the name `tests` is preserved on purpose (no
-    # branch-protection change). Green only if the matrix result AND both independent
-    # per-interpreter receipts are exactly `success`. It never relies on the matrix result alone.
+    # branch-protection change). Green only if the Python matrix, distribution verification,
+    # Windows token ACL, and Windows workflow-claim jobs all succeed.
     name: tests
     needs: [tests_matrix, python-distributions, token-acl-windows, workflow-claim-windows]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Require the matrix result and both Python completion receipts to succeed
+      - name: Require the matrix, distribution, and Windows invariant jobs to succeed
         env:
           MATRIX_RESULT: ${{ needs.tests_matrix.result }}
           PYTHON_311_RESULT: ${{ needs.tests_matrix.outputs.python_311_result }}
