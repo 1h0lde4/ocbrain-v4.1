@@ -550,7 +550,8 @@ def _handle_sigterm(sig, frame):
     sys.exit(0)
 
 
-if __name__ == "__main__":
+def cli_start() -> None:
+    """Synchronous console-script entrypoint for the long-running service."""
     signal.signal(signal.SIGTERM, _handle_sigterm)
     try:
         asyncio.run(main())
@@ -558,6 +559,10 @@ if __name__ == "__main__":
         log.info("Stopped.")
     finally:
         from core.config import config as _cfg
-        _cfg.flush()          # persist any deferred model state
+        _cfg.flush()
         asyncio.run(state_store.stop())
+
+
+if __name__ == "__main__":
+    cli_start()
 
