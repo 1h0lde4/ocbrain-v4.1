@@ -2,12 +2,14 @@
 
 **Status:** PARTIAL EVIDENCE REGISTER — not a legal clearance, ownership determination, or implementation authorization.
 
-**Reviewed PR head:** `4cff14b1cb68a85f1983366fdf85633df4feeac0`  
+**Initial structural-inventory baseline:** `4cff14b1cb68a85f1983366fdf85633df4feeac0` (subsequent follow-up snapshots are identified in the relevant sections)  
 **Compared main baseline:** `82530971680b66d2d7387c264de2dae5c797d056`
 
 ## 1. Scope and limits
 
 This pass inventories the tracked repository tree, visible license files, dependency lockfiles, model-resolution paths, linked visual assets, tracked binary/data candidates, and the packaging workflow. It does not perform a complete source-code similarity audit, inspect opaque database/archive contents, resolve all contributors' rights, or grant clearance for every possible distribution.
+
+The report is an evidence register assembled across explicit commit snapshots, not a claim that every subsection describes one identical PR head. Initial tree/tag/provenance observations are tied to their stated baselines; follow-up source edits and CI states are recorded separately below.
 
 The owner's statement that OCBrain was independently implemented after studying existing projects remains a declarant statement. This review does not infer copying from research notes, citations, project history, or the former OpenClaw Brain identity; nor does this structural pass independently prove source-code originality.
 
