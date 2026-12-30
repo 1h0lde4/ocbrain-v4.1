@@ -513,3 +513,34 @@ Ranked by architectural value, implementation effort, and long-term impact.
 ---
 
 *Study complete — no code generated, no modifications made. All 20 repositories verified against live GitHub state on July 6, 2026.*
+
+## 9. External repository links and snapshot limits
+
+The entries below resolve the repository identifiers used in this study to their upstream GitHub project pages. These are navigation links, not pinned source evidence. The original study did not retain the exact commit SHA, file path, or access date for each claim; a current repository page must therefore not be treated as proof of what was present when the study was written.
+
+| Study entry | Upstream repository |
+|---|---|
+| CrewAI | https://github.com/crewAIInc/crewAI |
+| OmniRoute | https://github.com/diegosouzapw/OmniRoute |
+| nanochat | https://github.com/karpathy/nanochat |
+| NVIDIA SkillSpector | https://github.com/NVIDIA/SkillSpector |
+| NVIDIA skills catalog (related repository) | https://github.com/NVIDIA/skills |
+| Public APIs | https://github.com/public-apis/public-apis |
+| Unsloth | https://github.com/unslothai/unsloth |
+| Vercel Skills CLI | https://github.com/vercel-labs/skills |
+| Vercel Agent Skills | https://github.com/vercel-labs/agent-skills |
+| Scientific Agent Skills | https://github.com/K-Dense-AI/scientific-agent-skills |
+| Supabase Agent Skills | https://github.com/supabase/agent-skills |
+| Chroma Agent Skills | https://github.com/chroma-core/agent-skills |
+| Hookdeck Webhook Skills | https://github.com/hookdeck/webhook-skills |
+| Local Brain (corrected target for the “Delegate Local” heading) | https://github.com/IsmaelMartinez/local-brain |
+| Bumblebee (supply-chain scanner) | https://github.com/perplexityai/bumblebee |
+| Sentry for AI | https://github.com/getsentry/sentry-for-ai |
+| Pinch Skill | https://github.com/pinchbench/skill |
+| Skill Seekers | https://github.com/yusufkaraaslan/Skill_Seekers |
+| Microsoft SkillOpt | https://github.com/microsoft/SkillOpt |
+| Awesome AI Agents | https://github.com/caramaschiHG/awesome-ai-agents-2026 |
+| Skill Icons | https://github.com/tandpfun/skill-icons |
+| Antigravity Awesome Skills | https://github.com/sickn33/antigravity-awesome-skills |
+
+Before redistributing this study as a source-attributed research document, add immutable commit links and source-file paths for factual claims and direct quotations, and shorten any extended verbatim text into cited paraphrases. The repository links above make the projects discoverable; they do not cure the missing historical source snapshots.
