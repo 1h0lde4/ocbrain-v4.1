@@ -298,7 +298,7 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
 
     step_start = release_job.index("      - name: Verify required release assets")
     run_start = release_job.index("        run: |\n", step_start) + len("        run: |\n")
-    run_end = release_job.index("\n      - name: Create Release and Upload Assets", run_start)
+    run_end = release_job.index("\n      - name: Verify release source commit and tag", run_start)
     raw_script = release_job[run_start:run_end].splitlines()
     shell_script = "\n".join(line[10:] if line.startswith("          ") else line for line in raw_script)
 
@@ -461,7 +461,7 @@ raise SystemExit(2)
 
     mismatch, _, _ = run_guard("mismatch", initial=(other_sha, "lightweight"))
     assert mismatch.returncode != 0
-    assert "already points to" in mismatch.stderr
+    assert "already points to" in mismatch.stdout
 
     non_main, _, log = run_guard("non-main", ref="refs/heads/release")
     assert non_main.returncode != 0
@@ -481,7 +481,7 @@ raise SystemExit(2)
 
     wrong_after_push, state, _ = run_guard("wrong-after-push", mode="wrong-after-push")
     assert wrong_after_push.returncode != 0
-    assert "resolved to" in wrong_after_push.stderr
+    assert "resolved to" in wrong_after_push.stdout
     assert state.read_text(encoding="utf-8").splitlines()[0] == other_sha
 
 def test_release_tag_guard_uses_shell_newlines_for_remote_ref_parsing():
@@ -493,7 +493,7 @@ def test_release_tag_guard_uses_shell_newlines_for_remote_ref_parsing():
     # A literal backslash-n in printf output would become part of the commit SHA
     # and make the exact-ref comparison fail for every existing or newly-created tag.
     assert "printf '%s\\\\n'" not in guard
-    assert guard.count("printf '%s\\n'") == 2
+    assert guard.count("printf '%s\\n'") == 4
 
 
 def test_builder_requires_a_nonempty_canonical_version_file(tmp_path):
