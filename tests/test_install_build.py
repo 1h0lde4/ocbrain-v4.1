@@ -62,8 +62,8 @@ def test_arch_recipe_uses_spdx_and_hashes_exact_source_bytes(build_tree):
     assert "https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain-linux-amd64" in recipe
     assert f"sha256sums=('{expected_hashes[0]}' '{expected_hashes[1]}' '{expected_hashes[2]}')" in recipe
     assert "SKIP" not in recipe
-    assert '"/usr/share/licenses/ocbrain/LICENSE"' in recipe
-    assert '"/usr/share/licenses/ocbrain/NOTICE"' in recipe
+    assert 'install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/ocbrain/LICENSE"' in recipe
+    assert 'install -Dm644 "$srcdir/NOTICE" "$pkgdir/usr/share/licenses/ocbrain/NOTICE"' in recipe
 
 
 def test_arch_recipe_fails_closed_when_a_required_source_is_missing(build_tree):
