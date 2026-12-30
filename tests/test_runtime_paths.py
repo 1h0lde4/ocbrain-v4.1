@@ -69,3 +69,14 @@ def test_module_source_sync_refuses_to_overwrite_a_symlink(tmp_path, monkeypatch
 
     with pytest.raises(RuntimeError, match="symlink"):
         paths._sync_module_sources()
+
+def test_packaged_config_defaults_track_source_config_with_version_alignment():
+    root = paths.PROJECT_ROOT
+    for name in ("models.toml", "settings.toml", "sources.toml", "user_prefs.yaml"):
+        source = (root / "config" / name).read_text(encoding="utf-8")
+        packaged = (root / "core" / "defaults" / "config" / name).read_text(encoding="utf-8")
+        assert packaged == source
+
+    source_yaml = (root / "config" / "settings.yaml").read_text(encoding="utf-8")
+    packaged_yaml = (root / "core" / "defaults" / "config" / "settings.yaml").read_text(encoding="utf-8")
+    assert source_yaml.replace('version: "0.1.0"', 'version: "1.0.0"') == packaged_yaml
