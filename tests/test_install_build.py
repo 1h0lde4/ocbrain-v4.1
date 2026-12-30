@@ -3,8 +3,10 @@
 import ast
 import hashlib
 import importlib.util
+import os
 import re
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -189,3 +191,23 @@ install_deb
         assert "POST_INSTALL" in result.stdout
         if failed_update == 2:
             assert "REMOVED_APT_SOURCE" in result.stdout
+
+
+def test_tray_helpers_import_without_a_gui_display():
+    root = BUILDER_PATH.parents[1]
+    env = os.environ.copy()
+    env.pop("DISPLAY", None)
+    env.pop("WAYLAND_DISPLAY", None)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from interface import tray; assert callable(tray._ui_url)",
+        ],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
