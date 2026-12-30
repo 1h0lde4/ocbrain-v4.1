@@ -63,7 +63,7 @@ jobs:
           "$AUDIT_PY" -m pip install --disable-pip-version-check \
             "cyclonedx-bom==9.0.2" "pip-licenses==6.0.2"
 
-          TARGET_PYTHON="$(command -v python)"
+          TARGET_PYTHON="$(python -c 'import sys; print(sys.executable)')"
           "$AUDIT_PY" -m cyclonedx_py environment "$TARGET_PYTHON" \
             --spec-version 1.6 \
             --output-format JSON \
@@ -154,7 +154,7 @@ jobs:
           "$AUDIT_PY" -m pip install --disable-pip-version-check \
             "cyclonedx-bom==9.0.2" "pip-licenses==6.0.2"
 
-          TARGET_PYTHON="$(command -v python)"
+          TARGET_PYTHON="$(python -c 'import sys; print(sys.executable)')"
           "$AUDIT_PY" -m cyclonedx_py environment "$TARGET_PYTHON" \
             --spec-version 1.6 \
             --output-format JSON \
@@ -236,7 +236,7 @@ jobs:
           "$AUDIT_PY" -m pip install --disable-pip-version-check \
             "cyclonedx-bom==9.0.2" "pip-licenses==6.0.2"
 
-          TARGET_PYTHON="$(command -v python)"
+          TARGET_PYTHON="$(python -c 'import sys; print(sys.executable)')"
           "$AUDIT_PY" -m cyclonedx_py environment "$TARGET_PYTHON" \
             --spec-version 1.6 \
             --output-format JSON \
