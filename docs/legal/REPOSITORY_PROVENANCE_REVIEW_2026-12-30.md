@@ -1,0 +1,100 @@
+# Repository Provenance Review — 30 December 2026
+
+**Status:** PARTIAL EVIDENCE REGISTER — not a legal clearance, ownership determination, or implementation authorization.
+
+**Reviewed PR head:** `4cff14b1cb68a85f1983366fdf85633df4feeac0`  
+**Compared main baseline:** `82530971680b66d2d7387c264de2dae5c797d056`
+
+## 1. Scope and limits
+
+This pass inventories the tracked repository tree, visible license files, dependency lockfiles, model-resolution paths, linked visual assets, tracked binary/data candidates, and the packaging workflow. It does not perform a complete source-code similarity audit, inspect opaque database/archive contents, resolve all contributors' rights, or grant clearance for every possible distribution.
+
+The owner's statement that OCBrain was independently implemented after studying existing projects remains a declarant statement. This review does not infer copying from research notes, citations, project history, or the former OpenClaw Brain identity; nor does this structural pass independently prove source-code originality.
+
+## 2. Repository structure
+
+The recursive Git tree at the reviewed head contains **616 blobs across 699 tree entries** and is not truncated. The visible structure has:
+
+- only the root `LICENSE` and `NOTICE` as tracked license/notice files;
+- no `vendor/`, `third_party/`, `vendored/`, or `external/` source subtree;
+- no Git submodules or symlink entries;
+- no dependency lockfile; `requirements.txt` is the only requirements/lock-like file;
+- no tracked local `assets/`, `fonts/`, `images/`, or `static/` directory.
+
+These are structural observations, not proof that all code, documentation, or dependency use is original or license-compatible.
+
+### Externally hosted visual asset
+
+`README.md` links an image with alt text `OCBrain` from `https://github.com/user-attachments/assets/2830440e-a250-45ee-95f6-095530b7ddd1`. The Git tree does not contain that image binary. The repository record does not identify its creator, source, or license. Its provenance remains OPEN; the link alone does not establish third-party ownership or project ownership.
+
+## 3. Runtime model references
+
+The following identifiers and resolution paths are visible in the current source. Upstream pages were checked for their stated license labels on 30 December 2026; that metadata review does not identify the exact model snapshot or establish a complete rights basis for every deployment.
+
+| Model/reference | Repository resolution path | Upstream license indication | Identity control observed |
+|---|---|---|---|
+| `sentence-transformers/all-MiniLM-L6-v2` | `modules/embedding_fn.py`, used for coding, web search, system control, and default embedding | Apache-2.0 on the [model page](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) | No immutable `revision` or weight digest is supplied. |
+| `sentence-transformers/all-mpnet-base-v2` | `modules/embedding_fn.py`, used for knowledge embeddings | Apache-2.0 on the [model page](https://huggingface.co/sentence-transformers/all-mpnet-base-v2) | No immutable `revision` or weight digest is supplied. |
+| spaCy `en_core_web_sm` | `setup.sh` uses `python -m spacy download en_core_web_sm`; fallback wheel URL names version `3.7.1` | MIT on the [model page](https://huggingface.co/spacy/en_core_web_sm) | Primary resolver is unversioned; fallback has no checksum. |
+| Ollama `mistral:7b` / `mistral` | `config/models.toml`; fallback in `learning/finetuner.py`; Ollama runtime provider | The [Ollama Mistral 7B v0.3 page](https://ollama.com/library/mistral:7b) lists Apache-2.0 | Tag/model manifest digest is not pinned in OCBrain. |
+| Ollama `llama3` | Fallback in `core/provider_mesh.py` when module-state lookup fails; it is not the configured `bootstrap_model` in the checked-in `config/models.toml` | [Ollama Llama 3 page](https://ollama.com/library/llama3) identifies the Meta Llama 3 Community License, not Apache-2.0 | Tag/model manifest digest is not pinned. Additional license conditions and notices must be assessed for the actual use/distribution context. |
+| Whisper `base` | `interface/voice.py` calls `whisper.load_model("base")`; voice is optional | [OpenAI Whisper](https://github.com/openai/whisper) is MIT-licensed | The alias `base` is used without a project-recorded checkpoint digest. |
+
+The two Sentence Transformers models and spaCy model have upstream Apache/MIT labels; Mistral 7B v0.3 is listed as Apache-2.0; Whisper is MIT. Llama 3 is a distinct license case: its Community License and applicable acceptable-use/attribution conditions are not replaced by OCBrain's Apache notice. None of these labels substitutes for recording the exact resolved artifact, revision, digest, and applicable terms.
+
+## 4. Tracked binary and data candidates
+
+The current tree contains **27** files matching database, archive, index, pickle, bytecode, or binary-extension checks:
+
+| Candidate | Count | Provenance state |
+|---|---:|---|
+| `data/context.sqlite` | 1 | Added in a historical `Add files via upload` commit. Contents were not inspected; origin, included data, and rights basis remain OPEN. |
+| `modules/{empty_test,mock,system_ctrl}/knowledge.db/chroma.sqlite3` | 3 | Persisted ChromaDB stores. Contents were not inspected; data origin and any embedded text remain OPEN. |
+| `modules/mock/knowledge.db/<index>/` HNSW files (`data_level0.bin`, `header.bin`, `length.bin`, `link_lists.bin`) and `index_metadata.pickle` | 5 | Generated index/metadata artifacts. The index's source data and exact generation history have not been established by content inspection. |
+| `docs/studies/evidence/live-check-draft-plan-batch-20261012T121543Z.zip` | 1 | Historical commit message describes it as an original repeated-run evidence batch; archive contents have not been inspected in this pass. |
+| `tests/**/__pycache__/*.pyc` | 17 | Generated Python bytecode caches; not third-party source attribution evidence. |
+
+All 27 paths have the same Git blob hashes on the reviewed PR head and the examined `main` baseline. **PR #163 did not add or modify them.** The current `.gitignore` excludes `data/context.sqlite`, `modules/*/knowledge.db/`, `__pycache__/`, and `*.py[cod]`, but ignore rules do not untrack existing files.
+
+The database and evidence ZIP bytes were deliberately not opened in this pass. Do not infer that they contain personal data, third-party content, or infringing material; their contents and rights basis remain unknown. Conversely, their presence in a public Git tree means the question is not resolved merely by excluding them from a platform installer.
+
+## 5. Distribution boundary checked
+
+### Python wheel and source distribution
+
+CI run [`52761041899`](https://github.com/1h0lde4/ocbrain-v4.1/actions/runs/52761041899) built the Python distributions. The downloaded `python-distributions` artifact had SHA-256 `6b664980f238af1179dd36fad24d94775fa92d7b484810e1052fb779d0e39a25`.
+
+- Wheel `ocbrain-2.1.1-py3-none-any.whl`, SHA-256 `e319c599f3afac6db01593e58a7171f481a48fb752f2e61603fa549daaa096fd`: metadata declares `License-Expression: Apache-2.0`, `License-File: LICENSE` and `License-File: NOTICE`; both documents are under `.dist-info/licenses/`; both console entry points are present.
+- Source archive `ocbrain-2.1.1.tar.gz`, SHA-256 `53de5b2033e49e5f26232e74c9d8afb29f3fb851dd627bc1453d7846cda5d2fc`: contains root `LICENSE`, `NOTICE`, `README.md`, `PKG-INFO`, `pyproject.toml`, `version.txt`, and `main.py`.
+- Neither inspected artifact contained `.pyc`, SQLite/database, `.bin`, pickle, model-weight, or evidence-ZIP paths.
+
+This is evidence about the Python wheel/sdist from that CI run only, not about native platform installers or a published release.
+
+### Native and Android packaging
+
+The release workflow's Android staging step copies `main.py`, `core`, `modules`, `config`, and packaging files into a curated directory, then prunes `knowledge.db`, `__pycache__`, the `weights/active`, `weights/previous`, and `weights/pending` directories, and `.pyc`/`.pyo` files before creating the Termux archive and using the same directory as the APK private payload. It does not copy the top-level `data/` directory. This is verified workflow source, not a successful Android build or archive inspection.
+
+`install/build.py`'s PyInstaller command explicitly adds `config` and `interface/web`; Debian, RPM, Arch, Windows and macOS package generators stage the built binary and legal documents. No native installer or standalone binary from the official release workflow has yet been inspected in this pass.
+
+## 6. Build-environment license reports: inventory, not clearance
+
+The release workflow generates Linux, Windows, and macOS CycloneDX SBOMs, `pip-licenses` JSON reports, and `pip freeze --all` snapshots. The reports are required as nonempty release assets. The inspected workflow does not add a policy gate that rejects unknown license metadata or incompatible licenses; report generation alone is not compatibility review. No Android-target SBOM is generated. Actual native artifacts and their resolved reports remain uninspected because the official release workflow has not been run as a release.
+
+## 7. Release reference and integrity observations
+
+The repository currently exposes `v1.0.0` and `v4.2.0-k4.2-cognitive-frontend`; the detailed license snapshots and tag metadata are recorded in `LICENSE_HISTORY_AND_TRANSITION_RECORD.md` §3.1. The GitHub Releases API returned no release records, and `v2.1.1` is not a tag. The existence of source tags is not proof of binary publication.
+
+The repository Rulesets API returned an empty list during this pass. The main-branch protection query returned HTTP 403 through the connected integration, so branch protection could not be verified. The release workflow itself checks `refs/heads/main`, binds builds and release tag to `github.sha`, uses a non-forced push for a missing tag, and reads back the remote ref; these workflow checks do not replace repository-level immutable-tag protection.
+
+## 8. Open proof obligations before release
+
+1. Identify exact model revisions/manifests and SHA-256 digests; retain model cards, license texts, acceptable-use terms, and any required notices for the models actually selected or downloaded.
+2. Establish the source/creator/license of the README-linked OCBrain image.
+3. Have the owner inspect or explicitly disposition the contents and retention of `data/context.sqlite`, the three ChromaDB stores/index metadata, and the evidence ZIP. Do not infer their rights or privacy status from filenames.
+4. Review the actual desktop SBOM/license reports and establish a fail-closed handling policy for unknown or incompatible dependency licenses. Generate and review an Android-target SBOM if an APK is produced.
+5. Build and inspect the actual native package set before publication; the Python wheel/sdist check is not a substitute.
+6. Establish appropriate signed/immutable release-tag and branch-protection controls, or record why they are unavailable.
+7. Complete contributor, AI-assisted content, copied/adapted code, documentation/quotation, dataset, and historical-distribution review. This structural scan is not an exhaustive forensic originality audit.
+
+**Disposition:** PARTIAL / OPEN. No third-party item is declared cleared solely from this register. No files were removed or altered on the basis of opaque contents, no license was granted on behalf of third parties, and no release or tag was created.
+
