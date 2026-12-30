@@ -869,3 +869,13 @@ This supersedes section 21 where they differ.
 - **Waiting on the owner:** removing the TC-01, TC-02 and TC-04 markers (CI is red only for their XPASS). Also to confirm: no canary timer.
 - **Not done:** independent review of the B12 diff; B13.
 - VM job for the refusal checks: `vm-harness/job-b12.sh` and `vm-harness/b12_checks.py`.
+
+## 24. Addendum, 2026-12-30: review of #160
+
+- **Merged by the owner on 2026-12-26:** #149, #151 and #155, into `sandbox-network-isolation/b01-base` (now `c0139f5`). This supersedes "not merged" for them above.
+- **Owner request 2026-12-28:** "review #160 and its errors".
+- **CI errors:** only the four XPASS(strict) cases (TC-01, TC-02, both TC-04).
+- **Review:** an independent review of the B12 diff found four defects or test gaps; fixed in `f9f3195`, recorded in reconciliation 26.5 (`102117f`).
+- **Verification:** hosted CI on `f9f3195`: 3051 passed, 31 skipped, 1 xfailed, 4 XPASS failures, 0 unlisted. Local sandbox and CI tests: 1126 passed, 97 skipped, 4 xfailed, 3 known environmental failures (A9 needs Docker; the two `TestExecutionChecksSteps` cases); `mypy --strict` and the drift check pass. The VM checks were not rerun on the fixed code.
+- **Waiting on the owner:** the TC-01, TC-02 and TC-04 markers; no canary timer; the negative probe covers one host port only (26.5); merging #160.
+- **Next:** B13, once the markers are decided.
