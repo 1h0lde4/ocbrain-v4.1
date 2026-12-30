@@ -261,6 +261,49 @@ jobs:
           name: android-artifacts
           path: release-dist
 
+      - name: Verify required release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          required_files=(
+            release-dist/ocbrain-linux-amd64
+            release-dist/ocbrain-macos-amd64
+            release-dist/ocbrain-android-termux.tar.gz
+            release-dist/LICENSE
+            release-dist/NOTICE
+            release-dist/PKGBUILD
+          )
+          for file in "${required_files[@]}"; do
+            test -s "$file" || { echo "::error::Required release asset missing or empty: $file"; exit 1; }
+          done
+
+          shopt -s nullglob
+          deb_files=(release-dist/*.deb)
+          spec_files=(release-dist/*.spec)
+          exe_files=(release-dist/*.exe)
+          pkg_files=(release-dist/*.pkg)
+          cask_files=(release-dist/*.rb)
+          for group in deb_files spec_files exe_files pkg_files cask_files; do
+            eval 'count=${#'"$group"'[@]}'
+            if (( count == 0 )); then
+              echo "::error::Required release asset group is empty: $group"
+              exit 1
+            fi
+            eval 'files=( "${'"$group"'[@]}" )'
+            for file in "${files[@]}"; do
+              test -s "$file" || { echo "::error::Required release asset is empty: $file"; exit 1; }
+            done
+          done
+
+          apk_files=(release-dist/*.apk)
+          if (( ${#apk_files[@]} == 0 )); then
+            echo "::notice::No Android APK was produced; the curated Termux archive remains a required Android deliverable."
+          else
+            for file in "${apk_files[@]}"; do
+              test -s "$file" || { echo "::error::Android APK is empty: $file"; exit 1; }
+            done
+          fi
+
       - name: Create Release and Upload Assets
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
@@ -282,6 +325,6 @@ jobs:
             release-dist/NOTICE
           draft: false
           prerelease: false
-          fail_on_unmatched_files: true
+          fail_on_unmatched_files: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
