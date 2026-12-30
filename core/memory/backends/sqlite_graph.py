@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional
 
 from core.memory.backends.base import GraphBackend
 from core.memory.graph.graph_engine import GraphEngine
+from core.runtime.paths import DATA_DIR
 
 logger = logging.getLogger("ocbrain.memory.backends.sqlite_graph")
 
@@ -36,7 +37,7 @@ class SQLiteGraphBackend(GraphBackend):
     asyncio coroutines are safe; SQLite serialises concurrent writers.
     """
 
-    def __init__(self, db_path: str = ".data/memory/graph.db") -> None:
+    def __init__(self, db_path: str = str(DATA_DIR / "memory" / "graph.db" )) -> None:
         self._engine = GraphEngine(db_path=db_path)
         logger.info("SQLiteGraphBackend ready: %s", db_path)
 
