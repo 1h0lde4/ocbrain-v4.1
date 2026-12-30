@@ -2,7 +2,7 @@
 tests/test_main_shutdown_e2e.py -- the real server, the real EventStream, a real signal (PR #112 review).
 
 ``drain_audit()`` is unit-tested and its position in ``main.py`` is pinned statically, but neither proves that the
-actual exit path works.  These tests run ``main.py`` itself in a subprocess, with its working directory (and so its
+actual exit path works.  These tests run ``main.py`` itself (from a throwaway copy of the source) in a subprocess, with its working directory (and so its
 EventStream at ``.data/events/stream.db``) in a throwaway directory, and then:
 
 1. make a few unauthenticated requests, which open a denial window and leave nothing persisted yet;
@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import sqlite3
@@ -47,6 +48,16 @@ NORMAL_EXIT_BOUND_S = 5.0        # a stop, healthy or broken store (measured: ab
 LOCKED_EXIT_BOUND_S = 10.0       # a stop with the store locked (measured: about 5.4 s, SQLite's busy timeout)
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="needs POSIX signals")
+
+
+def _copy_app(dest: Path) -> Path:
+    """Copy the application source so the server's repository-relative writes (context database, raw captures,
+    module knowledge stores) land in the throwaway directory, never in the checkout under test (DEBT-012)."""
+    shutil.copytree(REPO, dest, ignore=shutil.ignore_patterns(
+        ".git", ".venv", "venv", "node_modules", "__pycache__", "*.pyc",
+        "data", ".data", "workspace", "knowledge.db", "tests", "docs",
+    ))
+    return dest
 
 
 def _unavailable(reason: str):
@@ -98,9 +109,10 @@ def server(tmp_path):
     env[auth.ENV_TOKEN] = "e2e-token-0123456789abcdef0123456789abcdef"
     env[auth.ENV_TOKEN_FILE] = str(tmp_path / "api_token")
     env.pop(auth.ENV_MODE, None)   # default: authentication required
+    app_dir = _copy_app(tmp_path / "app")
     with open(log_file, "wb") as log:
         proc = subprocess.Popen(
-            [sys.executable, str(REPO / "main.py")], cwd=tmp_path, env=env, stdout=log, stderr=subprocess.STDOUT,
+            [sys.executable, str(app_dir / "main.py")], cwd=tmp_path, env=env, stdout=log, stderr=subprocess.STDOUT,
             start_new_session=True,
             # A CI step can hand us an ignored SIGINT; Ctrl-C must reach main.py as it does in a terminal.
             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
