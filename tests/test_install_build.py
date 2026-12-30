@@ -89,10 +89,11 @@ def test_debian_package_uses_usr_bin_and_usr_lib_for_managed_files(build_tree, m
     assert "/usr/share/common-licenses/Apache-2.0" in copyright_text
     assert "Package: dependency-fixture" in copyright_text
     assert "License identifier(s): MIT" in copyright_text
-    assert "MIT verbatim license fixture text.\\nSecond line." in copyright_text
-    assert "Third-party notice fixture." in copyright_text
+    assert "MIT verbatim license fixture text.\nSecond line." in copyright_text
+    assert "Third-party notice fixture." not in copyright_text
     inventory = json.loads((docs / license_report.name).read_text(encoding="utf-8"))
     assert inventory[0]["Name"] == "dependency-fixture"
+    assert inventory[0]["NoticeText"] == ["Third-party notice fixture."]
 
     assert commands == [(["dpkg-deb", "--build", str(package)], True)]
 
@@ -106,7 +107,8 @@ def test_debian_copyright_fails_closed_without_verbatim_dependency_license_text(
   {
     "Name": "dependency-without-license-text",
     "Version": "2.0",
-    "License": "MIT"
+    "License": "MIT",
+    "LicenseTexts": ["UNKNOWN"]
   }
 ]""",
         encoding="utf-8",
