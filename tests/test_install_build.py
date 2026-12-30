@@ -334,3 +334,10 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
     missing_setup = run_preflight("missing-nsis", omit=("ocbrain-2.1.1-setup.exe",))
     assert missing_setup.returncode != 0
     assert "Required release asset group is empty: Windows NSIS installer" in missing_setup.stdout
+
+
+def test_release_workflow_default_matches_project_version():
+    root = BUILDER_PATH.parents[1]
+    version = (root / "version.txt").read_text(encoding="utf-8").strip()
+    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert f"default: 'v{version}'" in workflow
