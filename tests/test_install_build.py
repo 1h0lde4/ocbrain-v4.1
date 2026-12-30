@@ -363,10 +363,10 @@ def test_release_tag_guard_creates_and_verifies_exact_remote_commit(tmp_path):
     root = BUILDER_PATH.parents[1]
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     step_start = workflow.index("      - name: Verify release source commit and tag")
-    run_start = workflow.index("        run: |\\n", step_start) + len("        run: |\\n")
-    run_end = workflow.index("\\n      - name: Create Release and Upload Assets", run_start)
+    run_start = workflow.index("        run: |\n", step_start) + len("        run: |\n")
+    run_end = workflow.index("\n      - name: Create Release and Upload Assets", run_start)
     raw_lines = workflow[run_start:run_end].splitlines()
-    shell_script = "\\n".join(
+    shell_script = "\n".join(
         line[10:] if line.startswith("          ") else line
         for line in raw_lines
     )
@@ -422,7 +422,7 @@ raise SystemExit(2)
         state = case / "tag.state"
         log = case / "git.log"
         if initial is not None:
-            state.write_text(initial[0] + "\\n" + initial[1] + "\\n", encoding="utf-8")
+            state.write_text(initial[0] + "\n" + initial[1] + "\n", encoding="utf-8")
         env = {
             **os.environ,
             "PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
