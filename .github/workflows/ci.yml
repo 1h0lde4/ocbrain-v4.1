@@ -131,6 +131,40 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Smoke test the pinned pip-licenses release inventory command
+        if: matrix.python-version == '3.12'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv .audit-tools
+          .audit-tools/bin/python -m pip install --disable-pip-version-check "pip-licenses==6.0.2"
+          TARGET_PYTHON="$(python -c 'import sys; print(sys.executable)')"
+          .audit-tools/bin/pip-licenses --python "$TARGET_PYTHON" \
+            --from=mixed --format=json \
+            --with-license-files --with-notices --with-notice-files --with-urls --with-authors --without-paths \
+            --output-file /tmp/ocbrain-third-party-licenses.json
+          "$TARGET_PYTHON" - <<'PY'
+          import json
+          from pathlib import Path
+
+          records = json.loads(
+              Path("/tmp/ocbrain-third-party-licenses.json").read_text(encoding="utf-8")
+          )
+          if not isinstance(records, list) or not records:
+              raise SystemExit("pip-licenses returned an empty or invalid package inventory")
+          required = {"Name", "Version", "License", "LicenseTexts"}
+          for index, record in enumerate(records):
+              if not isinstance(record, dict):
+                  raise SystemExit(f"record {index} is not a JSON object")
+              missing = required - record.keys()
+              if missing:
+                  raise SystemExit(f"record {index} is missing fields: {sorted(missing)}")
+              leaked_paths = {"LicenseFiles", "NoticeFiles"} & record.keys()
+              if leaked_paths:
+                  raise SystemExit(f"unexpected filesystem path fields: {sorted(leaked_paths)}")
+          print(f"pip-licenses 6.0.2 inventory smoke test passed for {len(records)} distributions")
+          PY
+
       - name: Record the SQLite runtime this leg loads (print-only)
         # Evidence only; it never gates and never fails the job. The G4 migration's support floor
         # (SQLite >= 3.34.0, D-2) is a statement about the engine the interpreter actually loads, so
