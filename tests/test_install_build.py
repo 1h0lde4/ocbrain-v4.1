@@ -219,6 +219,7 @@ def test_release_requires_primary_assets_and_allows_missing_apk():
     release_job = workflow.split("  release:", 1)[1]
 
     assert "Verify required release assets" in release_job
+    assert "check_release_group()" in release_job
     for required in (
         "release-dist/ocbrain-linux-amd64",
         "release-dist/ocbrain-windows-amd64.exe",
