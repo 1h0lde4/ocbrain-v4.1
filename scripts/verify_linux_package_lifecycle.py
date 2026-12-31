@@ -36,7 +36,21 @@ def _assert_removed(paths: list[Path]) -> None:
         raise RuntimeError(f"package removal left managed files behind: {remaining}")
 
 
-def _ensure_uninstalled() -> None:
+SENTINEL_CONTENT = "must survive package install, upgrade, and removal\n"
+
+
+def _assert_sentinel_preserved(marker: Path) -> None:
+    if not marker.is_file():
+        raise RuntimeError(f"pre-existing user state sentinel was removed: {marker}")
+    try:
+        content = marker.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise RuntimeError(f"pre-existing user state sentinel cannot be read: {marker}") from exc
+    if content != SENTINEL_CONTENT:
+        raise RuntimeError(f"pre-existing user state sentinel was modified: {marker}")
+
+
+def _ensure_uninstalled() -> None
     if _run(["dpkg-query", "-W", "ocbrain"], check=False).returncode == 0:
         raise RuntimeError("OCBrain Debian package is already installed on the CI runner")
     if _run(["rpm", "-q", "ocbrain"], check=False).returncode == 0:
@@ -77,10 +91,10 @@ def _verify_deb(dist: Path, marker: Path) -> None:
         if installed_version != upgrade_version:
             raise RuntimeError(f"Debian upgrade did not select {upgrade_version}: {installed_version}")
         _assert_present(deb_files)
-        if not marker.is_file():
-            raise RuntimeError("Debian install/upgrade modified or removed pre-existing user state")
+        _assert_sentinel_preserved(marker)
         _run(["sudo", "-n", "dpkg", "--purge", "ocbrain"])
         _assert_removed(deb_files)
+        _assert_sentinel_preserved(marker)
     print('[package-lifecycle] Debian install -> upgrade -> purge PASS')
 
 
@@ -144,10 +158,10 @@ def _verify_rpm(dist: Path, repo_root: Path, marker: Path) -> None:
         if expected_upgrade is None or not installed_version.startswith(expected_upgrade):
             raise RuntimeError(f"RPM upgrade did not select {expected_upgrade}: {installed_version}")
         _assert_present(rpm_files)
-        if not marker.is_file():
-            raise RuntimeError("RPM install/upgrade modified or removed pre-existing user state")
+        _assert_sentinel_preserved(marker)
         _run(["sudo", "-n", "rpm", "-e", "ocbrain"])
         _assert_removed(rpm_files)
+        _assert_sentinel_preserved(marker)
     print('[package-lifecycle] RPM install -> upgrade -> erase PASS')
 
 
@@ -167,14 +181,12 @@ def main() -> int:
     marker = state_root / ".f08-package-lifecycle-sentinel"
     if marker.exists():
         raise RuntimeError(f"refusing to overwrite pre-existing user-state fixture: {marker}")
-    marker.write_text("must survive package install, upgrade, and removal\\n", encoding="utf-8")
+    marker.write_text(SENTINEL_CONTENT, encoding="utf-8")
     try:
         _verify_deb(dist, marker)
-        if not marker.is_file():
-            raise RuntimeError("Debian package lifecycle removed persistent user state")
+        _assert_sentinel_preserved(marker)
         _verify_rpm(dist, repo_root, marker)
-        if not marker.is_file():
-            raise RuntimeError("RPM package lifecycle removed persistent user state")
+        _assert_sentinel_preserved(marker)
         print("[package-lifecycle] Debian + RPM native package lifecycle PASS")
         return 0
     finally:

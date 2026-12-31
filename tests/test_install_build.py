@@ -21,6 +21,12 @@ assert SPEC is not None and SPEC.loader is not None
 BUILDER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BUILDER)
 
+LIFECYCLE_PATH = BUILDER_PATH.parents[1] / "scripts" / "verify_linux_package_lifecycle.py"
+LIFECYCLE_SPEC = importlib.util.spec_from_file_location("ocbrain_linux_package_lifecycle", LIFECYCLE_PATH)
+assert LIFECYCLE_SPEC is not None and LIFECYCLE_SPEC.loader is not None
+LINUX_LIFECYCLE = importlib.util.module_from_spec(LIFECYCLE_SPEC)
+LIFECYCLE_SPEC.loader.exec_module(LINUX_LIFECYCLE)
+
 
 @pytest.fixture
 def build_tree(tmp_path, monkeypatch):
@@ -501,6 +507,21 @@ def test_windows_installer_lifecycle_verifier_is_wired():
     assert "ocbrain_installer_upgrade.nsi" in script and "makensis.exe" in script
     assert "LOCALAPPDATA" in script and ".f08-package-lifecycle-sentinel" in script
     assert "verify_windows_installer_lifecycle.ps1" in workflow
+
+def test_linux_package_lifecycle_sentinel_requires_content_identity(tmp_path):
+    marker = tmp_path / ".f08-package-lifecycle-sentinel"
+    marker.write_text(LINUX_LIFECYCLE.SENTINEL_CONTENT, encoding="utf-8")
+
+    LINUX_LIFECYCLE._assert_sentinel_preserved(marker)
+
+    marker.write_text("modified user state\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="sentinel was modified"):
+        LINUX_LIFECYCLE._assert_sentinel_preserved(marker)
+
+    marker.unlink()
+    with pytest.raises(RuntimeError, match="sentinel was removed"):
+        LINUX_LIFECYCLE._assert_sentinel_preserved(marker)
+
 
 def test_linux_native_package_lifecycle_verifiers_cover_install_upgrade_and_removal():
     root = BUILDER_PATH.parents[1]
