@@ -1268,8 +1268,8 @@ def test_native_release_builds_use_cpu_only_torch_on_all_platforms():
     assert "torch.version.cuda is not None" in verifier
     assert 'name.startswith(("nvidia-", "cuda-"))' in verifier
     for job_name, next_job in (("build-linux", "build-windows"), ("build-windows", "build-macos"), ("build-macos", "build-macos-cask")):
-        section = workflow.split(f"  {job_name}:", 1)[1].split(f"\\n  {next_job}:", 1)[0]
-        install = section.split("      - name: Install dependencies\\n", 1)[1].split("\\n      - name:", 1)[0]
+        section = workflow.split(f"  {job_name}:", 1)[1].split(f"\n  {next_job}:", 1)[0]
+        install = section.split("      - name: Install dependencies\n", 1)[1].split("\n      - name:", 1)[0]
         assert "torch --index-url https://download.pytorch.org/whl/cpu" in install
         assert install.index("torch --index-url") < install.index("pip install -r requirements.txt")
         assert "python scripts/verify_cpu_release_build.py" in install
