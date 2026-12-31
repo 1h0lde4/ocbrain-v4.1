@@ -107,7 +107,9 @@ finally {
             Remove-Item -LiteralPath $installDir -Recurse -Force
         }
     }
-    Remove-Item -LiteralPath $upgradeInstaller -Force -ErrorAction SilentlyContinue
+    if ($null -ne $upgradeInstaller) {
+        Remove-Item -LiteralPath $upgradeInstaller -Force -ErrorAction SilentlyContinue
+    }
     Remove-Item -LiteralPath $upgradeNsiPath -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
     if (-not $stateRootExisted -and (Test-Path -LiteralPath $stateRoot)) {
