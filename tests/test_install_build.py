@@ -507,7 +507,7 @@ def test_install_sh_macos_uses_versioned_release_cask():
 
 
 
-def test_install_sh_macos_uses_package_launchagent_for_cask_and_absolute_path_for_pip():
+def test_install_sh_macos_uses_package_launchagent_for_cask_and_absolute_path_for_pip(tmp_path):
     source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
     start = source.index("install_macos() {")
     end = source.index("\n}", start) + 2
@@ -522,7 +522,57 @@ def test_install_sh_macos_uses_package_launchagent_for_cask_and_absolute_path_fo
     assert 'if [[ -z "$service_executable" ]]' in function
     assert '"ProgramArguments": [executable]' in function
     assert 'launchctl bootstrap "gui/$(id -u)" "$plist"' in function
+    assert "launchctl bootout" in function
     assert '<array><string>ocbrain-start</string></array>' not in function
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    service = fake_bin / "ocbrain-start"
+    service.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+    service.chmod(0o755)
+
+    def run_install(case, *, cask_succeeds):
+        home = tmp_path / case
+        home.mkdir()
+        launch_log = home / "launchctl.log"
+        harness = f"""
+ok() {{ :; }}
+warn() {{ :; }}
+info() {{ :; }}
+brew() {{ return {0 if cask_succeeds else 1}; }}
+install_pip() {{ :; }}
+launchctl() {{ printf '%s\\n' "$*" >> "$LAUNCHCTL_LOG"; return 0; }}
+{function}
+install_macos
+"""
+        return subprocess.run(
+            ["bash", "-e", "-c", harness],
+            cwd=home,
+            env={
+                **os.environ,
+                "HOME": str(home),
+                "PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+                "LAUNCHCTL_LOG": str(launch_log),
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        ), home, launch_log
+
+    cask, cask_home, _ = run_install("cask", cask_succeeds=True)
+    assert cask.returncode == 0, cask.stderr
+    assert not (cask_home / "Library" / "LaunchAgents" / "io.ocbrain.plist").exists()
+
+    fallback, fallback_home, launch_log = run_install("pip", cask_succeeds=False)
+    assert fallback.returncode == 0, fallback.stderr
+    plist_path = fallback_home / "Library" / "LaunchAgents" / "io.ocbrain.plist"
+    assert plist_path.is_file()
+    import plistlib
+    with plist_path.open("rb") as stream:
+        plist = plistlib.load(stream)
+    assert plist["Label"] == "io.ocbrain"
+    assert plist["ProgramArguments"] == [str(service)]
+    assert "bootstrap gui/" in launch_log.read_text(encoding="utf-8")
 
 def test_install_sh_banner_version_is_dynamic():
     source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")

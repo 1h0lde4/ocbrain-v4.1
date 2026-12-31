@@ -173,8 +173,10 @@ install_macos() {
     local plist_dir="$HOME/Library/LaunchAgents"
     local plist="$plist_dir/io.ocbrain.plist"
     mkdir -p "$plist_dir"
-    if [[ ! -f "$plist" ]]; then
-        python3 - "$plist" "$service_executable" <<'PY'
+    # Replace a previously generated LaunchAgent so upgrades also remove the old
+    # PATH-dependent ProgramArguments entry.
+    launchctl bootout "gui/$(id -u)" "$plist" 2>/dev/null || true
+    python3 - "$plist" "$service_executable" <<'PY'
 import plistlib
 import sys
 
@@ -191,8 +193,7 @@ with open(path, "wb") as stream:
         fmt=plistlib.FMT_XML,
     )
 PY
-        launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null || true
-    fi
+    launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null || true
 }
 
 _post_install_linux() {
