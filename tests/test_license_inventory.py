@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from scripts import complete_license_inventory as inventory
+
+
+def _write_report(tmp_path: Path, record: dict) -> Path:
+    report = tmp_path / "licenses.json"
+    report.write_text(json.dumps([record]), encoding="utf-8")
+    return report
+
+
+def _record(version: str = "0.7.6", license_value: str = "UNKNOWN") -> dict:
+    return {
+        "Name": "chroma-hnswlib",
+        "Version": version,
+        "License": license_value,
+        "LicenseTexts": [],
+    }
+
+
+def test_exact_chroma_hnswlib_release_uses_pinned_upstream_license(tmp_path):
+    report = _write_report(tmp_path, _record())
+
+    completed, fallbacks, changed = inventory.complete_report(report, search_paths=[])
+
+    result = json.loads(report.read_text(encoding="utf-8"))[0]
+    source = result["LicenseTextSources"][0]
+    assert completed == ["chroma-hnswlib 0.7.6"]
+    assert fallbacks == []
+    assert changed is True
+    assert result["License"] == "Apache-2.0"
+    assert len(result["LicenseTexts"]) == 1
+    assert result["LicenseTexts"][0].startswith("                                 Apache License")
+    assert source["path"] == "licenses/third-party/chroma-hnswlib-0.7.6-LICENSE"
+    assert source["gitBlobSha1"] == "8dada3edaf50dbc082c9a125058f25def75e625a"
+    assert source["bytes"] == 11357
+    assert source["source"] == "https://github.com/chroma-core/hnswlib/blob/0.7.6/LICENSE"
+    assert source["sourceCommit"] == "1aaa5e12320d0bf39844d4fb4fd9504c272c44e2"
+    assert len(source["sha256"]) == 64
+
+
+def test_exact_version_override_updates_unknown_license_even_if_text_already_exists(tmp_path):
+    record = _record()
+    record["LicenseTexts"] = ["Existing verified text"]
+    report = _write_report(tmp_path, record)
+
+    completed, _, changed = inventory.complete_report(report, search_paths=[])
+
+    result = json.loads(report.read_text(encoding="utf-8"))[0]
+    assert completed == ["chroma-hnswlib 0.7.6"]
+    assert changed is True
+    assert result["License"] == "Apache-2.0"
+    assert result["LicenseTexts"] == ["Existing verified text"]
+
+
+def test_license_override_is_not_applied_to_a_different_version(tmp_path):
+    report = _write_report(tmp_path, _record("0.7.7"))
+    original = report.read_text(encoding="utf-8")
+
+    with pytest.raises(ValueError, match="has no identified license"):
+        inventory.complete_report(report, search_paths=[])
+
+    assert report.read_text(encoding="utf-8") == original
+
+
+def test_license_override_rejects_conflicting_installed_metadata(tmp_path):
+    report = _write_report(tmp_path, _record(license_value="MIT"))
+
+    with pytest.raises(ValueError, match="pinned upstream source identifies"):
+        inventory.complete_report(report, search_paths=[])
+
+
+def test_license_override_rejects_modified_vendored_license(tmp_path, monkeypatch):
+    scripts_dir = tmp_path / "scripts"
+    license_dir = tmp_path / "licenses" / "third-party"
+    scripts_dir.mkdir(parents=True)
+    license_dir.mkdir(parents=True)
+    fake_script = scripts_dir / "complete_license_inventory.py"
+    fake_script.write_text("# test path root", encoding="utf-8")
+    (license_dir / "chroma-hnswlib-0.7.6-LICENSE").write_text(
+        "not the upstream license", encoding="utf-8"
+    )
+    monkeypatch.setattr(inventory, "__file__", str(fake_script))
+    report = _write_report(tmp_path, _record())
+
+    with pytest.raises(ValueError, match="Git blob check failed"):
+        inventory.complete_report(report, search_paths=[])
+

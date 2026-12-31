@@ -32,6 +32,18 @@ from typing import Iterable
 
 SENTINELS = {"UNKNOWN", "NOASSERTION"}
 COMMON_LICENSE_FALLBACKS = {"Apache-2.0"}
+
+VERIFIED_LICENSE_OVERRIDES = {
+    # This wheel omits the LICENSE file from its installed RECORD and reports
+    # License=UNKNOWN. Keep the exception exact-version and source-pinned.
+    ("chroma-hnswlib", "0.7.6"): {
+        "license": "Apache-2.0",
+        "path": "licenses/third-party/chroma-hnswlib-0.7.6-LICENSE",
+        "source_url": "https://github.com/chroma-core/hnswlib/blob/0.7.6/LICENSE",
+        "source_commit": "1aaa5e12320d0bf39844d4fb4fd9504c272c44e2",
+        "git_blob_sha1": "8dada3edaf50dbc082c9a125058f25def75e625a",
+    },
+}
 LICENSE_NAME_RE = re.compile(
     r"^(?:LICEN[CS]E|COPYING|COPYRIGHT|UNLICENSE)(?:[._-].*)?$",
     re.IGNORECASE,
@@ -197,6 +209,56 @@ def _collect_verified_license_texts(
     return texts, sources
 
 
+
+def _load_verified_license_override(
+    override: dict[str, str],
+    package_label: str,
+) -> tuple[str, dict[str, object]]:
+    """Load an exact-version upstream license whose Git blob identity is pinned."""
+    repository_root = Path(__file__).resolve().parents[1]
+    relative = PurePosixPath(override["path"])
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError(f"{package_label}: unsafe vendored license path")
+    license_path = repository_root.joinpath(*relative.parts)
+    try:
+        resolved = license_path.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"{package_label}: verified upstream license is missing: {exc}") from exc
+    if not resolved.is_relative_to(repository_root) or not resolved.is_file():
+        raise ValueError(
+            f"{package_label}: vendored upstream license escapes the repository or is not a file"
+        )
+    try:
+        data = resolved.read_bytes()
+    except OSError as exc:
+        raise ValueError(f"{package_label}: cannot read vendored upstream license: {exc}") from exc
+
+    git_object = b"blob " + str(len(data)).encode("ascii") + b"\\0" + data
+    git_blob_sha1 = hashlib.sha1(git_object).hexdigest()
+    if git_blob_sha1 != override["git_blob_sha1"]:
+        raise ValueError(
+            f"{package_label}: vendored upstream license Git blob check failed "
+            f"(expected {override['git_blob_sha1']}, got {git_blob_sha1})"
+        )
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{package_label}: vendored upstream license is not valid UTF-8") from exc
+    if not text.strip():
+        raise ValueError(f"{package_label}: vendored upstream license is empty")
+
+    source = {
+        "path": str(relative),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "gitBlobSha1": git_blob_sha1,
+        "bytes": len(data),
+        "source": override["source_url"],
+        "sourceCommit": override["source_commit"],
+    }
+    return text, source
+
+
+
 def complete_report(
     report_path: Path | str,
     *,
@@ -229,10 +291,38 @@ def complete_report(
         name = record.get("Name")
         version = record.get("Version")
         license_value = record.get("License")
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError(f"third-party license record {index} has no package name")
-        if not isinstance(version, str) or not version.strip():
-            raise ValueError(f"third-party license record for {name!r} has no version")
+
+        label = f"{name} {version}"
+        override = VERIFIED_LICENSE_OVERRIDES.get((normalize_name(name), version))
+        override_changed = False
+
+        if override is not None:
+            if (
+                isinstance(license_value, str)
+                and license_value.strip()
+                and license_value.strip().upper() not in SENTINELS
+                and license_value.strip() != override["license"]
+            ):
+                raise ValueError(
+                    f"{label}: installed metadata reports {license_value!r}, "
+                    f"but the pinned upstream source identifies {override['license']!r}"
+                )
+            if (
+                not isinstance(license_value, str)
+                or not license_value.strip()
+                or license_value.strip().upper() in SENTINELS
+            ):
+                record["License"] = override["license"]
+                license_value = override["license"]
+                override_changed = True
+
+            if license_texts_are_missing(record, label):
+                text, source = _load_verified_license_override(override, label)
+                record["LicenseTexts"] = [text]
+                record["LicenseTextSources"] = [source]
+                completed.append(label)
+                continue
+
         if (
             not isinstance(license_value, str)
             or not license_value.strip()
@@ -242,8 +332,9 @@ def complete_report(
                 f"third-party license record for {name} has no identified license"
             )
 
-        label = f"{name} {version}"
         if not license_texts_are_missing(record, label):
+            if override_changed:
+                completed.append(label)
             continue
 
         try:
