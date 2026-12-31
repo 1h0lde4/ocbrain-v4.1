@@ -108,3 +108,27 @@ def test_runtime_state_root_rejects_a_relative_override(monkeypatch):
 
     with pytest.raises(ValueError, match="must be an absolute path"):
         paths._state_dir(paths.PROJECT_ROOT)
+
+
+def test_secondary_runtime_writers_use_the_shared_state_root(tmp_path, monkeypatch):
+    from core.shadow import collector as collector_module
+    from core.shadow import shadow_learner as learner_module
+    from core.web_learning import quarantine as quarantine_module
+    from core.workflow import instance_guard
+
+    expected = tmp_path / ".data"
+    monkeypatch.setattr(collector_module, "STATE_DIR", expected)
+    monkeypatch.setattr(learner_module, "STATE_DIR", expected)
+    monkeypatch.setattr(quarantine_module, "STATE_DIR", expected)
+    monkeypatch.setattr(instance_guard, "DEFAULT_CLAIM_DB_PATH", str(expected / "events" / "workflow_claims.db"))
+
+    collector = collector_module.ShadowCollector()
+    learner = learner_module.ShadowLearner()
+    quarantine = quarantine_module.KnowledgeQuarantine()
+    claim_store = instance_guard.SqliteClaimStore()
+
+    assert Path(collector.log_dir) == expected / "shadow"
+    assert Path(learner.storage_path) == expected / "learning" / "shadow_dataset.jsonl"
+    assert Path(quarantine.storage_path) == expected / "learning" / "quarantine.jsonl"
+    assert Path(claim_store.db_path) == expected / "events" / "workflow_claims.db"
+    assert (expected / "events" / "workflow_claims.db").is_file()

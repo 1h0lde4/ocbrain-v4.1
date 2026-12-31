@@ -2,7 +2,10 @@ import json
 import os
 import time
 import logging
-from typing import List, Dict, Any
+from pathlib import Path
+from typing import List, Dict, Any, Optional
+
+from core.runtime.paths import STATE_DIR
 
 logger = logging.getLogger("ocbrain.web_learning.quarantine")
 
@@ -11,8 +14,11 @@ class KnowledgeQuarantine:
     Quarantine area for knowledge extracted from the web.
     Must be validated before entering long-term memory.
     """
-    def __init__(self, storage_path: str = ".data/learning/quarantine.jsonl"):
-        self.storage_path = storage_path
+    def __init__(self, storage_path: Optional[str] = None):
+        self.storage_path = str(
+            Path(storage_path) if storage_path is not None
+            else STATE_DIR / "learning" / "quarantine.jsonl"
+        )
         os.makedirs(os.path.dirname(self.storage_path), exist_ok=True)
 
     def add(self, content: str, source: str, trust_score: float):

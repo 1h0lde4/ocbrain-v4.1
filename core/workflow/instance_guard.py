@@ -85,14 +85,15 @@ from typing import (
 )
 
 from core.events.fencing import FencedOutError, Fence, FencingUnsupportedError
+from core.runtime.paths import STATE_DIR
 
 logger = logging.getLogger("ocbrain.workflow.instance_guard")
 
-# The pre-D-5 standalone claims file. It is no longer a place claims live: it is only the
-# SOURCE of a one-time epoch migration into the EventStream database (see
-# migrate_legacy_claim_epoch). Kept under its old name so existing deployments find it.
-DEFAULT_CLAIM_DB_PATH = ".data/events/workflow_claims.db"
-LEGACY_CLAIM_DB_PATH = DEFAULT_CLAIM_DB_PATH
+# New standalone claim stores use the installation-aware runtime state root.
+DEFAULT_CLAIM_DB_PATH = str(STATE_DIR / "events" / "workflow_claims.db")
+# The pre-D-5 relative path is retained solely as a migration source so existing
+# deployments can find their old standalone claims file.
+LEGACY_CLAIM_DB_PATH = ".data/events/workflow_claims.db"
 DEFAULT_LEASE_TTL_S = 60.0
 MAX_INSTANCE_ID_LEN = 256
 
@@ -253,14 +254,16 @@ class SqliteClaimStore:
 
     def __init__(
         self,
-        db_path: str = DEFAULT_CLAIM_DB_PATH,
+        db_path: Optional[str] = None,
         *,
         clock: Callable[[], float] = time.time,
         busy_timeout_s: float = 5.0,
     ) -> None:
         if busy_timeout_s <= 0:
             raise ValueError("busy_timeout_s must be > 0")
-        self._db_path = db_path
+        if db_path is None:
+            db_path = DEFAULT_CLAIM_DB_PATH
+        self._db_path = str(db_path)
         self._clock = clock
         self._busy_timeout_s = busy_timeout_s
         self._host = socket.gethostname()
