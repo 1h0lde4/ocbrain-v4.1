@@ -152,29 +152,46 @@ install_macos() {
     local cask_url="https://github.com/${GITHUB_REPO}/releases/download/v${INSTALLER_VERSION}/ocbrain.rb"
     if brew install --cask "$cask_url" 2>/dev/null; then
         ok "Installed via the versioned Homebrew Cask"
-    else
-        warn "Versioned Homebrew Cask is not published — falling back to pip"
-        install_pip
+        # The macOS package installs its own LaunchAgent at /Library/LaunchAgents.
+        # Do not create a second per-user agent for the same service.
+        return
     fi
+
+    warn "Versioned Homebrew Cask is not published — falling back to pip"
+    install_pip
+
+    # launchd does not inherit the interactive shell's PATH. Resolve the service
+    # executable now and store its absolute path in the fallback LaunchAgent.
+    local service_executable
+    service_executable="$(command -v ocbrain-start || true)"
+    if [[ -z "$service_executable" ]]; then
+        warn "ocbrain-start is not in PATH; skipping LaunchAgent autostart"
+        return
+    fi
+
     # LaunchAgent autostart (generated locally, never fetched from a remote URL).
     local plist_dir="$HOME/Library/LaunchAgents"
     local plist="$plist_dir/io.ocbrain.plist"
     mkdir -p "$plist_dir"
     if [[ ! -f "$plist" ]]; then
-        cat > "$plist" << 'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
-  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>             <string>io.ocbrain</string>
-  <key>ProgramArguments</key>  <array><string>ocbrain-start</string></array>
-  <key>RunAtLoad</key>         <true/>
-  <key>KeepAlive</key>         <true/>
-</dict>
-</plist>
-PLIST
-        launchctl load "$plist" 2>/dev/null || true
+        python3 - "$plist" "$service_executable" <<'PY'
+import plistlib
+import sys
+
+path, executable = sys.argv[1:3]
+with open(path, "wb") as stream:
+    plistlib.dump(
+        {
+            "Label": "io.ocbrain",
+            "ProgramArguments": [executable],
+            "RunAtLoad": True,
+            "KeepAlive": True,
+        },
+        stream,
+        fmt=plistlib.FMT_XML,
+    )
+PY
+        launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null || true
     fi
 }
 

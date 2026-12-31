@@ -506,6 +506,24 @@ def test_install_sh_macos_uses_versioned_release_cask():
     assert 'brew tap "1h0lde4/ocbrain-v4.1"' not in source
 
 
+
+def test_install_sh_macos_uses_package_launchagent_for_cask_and_absolute_path_for_pip():
+    source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
+    start = source.index("install_macos() {")
+    end = source.index("\n}", start) + 2
+    function = source[start:end]
+
+    cask_success = function.index('ok "Installed via the versioned Homebrew Cask"')
+    cask_return = function.index("return", cask_success)
+    fallback = function.index('warn "Versioned Homebrew Cask is not published')
+    assert cask_success < cask_return < fallback
+    assert "The macOS package installs its own LaunchAgent" in function
+    assert 'service_executable="$(command -v ocbrain-start || true)"' in function
+    assert 'if [[ -z "$service_executable" ]]' in function
+    assert '"ProgramArguments": [executable]' in function
+    assert 'launchctl bootstrap "gui/$(id -u)" "$plist"' in function
+    assert '<array><string>ocbrain-start</string></array>' not in function
+
 def test_install_sh_banner_version_is_dynamic():
     source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
     assert 'v${INSTALLER_VERSION}' in source
