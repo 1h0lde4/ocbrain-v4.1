@@ -60,8 +60,9 @@ try {
     $upgradeVersion = "$version.1"
     $nsiPath = Join-Path $dist 'ocbrain_installer.nsi'
     $nsi = Get-Content -LiteralPath $nsiPath -Raw
-    $appVersionPattern = '(?m)^!define APP_VERSION "[^"]+"\r?$'
-    $outFilePattern = '(?m)^OutFile "ocbrain-[^"]+-setup\.exe"\r?$'
+    $nsi = $nsi.Replace("`r`n", "`n")
+    $appVersionPattern = '(?m)^!define APP_VERSION "[^"]+"$'
+    $outFilePattern = '(?m)^OutFile "ocbrain-[^"]+-setup\.exe"$'
     if (-not [regex]::IsMatch($nsi, $appVersionPattern)) { throw 'NSIS script has no APP_VERSION define' }
     if (-not [regex]::IsMatch($nsi, $outFilePattern)) { throw 'NSIS script has no versioned OutFile declaration' }
     $nsi = [regex]::Replace($nsi, $appVersionPattern, ('!define APP_VERSION "' + $upgradeVersion + '"'), 1)
