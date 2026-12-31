@@ -9,7 +9,8 @@ from pathlib import Path
 
 from complete_license_inventory import license_texts_are_missing
 
-PLATFORMS = ("linux", "windows", "macos")
+PLATFORMS = ("linux", "windows")
+MACOS_ARCHITECTURES = ("amd64", "arm64")
 SENTINELS = {"UNKNOWN", "NOASSERTION"}
 COMMON_LICENSE_FALLBACKS = {"Apache-2.0"}
 
@@ -98,6 +99,11 @@ def validate_release_directory(release_dir: Path | str) -> None:
         validate_sbom(directory / f"build-environment-{platform}.sbom.cdx.json")
         validate_freeze(directory / f"build-environment-{platform}.freeze.txt")
         validate_license_report(directory / f"third-party-licenses-{platform}.json")
+
+    for architecture in MACOS_ARCHITECTURES:
+        validate_sbom(directory / f"build-environment-macos-{architecture}.sbom.cdx.json")
+        validate_freeze(directory / f"build-environment-macos-{architecture}.freeze.txt")
+        validate_license_report(directory / f"third-party-licenses-macos-{architecture}.json")
 
 
 def main(argv: list[str] | None = None) -> int:

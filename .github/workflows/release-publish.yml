@@ -132,6 +132,10 @@ jobs:
             release-dist/ocbrain-start-windows-amd64.exe
             release-dist/ocbrain-macos-amd64
             release-dist/ocbrain-start-macos-amd64
+            release-dist/ocbrain-macos-arm64
+            release-dist/ocbrain-start-macos-arm64
+            release-dist/ocbrain-macos-amd64.pkg
+            release-dist/ocbrain-macos-arm64.pkg
             release-dist/LICENSE
             release-dist/NOTICE
             release-dist/PKGBUILD
@@ -141,9 +145,12 @@ jobs:
             release-dist/build-environment-windows.sbom.cdx.json
             release-dist/build-environment-windows.freeze.txt
             release-dist/third-party-licenses-windows.json
-            release-dist/build-environment-macos.sbom.cdx.json
-            release-dist/build-environment-macos.freeze.txt
-            release-dist/third-party-licenses-macos.json
+            release-dist/build-environment-macos-amd64.sbom.cdx.json
+            release-dist/build-environment-macos-amd64.freeze.txt
+            release-dist/third-party-licenses-macos-amd64.json
+            release-dist/build-environment-macos-arm64.sbom.cdx.json
+            release-dist/build-environment-macos-arm64.freeze.txt
+            release-dist/third-party-licenses-macos-arm64.json
           )
           for file in "${required_files[@]}"; do
             test -s "$file" || { echo "::error::Required release asset missing or empty: $file"; exit 1; }
@@ -253,7 +260,10 @@ jobs:
             ocbrain-*-setup.exe
             ocbrain-macos-amd64
             ocbrain-start-macos-amd64
-            *.pkg
+            ocbrain-macos-arm64
+            ocbrain-start-macos-arm64
+            ocbrain-macos-amd64.pkg
+            ocbrain-macos-arm64.pkg
             *.rb
             LICENSE
             NOTICE
@@ -263,9 +273,12 @@ jobs:
             build-environment-windows.sbom.cdx.json
             build-environment-windows.freeze.txt
             third-party-licenses-windows.json
-            build-environment-macos.sbom.cdx.json
-            build-environment-macos.freeze.txt
-            third-party-licenses-macos.json
+            build-environment-macos-amd64.sbom.cdx.json
+            build-environment-macos-amd64.freeze.txt
+            third-party-licenses-macos-amd64.json
+            build-environment-macos-arm64.sbom.cdx.json
+            build-environment-macos-arm64.freeze.txt
+            third-party-licenses-macos-arm64.json
           draft: false
           prerelease: false
           fail_on_unmatched_files: true

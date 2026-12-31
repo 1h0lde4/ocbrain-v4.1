@@ -309,10 +309,12 @@ def test_nsis_installer_includes_the_windows_license_inventory(build_tree):
     assert 'Delete "$INSTDIR\\third-party-licenses-windows.json"' in script
 
 
-def test_macos_pkg_stages_the_license_inventory(build_tree, monkeypatch):
+@pytest.mark.parametrize(("architecture", "suffix"), [("x86_64", "amd64"), ("arm64", "arm64")])
+def test_macos_pkg_stages_license_inventory_and_names_native_architecture(
+    build_tree, monkeypatch, architecture, suffix
+):
     _, dist = build_tree
-    binary = dist / "ocbrain"
-    binary.write_bytes(b"fixture-macos-cli")
+    (dist / "ocbrain").write_bytes(b"fixture-macos-cli")
     (dist / "ocbrain-start").write_bytes(b"fixture-macos-service")
     fake_pkgbuild = dist / "fake-pkgbuild"
     fake_pkgbuild.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
@@ -323,19 +325,33 @@ def test_macos_pkg_stages_the_license_inventory(build_tree, monkeypatch):
     def fake_run(command, *args, **kwargs):
         command = list(command)
         if any("pkgbuild" in str(part).lower() for part in command):
-            (dist / "ocbrain-macos.pkg").write_bytes(b"fixture-macos-package")
+            (dist / f"ocbrain-macos-{suffix}.pkg").write_bytes(b"fixture-macos-package")
         return None
 
+    monkeypatch.setenv("OCBRAIN_MACOS_ARCH", architecture)
+    monkeypatch.setattr(BUILDER.platform, "machine", lambda: architecture)
     monkeypatch.setattr(BUILDER.shutil, "which", fake_which)
     monkeypatch.setattr(BUILDER.subprocess, "run", fake_run)
 
     BUILDER.build_macos_pkg()
 
-    docs = dist / "ocbrain-macos/usr/share/doc/ocbrain"
+    docs = dist / f"ocbrain-macos-{suffix}-root/usr/share/doc/ocbrain"
     assert (docs / "LICENSE").is_file()
     assert (docs / "NOTICE").is_file()
     inventory = json.loads((docs / "third-party-licenses-macos.json").read_text(encoding="utf-8"))
     assert inventory[0]["Name"] == "dependency-fixture"
+    assert (dist / f"ocbrain-macos-{suffix}.pkg").is_file()
+
+
+def test_macos_package_builder_rejects_cross_architecture_label(build_tree, monkeypatch):
+    _, dist = build_tree
+    (dist / "ocbrain").write_bytes(b"fixture-macos-cli")
+    (dist / "ocbrain-start").write_bytes(b"fixture-macos-service")
+    monkeypatch.setenv("OCBRAIN_MACOS_ARCH", "arm64")
+    monkeypatch.setattr(BUILDER.platform, "machine", lambda: "x86_64")
+
+    with pytest.raises(RuntimeError, match="Refusing cross-architecture"):
+        BUILDER.build_macos_pkg()
 
 
 def test_macos_pkg_fails_closed_when_pkgbuild_is_missing(build_tree, monkeypatch):
@@ -349,23 +365,32 @@ def test_macos_pkg_fails_closed_when_pkgbuild_is_missing(build_tree, monkeypatch
     assert not (dist / "ocbrain-macos.pkg").exists()
 
 
-def test_homebrew_cask_targets_pkg_and_hashes_the_built_package(build_tree):
+def test_homebrew_cask_selects_both_native_packages_and_hashes(build_tree):
     _, dist = build_tree
-    package = dist / "ocbrain-macos.pkg"
-    package.write_bytes(b"fixture-macos-package\x00\x02")
-    expected_hash = hashlib.sha256(package.read_bytes()).hexdigest()
+    packages = {
+        "amd64": dist / "ocbrain-macos-amd64.pkg",
+        "arm64": dist / "ocbrain-macos-arm64.pkg",
+    }
+    expected = {}
+    for architecture, package in packages.items():
+        package.write_bytes(f"fixture-{architecture}-package".encode())
+        expected[architecture] = hashlib.sha256(package.read_bytes()).hexdigest()
 
     BUILDER.build_homebrew_cask()
 
     cask = (dist / "ocbrain.rb").read_text(encoding="utf-8")
     assert 'cask "ocbrain" do' in cask
     assert 'version "9.8.7"' in cask
-    assert f'sha256 "{expected_hash}"' in cask
-    assert 'pkg "ocbrain-macos.pkg"' in cask
-    assert 'desc "Intel-only local AI assistant; Apple Silicon is unsupported"' in cask
-    assert cask.index('homepage "') < cask.index("depends_on arch: :intel") < cask.index('pkg "')
-    assert "does not support Apple Silicon (arm64)" in cask
+    assert "on_intel do" in cask and "on_arm do" in cask
+    assert f'sha256 "{expected["amd64"]}"' in cask
+    assert f'sha256 "{expected["arm64"]}"' in cask
+    assert 'url "https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain-macos-amd64.pkg"' in cask
+    assert 'url "https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain-macos-arm64.pkg"' in cask
+    assert 'pkg "ocbrain-macos-amd64.pkg"' in cask
+    assert 'pkg "ocbrain-macos-arm64.pkg"' in cask
+    assert "Apple Silicon Macs" in cask
     assert 'uninstall launchctl: "io.ocbrain", pkgutil: "io.ocbrain"' in cask
+    assert "depends_on arch: :intel" not in cask
     assert 'app "OCBrain.app"' not in cask
 
 
@@ -697,6 +722,11 @@ def test_release_requires_desktop_assets_without_android_deliverables(tmp_path):
         "release-dist/ocbrain-linux-amd64",
         "release-dist/ocbrain-windows-amd64.exe",
         "release-dist/ocbrain-macos-amd64",
+        "release-dist/ocbrain-start-macos-amd64",
+        "release-dist/ocbrain-macos-arm64",
+        "release-dist/ocbrain-start-macos-arm64",
+        "release-dist/ocbrain-macos-amd64.pkg",
+        "release-dist/ocbrain-macos-arm64.pkg",
         "release-dist/LICENSE",
         "release-dist/NOTICE",
         "release-dist/PKGBUILD",
@@ -711,9 +741,12 @@ def test_release_requires_desktop_assets_without_android_deliverables(tmp_path):
         "release-dist/build-environment-windows.sbom.cdx.json",
         "release-dist/build-environment-windows.freeze.txt",
         "release-dist/third-party-licenses-windows.json",
-        "release-dist/build-environment-macos.sbom.cdx.json",
-        "release-dist/build-environment-macos.freeze.txt",
-        "release-dist/third-party-licenses-macos.json",
+        "release-dist/build-environment-macos-amd64.sbom.cdx.json",
+        "release-dist/build-environment-macos-amd64.freeze.txt",
+        "release-dist/third-party-licenses-macos-amd64.json",
+        "release-dist/build-environment-macos-arm64.sbom.cdx.json",
+        "release-dist/build-environment-macos-arm64.freeze.txt",
+        "release-dist/third-party-licenses-macos-arm64.json",
     ):
         assert required in release_job, f"release preflight omits required asset: {required}"
 
@@ -753,6 +786,10 @@ def test_release_requires_desktop_assets_without_android_deliverables(tmp_path):
             "ocbrain-start-windows-amd64.exe",
             "ocbrain-macos-amd64",
             "ocbrain-start-macos-amd64",
+            "ocbrain-macos-arm64",
+            "ocbrain-start-macos-arm64",
+            "ocbrain-macos-amd64.pkg",
+            "ocbrain-macos-arm64.pkg",
             "LICENSE",
             "NOTICE",
             "PKGBUILD",
@@ -767,9 +804,12 @@ def test_release_requires_desktop_assets_without_android_deliverables(tmp_path):
             "build-environment-windows.sbom.cdx.json",
             "build-environment-windows.freeze.txt",
             "third-party-licenses-windows.json",
-            "build-environment-macos.sbom.cdx.json",
-            "build-environment-macos.freeze.txt",
-            "third-party-licenses-macos.json",
+            "build-environment-macos-amd64.sbom.cdx.json",
+            "build-environment-macos-amd64.freeze.txt",
+            "third-party-licenses-macos-amd64.json",
+            "build-environment-macos-arm64.sbom.cdx.json",
+            "build-environment-macos-arm64.freeze.txt",
+            "third-party-licenses-macos-arm64.json",
         )
         for asset in asset_names:
             if asset not in omit:
@@ -786,6 +826,10 @@ def test_release_requires_desktop_assets_without_android_deliverables(tmp_path):
     all_present = run_preflight("all-present")
     assert all_present.returncode == 0, all_present.stderr
 
+    missing_arm64_pkg = run_preflight("missing-macos-arm64-pkg", omit=("ocbrain-macos-arm64.pkg",))
+    assert missing_arm64_pkg.returncode != 0
+    assert "Required release asset missing or empty" in missing_arm64_pkg.stdout
+
     missing_windows = run_preflight("missing-windows", omit=("ocbrain-windows-amd64.exe",))
     assert missing_windows.returncode != 0
     assert "Required release asset missing or empty" in missing_windows.stdout
@@ -793,6 +837,44 @@ def test_release_requires_desktop_assets_without_android_deliverables(tmp_path):
     missing_setup = run_preflight("missing-nsis", omit=("ocbrain-1.0.0-setup.exe",))
     assert missing_setup.returncode != 0
     assert "Required release asset group is empty: Windows NSIS installer" in missing_setup.stdout
+
+
+def test_release_asset_verifier_requires_both_macos_architecture_reports(tmp_path):
+    root = BUILDER_PATH.parents[1]
+    release_dir = tmp_path / "release"
+    release_dir.mkdir()
+
+    report_targets = ["linux", "windows", "macos-amd64", "macos-arm64"]
+    for target in report_targets:
+        (release_dir / f"build-environment-{target}.sbom.cdx.json").write_text(
+            json.dumps({"bomFormat": "CycloneDX", "components": [{"name": "fixture"}]}),
+            encoding="utf-8",
+        )
+        (release_dir / f"build-environment-{target}.freeze.txt").write_text(
+            "fixture==1.0\n", encoding="utf-8"
+        )
+        (release_dir / f"third-party-licenses-{target}.json").write_text(
+            json.dumps([{
+                "Name": "fixture", "Version": "1.0", "License": "MIT",
+                "LicenseTexts": ["MIT fixture license text"],
+            }]),
+            encoding="utf-8",
+        )
+
+    script = root / "scripts" / "verify_release_assets.py"
+    valid = subprocess.run(
+        [sys.executable, str(script), str(release_dir)],
+        cwd=root, capture_output=True, text=True, check=False,
+    )
+    assert valid.returncode == 0, valid.stderr
+
+    (release_dir / "third-party-licenses-macos-arm64.json").unlink()
+    missing_arm = subprocess.run(
+        [sys.executable, str(script), str(release_dir)],
+        cwd=root, capture_output=True, text=True, check=False,
+    )
+    assert missing_arm.returncode != 0
+    assert "third-party-licenses-macos-arm64.json" in missing_arm.stderr
 
 
 @pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="release guard fixture requires bash")

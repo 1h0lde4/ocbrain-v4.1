@@ -6,6 +6,7 @@ Builds .deb, .rpm, PKGBUILD, .exe (NSIS), .pkg (macOS) from one script.
 import hashlib
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -577,9 +578,39 @@ SectionEnd
     print(f"[build] NSIS script written: {nsi}")
 
 
+def _macos_build_architecture():
+    """Return the verified native build architecture and release asset suffix."""
+    machine = platform.machine().lower()
+    aliases = {
+        "amd64": "x86_64",
+        "x86_64": "x86_64",
+        "aarch64": "arm64",
+        "arm64": "arm64",
+    }
+    actual = aliases.get(machine)
+    if actual is None:
+        raise RuntimeError(f"Unsupported macOS build architecture: {machine!r}")
+
+    requested = os.environ.get("OCBRAIN_MACOS_ARCH")
+    if requested:
+        requested = aliases.get(requested.strip().lower())
+        if requested is None:
+            raise ValueError("OCBRAIN_MACOS_ARCH must be x86_64 or arm64")
+        if requested != actual:
+            raise RuntimeError(
+                f"Refusing cross-architecture macOS package: requested {requested}, "
+                f"but the build interpreter is running on {actual}"
+            )
+    else:
+        requested = actual
+
+    return requested, ("amd64" if requested == "x86_64" else "arm64")
+
+
 def build_macos_pkg():
-    """Generate macOS LaunchAgent plist + package structure and build the .pkg."""
-    print("[build] Generating macOS package structure...")
+    """Build a native macOS PKG; never label one CPU architecture as another."""
+    architecture, suffix = _macos_build_architecture()
+    print(f"[build] Generating native macOS package for {architecture}...")
     cli_bin = DIST / "ocbrain"
     service_bin = DIST / "ocbrain-start"
     for binary in (cli_bin, service_bin):
@@ -592,10 +623,10 @@ def build_macos_pkg():
         )
     require_build_environment_license_report("macos")
 
-    pkg_dir = DIST / "ocbrain-macos"
+    pkg_dir = DIST / f"ocbrain-macos-{suffix}-root"
     if pkg_dir.exists():
         shutil.rmtree(pkg_dir)
-    la_dir  = pkg_dir / "Library" / "LaunchAgents"
+    la_dir = pkg_dir / "Library" / "LaunchAgents"
     la_dir.mkdir(parents=True, exist_ok=True)
 
     (la_dir / "io.ocbrain.plist").write_text("""<?xml version="1.0" encoding="UTF-8"?>
@@ -623,47 +654,61 @@ def build_macos_pkg():
     shutil.copy(service_bin, bin_dir / "ocbrain-start")
     os.chmod(bin_dir / "ocbrain", 0o755)
     os.chmod(bin_dir / "ocbrain-start", 0o755)
-    print("[build] macOS binary copied to package root.")
+    print(f"[build] {architecture} macOS binaries copied to package root.")
 
-    print("[build] Building macOS package installer (.pkg) with pkgbuild...")
+    package = DIST / f"ocbrain-macos-{suffix}.pkg"
+    print(f"[build] Building macOS package installer: {package}")
     subprocess.run([
         pkgbuild,
         "--identifier", "io.ocbrain",
         "--version", VERSION,
         "--root", str(pkg_dir),
-        str(DIST / "ocbrain-macos.pkg")
+        str(package),
     ], check=True)
-    if not (DIST / "ocbrain-macos.pkg").is_file():
+    if not package.is_file():
         raise FileNotFoundError(
-            f"pkgbuild did not produce the expected package: {DIST / 'ocbrain-macos.pkg'}"
+            f"pkgbuild did not produce the expected package: {package}"
         )
-    print(f"[build] macOS .pkg built at {DIST / 'ocbrain-macos.pkg'}")
+    print(f"[build] macOS .pkg built at {package}")
 
 
 def build_homebrew_cask():
-    """Generate a Homebrew Cask for the actual macOS installer package."""
-    print("[build] Generating Homebrew Cask...")
-    package = DIST / "ocbrain-macos.pkg"
-    if not package.is_file():
-        raise FileNotFoundError(
-            f"Cannot generate Homebrew Cask; macOS package is missing: {package}"
-        )
-    package_sha256 = hashlib.sha256(package.read_bytes()).hexdigest()
+    """Generate an architecture-selecting Homebrew Cask for both native PKGs."""
+    print("[build] Generating dual-architecture Homebrew Cask...")
+    packages = {
+        "amd64": DIST / "ocbrain-macos-amd64.pkg",
+        "arm64": DIST / "ocbrain-macos-arm64.pkg",
+    }
+    for label, package in packages.items():
+        if not package.is_file():
+            raise FileNotFoundError(
+                f"Cannot generate Homebrew Cask; {label} macOS package is missing: {package}"
+            )
+    hashes = {
+        label: hashlib.sha256(package.read_bytes()).hexdigest()
+        for label, package in packages.items()
+    }
 
     cask = DIST / "ocbrain.rb"
     cask.write_text(f"""cask "ocbrain" do
   version "{VERSION}"
-  sha256 "{package_sha256}"
-  url "https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-macos.pkg"
   name "OCBrain"
-  desc "Intel-only local AI assistant; Apple Silicon is unsupported"
+  desc "Local-first OCBrain runtime for Intel and Apple Silicon Macs"
   homepage "https://github.com/1h0lde4/ocbrain-v4.1"
 
-  depends_on arch: :intel
+  on_intel do
+    url "https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-macos-amd64.pkg"
+    sha256 "{hashes["amd64"]}"
+    pkg "ocbrain-macos-amd64.pkg"
+  end
 
-  pkg "ocbrain-macos.pkg"
+  on_arm do
+    url "https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-macos-arm64.pkg"
+    sha256 "{hashes["arm64"]}"
+    pkg "ocbrain-macos-arm64.pkg"
+  end
+
   uninstall launchctl: "io.ocbrain", pkgutil: "io.ocbrain"
-  caveats "The x86_64-only package does not support Apple Silicon (arm64)."
 end
 """)
     print(f"[build] Homebrew Cask written: {cask}")
