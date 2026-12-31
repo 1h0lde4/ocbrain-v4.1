@@ -9,12 +9,15 @@ hashes for them.
 
 This script fills missing LicenseTexts values only from files listed in the
 matching installed distribution's RECORD, after verifying the RECORD hash and
-size.  The report records the relative file path and verified digest in
-``LicenseTextSources``.  It does not invent license texts, does not overwrite
-already supplied texts, and fails closed with an explicit package list if a
-missing text cannot be verified.  A plain ``Apache-2.0`` record may remain
-without an embedded text because the Debian copyright builder references the
-Debian common-licenses copy for that fallback.
+size. The report records the relative file path and verified digest.
+
+It also scans RECORD-listed conventional NOTICE filenames (NOTICE, NOTICES,
+and THIRD-PARTY-NOTICES variants), verifies their path containment, hash,
+size, and UTF-8 content, and records the result in NoticeText,
+NoticeTextSources, and NoticeFileScan. A status of
+no-record-listed-notice-files means only that none of those filenames appeared
+in that distribution's RECORD; it is not proof that no other notice,
+attribution, native-library, model, or asset obligation exists.
 """
 from __future__ import annotations
 
@@ -82,6 +85,14 @@ VERIFIED_LICENSE_OVERRIDES = {
 }
 LICENSE_NAME_RE = re.compile(
     r"^(?:LICEN[CS]E|COPYING|COPYRIGHT|UNLICENSE)(?:[._-].*)?$",
+    re.IGNORECASE,
+)
+
+# Only conventional NOTICE filenames are collected. This is a bounded scan of
+# installed distribution RECORD entries, not a complete discovery of all
+# attribution obligations or non-Python/native assets.
+NOTICE_NAME_RE = re.compile(
+    r"^(?:NOTICE|NOTICES|THIRD[-_. ]PARTY[-_. ]NOTICES?)(?:[._-].*)?$",
     re.IGNORECASE,
 )
 
@@ -253,6 +264,136 @@ def _collect_verified_license_texts(
 
 
 
+def _collect_verified_notice_texts(
+    dist: importlib.metadata.Distribution,
+    name: str,
+    version: str,
+) -> tuple[list[str], list[dict[str, object]], dict[str, object]]:
+    """Read conventional NOTICE files only when installed RECORD verifies them."""
+    raw_entries = getattr(dist, "files", None)
+    if raw_entries is None:
+        return [], [], {
+            "status": "record-unavailable",
+            "recordEntries": None,
+            "matchedFiles": 0,
+        }
+
+    all_entries = list(raw_entries)
+    entries = [
+        entry for entry in all_entries
+        if NOTICE_NAME_RE.match(PurePosixPath(str(entry)).name)
+    ]
+    if not entries:
+        return [], [], {
+            "status": "no-record-listed-notice-files",
+            "recordEntries": len(all_entries),
+            "matchedFiles": 0,
+        }
+
+    try:
+        base = Path(dist.locate_file("")).resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(
+            f"{name} {version}: cannot resolve distribution root for NOTICE scan: {exc}"
+        ) from exc
+
+    texts: list[str] = []
+    sources: list[dict[str, object]] = []
+    seen_paths: set[str] = set()
+    for entry in sorted(entries, key=lambda item: str(item)):
+        relative = PurePosixPath(str(entry))
+        if relative.is_absolute() or ".." in relative.parts:
+            raise ValueError(
+                f"{name} {version}: unsafe NOTICE file path in RECORD: {relative}"
+            )
+        if str(relative) in seen_paths:
+            raise ValueError(
+                f"{name} {version}: duplicate NOTICE file path in RECORD: {relative}"
+            )
+        seen_paths.add(str(relative))
+
+        file_hash = entry.hash
+        if file_hash is None or file_hash.mode != "sha256" or not file_hash.value:
+            raise ValueError(
+                f"{name} {version}: RECORD has no verifiable sha256 hash for NOTICE file {relative}"
+            )
+
+        try:
+            resolved = Path(entry.locate()).resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            raise ValueError(
+                f"{name} {version}: cannot resolve NOTICE file {relative}: {exc}"
+            ) from exc
+        if not resolved.is_relative_to(base) or not resolved.is_file():
+            raise ValueError(
+                f"{name} {version}: NOTICE file escapes the distribution root or is not a regular file: {relative}"
+            )
+
+        try:
+            data = resolved.read_bytes()
+        except OSError as exc:
+            raise ValueError(
+                f"{name} {version}: cannot read NOTICE file {relative}: {exc}"
+            ) from exc
+
+        digest = hashlib.sha256(data).hexdigest()
+        encoded = base64.urlsafe_b64encode(bytes.fromhex(digest)).rstrip(b"=").decode("ascii")
+        if encoded != file_hash.value:
+            raise ValueError(
+                f"{name} {version}: RECORD sha256 verification failed for NOTICE file {relative}"
+            )
+        if entry.size is not None and len(data) != entry.size:
+            raise ValueError(
+                f"{name} {version}: RECORD size verification failed for NOTICE file {relative}"
+            )
+
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(
+                f"{name} {version}: NOTICE file {relative} is not valid UTF-8 text"
+            ) from exc
+        if not text.strip():
+            raise ValueError(f"{name} {version}: NOTICE file {relative} is empty")
+
+        texts.append(text)
+        sources.append(
+            {
+                "path": str(relative),
+                "sha256": digest,
+                "recordHash": f"sha256={file_hash.value}",
+                "bytes": len(data),
+            }
+        )
+
+    return texts, sources, {
+        "status": "verified-record-listed-notice-files",
+        "recordEntries": len(all_entries),
+        "matchedFiles": len(entries),
+    }
+
+
+def _existing_notice_texts(record: dict, label: str) -> list[str]:
+    """Return pre-existing real NoticeText values, excluding placeholders."""
+    value = record.get("NoticeText")
+    if value is None:
+        return []
+    if isinstance(value, str):
+        stripped = value.strip()
+        return [] if not stripped or stripped.upper() in SENTINELS else [value]
+    if not isinstance(value, list):
+        raise ValueError(f"{label}: NoticeText is not a string or list")
+    if any(not isinstance(item, str) for item in value):
+        raise ValueError(f"{label}: NoticeText contains a non-string entry")
+    placeholders = [
+        not item.strip() or item.strip().upper() in SENTINELS
+        for item in value
+    ]
+    if any(placeholders) and not all(placeholders):
+        raise ValueError(f"{label}: NoticeText mixes placeholder and text entries")
+    return [] if all(placeholders) else value
+
+
 def _verify_metadata_only_distribution(
     dist: importlib.metadata.Distribution,
     name: str,
@@ -358,6 +499,7 @@ def complete_report(
     allowed_fallbacks: list[str] = []
     unresolved: list[str] = []
     excluded_metadata_only: set[int] = set()
+    notice_report_changed = False
 
     for index, record in enumerate(records):
         if not isinstance(record, dict):
@@ -385,6 +527,45 @@ def complete_report(
                 f"{metadata_only['source_url']}"
             )
             continue
+        # Inspect conventional NOTICE files from this exact installed
+        # distribution's RECORD before license-text handling can continue early.
+        distribution = None
+        distribution_error: LookupError | None = None
+        try:
+            distribution = _find_distribution(name, version, search_paths)
+        except LookupError as exc:
+            distribution_error = exc
+            notice_texts: list[str] = []
+            notice_sources: list[dict[str, object]] = []
+            notice_scan: dict[str, object] = {
+                "status": "distribution-unavailable",
+                "recordEntries": None,
+                "matchedFiles": 0,
+                "detail": str(exc),
+            }
+        else:
+            notice_texts, notice_sources, notice_scan = _collect_verified_notice_texts(
+                distribution, name, version
+            )
+
+        existing_notice = _existing_notice_texts(record, label)
+        combined_notice: list[str] = []
+        for value in existing_notice + notice_texts:
+            if value not in combined_notice:
+                combined_notice.append(value)
+        previous_notice = record.get("NoticeText", "UNKNOWN")
+        previous_sources = record.get("NoticeTextSources")
+        previous_scan = record.get("NoticeFileScan")
+        record["NoticeText"] = combined_notice if combined_notice else previous_notice
+        record["NoticeTextSources"] = notice_sources
+        record["NoticeFileScan"] = notice_scan
+        if (
+            record["NoticeText"] != previous_notice
+            or previous_sources != notice_sources
+            or previous_scan != notice_scan
+        ):
+            notice_report_changed = True
+
         override = VERIFIED_LICENSE_OVERRIDES.get((normalize_name(name), version))
         override_changed = False
 
@@ -430,8 +611,10 @@ def complete_report(
             continue
 
         try:
-            dist = _find_distribution(name, version, search_paths)
-            texts, sources = _collect_verified_license_texts(dist, name, version)
+            if distribution is None:
+                assert distribution_error is not None
+                raise distribution_error
+            texts, sources = _collect_verified_license_texts(distribution, name, version)
         except (LookupError, ValueError) as exc:
             if _allowed_common_license_fallback(license_value):
                 allowed_fallbacks.append(f"{label} ({exc})")
@@ -451,7 +634,7 @@ def complete_report(
 
     if excluded_metadata_only:
         records = [record for index, record in enumerate(records) if index not in excluded_metadata_only]
-    changed = bool(completed) or bool(excluded_metadata_only)
+    changed = bool(completed) or bool(excluded_metadata_only) or notice_report_changed
     if changed:
         payload = json.dumps(records, indent=2, ensure_ascii=False) + "\n"
         fd, temp_name = tempfile.mkstemp(
@@ -494,6 +677,19 @@ def main(argv: list[str] | None = None) -> int:
                 "[licenses] Leaving text unembedded for Debian common-licenses fallback: "
                 f"{detail}"
             )
+    try:
+        report_records = json.loads(args.report.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        print(f"[licenses] ERROR: cannot summarize NOTICE scan results: {exc}", file=sys.stderr)
+        return 1
+    notice_statuses: dict[str, int] = {}
+    for record in report_records:
+        scan = record.get("NoticeFileScan", {})
+        status = str(scan.get("status", "missing"))
+        notice_statuses[status] = notice_statuses.get(status, 0) + 1
+    for status, count in sorted(notice_statuses.items()):
+        print(f"[notices] {status}: {count} distribution(s)")
+
     if not changed and not allowed_fallbacks:
         print("[licenses] No missing LicenseTexts fields required completion.")
     return 0

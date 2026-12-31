@@ -1,5 +1,7 @@
 """Tests for the release packaging helper scripts and builder internals."""
 
+import base64
+import hashlib
 import importlib.util
 import json
 import os
@@ -159,12 +161,15 @@ def test_complete_report_apache_fallback(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "_find_distribution", fake_find)
 
     completed, fallbacks, changed = cli.complete_report(report)
-    assert changed is False
+    assert changed is True
     assert completed == []
     assert fallbacks == ["some-pkg 1.0 (not installed)"]
 
-    # Report is unchanged when only an allowed fallback applies.
-    assert json.loads(report.read_text(encoding="utf-8"))[0]["LicenseTexts"] == "UNKNOWN"
+    # License text uses the allowed Apache fallback; the report still records
+    # that the installed distribution could not be resolved for NOTICE scanning.
+    result = json.loads(report.read_text(encoding="utf-8"))[0]
+    assert result["LicenseTexts"] == "UNKNOWN"
+    assert result["NoticeFileScan"]["status"] == "distribution-unavailable"
 
 
 def test_complete_report_unresolved_raises(monkeypatch, tmp_path):
@@ -206,7 +211,260 @@ def test_complete_report_empty_list_raises(tmp_path):
         cli.complete_report(report)
 
 
-def test_complete_report_no_missing_texts(tmp_path, monkeypatch):
+def test_complete_report_collects_record_verified_notice_files(tmp_path, monkeypatch):
+    root = tmp_path / "site-packages"
+    root.mkdir()
+    notice_a = b"Third-party notice A.\n"
+    notice_b = b"Third-party notice B.\n"
+    files = {}
+
+    class FakeHash:
+        mode = "sha256"
+
+        def __init__(self, value):
+            self.value = value
+
+    class FakeEntry:
+        def __init__(self, relative, data):
+            self.relative = relative
+            self.data = data
+            digest = hashlib.sha256(data).digest()
+            self.hash = FakeHash(base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii"))
+            self.size = len(data)
+
+        def __str__(self):
+            return self.relative
+
+        def locate(self):
+            return root / self.relative
+
+    for relative, data in (
+        ("notice_pkg-1.0.dist-info/NOTICE.txt", notice_a),
+        ("notice_pkg-1.0.dist-info/THIRD-PARTY-NOTICES.md", notice_b),
+        ("notice_pkg-1.0.dist-info/licenses/LICENSE", b"not a NOTICE file"),
+        ("notice_pkg-1.0.dist-info/METADATA", b"metadata"),
+    ):
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        files[relative] = FakeEntry(relative, data)
+
+    class FakeDistribution:
+        version = "1.0"
+        metadata = {"Name": "notice-pkg"}
+
+        @staticmethod
+        def locate_file(path):
+            return root / path
+
+    FakeDistribution.files = list(files.values())
+    monkeypatch.setattr(cli, "_find_distribution", lambda *args, **kwargs: FakeDistribution())
+    report = tmp_path / "third-party-licenses.json"
+    original = {
+        "Name": "notice-pkg",
+        "Version": "1.0",
+        "License": "MIT",
+        "LicenseTexts": ["MIT license text"],
+        "NoticeText": ["UNKNOWN"],
+    }
+    report.write_text(json.dumps([original]), encoding="utf-8")
+
+    completed, fallbacks, changed = cli.complete_report(report)
+    result = json.loads(report.read_text(encoding="utf-8"))[0]
+
+    assert completed == []
+    assert fallbacks == []
+    assert changed is True
+    assert result["NoticeText"] == [notice_a.decode(), notice_b.decode()]
+    assert [item["path"] for item in result["NoticeTextSources"]] == [
+        "notice_pkg-1.0.dist-info/NOTICE.txt",
+        "notice_pkg-1.0.dist-info/THIRD-PARTY-NOTICES.md",
+    ]
+    assert all(len(item["sha256"]) == 64 for item in result["NoticeTextSources"])
+    assert result["NoticeFileScan"] == {
+        "status": "verified-record-listed-notice-files",
+        "recordEntries": 4,
+        "matchedFiles": 2,
+    }
+
+
+def test_complete_report_records_no_notice_file_as_bounded_negative_evidence(tmp_path, monkeypatch):
+    root = tmp_path / "site-packages"
+    root.mkdir()
+
+    class FakeEntry:
+        def __init__(self, relative):
+            self.relative = relative
+
+        def __str__(self):
+            return self.relative
+
+    class FakeDistribution:
+        version = "1.0"
+        metadata = {"Name": "notice-pkg"}
+        files = [FakeEntry("notice_pkg-1.0.dist-info/METADATA")]
+
+    monkeypatch.setattr(cli, "_find_distribution", lambda *args, **kwargs: FakeDistribution())
+    report = tmp_path / "third-party-licenses.json"
+    report.write_text(json.dumps([{
+        "Name": "notice-pkg",
+        "Version": "1.0",
+        "License": "MIT",
+        "LicenseTexts": ["MIT license text"],
+        "NoticeText": ["UNKNOWN"],
+    }]), encoding="utf-8")
+
+    _, _, changed = cli.complete_report(report)
+    result = json.loads(report.read_text(encoding="utf-8"))[0]
+    assert changed is True
+    assert result["NoticeText"] == ["UNKNOWN"]
+    assert result["NoticeTextSources"] == []
+    assert result["NoticeFileScan"] == {
+        "status": "no-record-listed-notice-files",
+        "recordEntries": 1,
+        "matchedFiles": 0,
+    }
+
+
+def test_complete_report_rejects_modified_notice_file_record_hash(tmp_path, monkeypatch):
+    root = tmp_path / "site-packages"
+    root.mkdir()
+    relative = "notice_pkg-1.0.dist-info/NOTICE"
+    notice = root / relative
+    notice.parent.mkdir(parents=True)
+    notice.write_text("modified notice text", encoding="utf-8")
+
+    class FakeHash:
+        mode = "sha256"
+        value = "not-the-record-hash"
+
+    class FakeEntry:
+        hash = FakeHash()
+        size = notice.stat().st_size
+
+        def __str__(self):
+            return relative
+
+        def locate(self):
+            return notice
+
+    class FakeDistribution:
+        version = "1.0"
+        metadata = {"Name": "notice-pkg"}
+        files = [FakeEntry()]
+
+        @staticmethod
+        def locate_file(path):
+            return root / path
+
+    monkeypatch.setattr(cli, "_find_distribution", lambda *args, **kwargs: FakeDistribution())
+    report = tmp_path / "third-party-licenses.json"
+    original = [{
+        "Name": "notice-pkg",
+        "Version": "1.0",
+        "License": "MIT",
+        "LicenseTexts": ["MIT license text"],
+        "NoticeText": ["UNKNOWN"],
+    }]
+    report.write_text(json.dumps(original), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="RECORD sha256 verification failed for NOTICE file"):
+        cli.complete_report(report)
+    assert json.loads(report.read_text(encoding="utf-8")) == original
+
+
+def test_complete_report_rejects_notice_record_path_traversal(tmp_path, monkeypatch):
+    root = tmp_path / "site-packages"
+    root.mkdir()
+    outside = tmp_path / "NOTICE"
+    outside.write_text("outside notice", encoding="utf-8")
+
+    class FakeHash:
+        mode = "sha256"
+        value = "unused"
+
+    class FakeEntry:
+        hash = FakeHash()
+        size = outside.stat().st_size
+
+        def __str__(self):
+            return "../NOTICE"
+
+        def locate(self):
+            return outside
+
+    class FakeDistribution:
+        version = "1.0"
+        metadata = {"Name": "notice-pkg"}
+        files = [FakeEntry()]
+
+        @staticmethod
+        def locate_file(path):
+            return root / path
+
+    monkeypatch.setattr(cli, "_find_distribution", lambda *args, **kwargs: FakeDistribution())
+    report = tmp_path / "third-party-licenses.json"
+    report.write_text(json.dumps([{
+        "Name": "notice-pkg",
+        "Version": "1.0",
+        "License": "MIT",
+        "LicenseTexts": ["MIT license text"],
+        "NoticeText": ["UNKNOWN"],
+    }]), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="unsafe NOTICE file path in RECORD"):
+        cli.complete_report(report)
+
+
+def test_complete_report_rejects_notice_symlink_outside_distribution_root(tmp_path, monkeypatch):
+    root = tmp_path / "site-packages"
+    package_root = root / "notice_pkg-1.0.dist-info"
+    package_root.mkdir(parents=True)
+    outside = tmp_path / "external-NOTICE"
+    outside.write_text("external notice", encoding="utf-8")
+    relative = "notice_pkg-1.0.dist-info/NOTICE"
+    link = root / relative
+    link.symlink_to(outside)
+    data = outside.read_bytes()
+
+    class FakeHash:
+        mode = "sha256"
+        value = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode("ascii")
+
+    class FakeEntry:
+        hash = FakeHash()
+        size = len(data)
+
+        def __str__(self):
+            return relative
+
+        def locate(self):
+            return link
+
+    class FakeDistribution:
+        version = "1.0"
+        metadata = {"Name": "notice-pkg"}
+        files = [FakeEntry()]
+
+        @staticmethod
+        def locate_file(path):
+            return root / path
+
+    monkeypatch.setattr(cli, "_find_distribution", lambda *args, **kwargs: FakeDistribution())
+    report = tmp_path / "third-party-licenses.json"
+    report.write_text(json.dumps([{
+        "Name": "notice-pkg",
+        "Version": "1.0",
+        "License": "MIT",
+        "LicenseTexts": ["MIT license text"],
+        "NoticeText": ["UNKNOWN"],
+    }]), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="NOTICE file escapes the distribution root"):
+        cli.complete_report(report)
+
+
+def test_complete_report_no_missing_license_texts_still_scans_notice_record(tmp_path, monkeypatch):
     report = tmp_path / "third-party-licenses.json"
     report.write_text(
         json.dumps(
@@ -223,17 +481,22 @@ def test_complete_report_no_missing_texts(tmp_path, monkeypatch):
     )
     found = []
 
+    class FakeDistribution:
+        files = None
+
     def fake_find(name, version, search_paths=None):
         found.append((name, version))
-        raise AssertionError("_find_distribution should not be called when texts are present")
+        return FakeDistribution()
 
     monkeypatch.setattr(cli, "_find_distribution", fake_find)
 
     completed, fallbacks, changed = cli.complete_report(report)
-    assert changed is False
+    assert changed is True
     assert completed == []
     assert fallbacks == []
-    assert found == []
+    assert found == [("some-pkg", "1.0")]
+    record = json.loads(report.read_text(encoding="utf-8"))[0]
+    assert record["NoticeFileScan"]["status"] == "record-unavailable"
 
 
 def test_main_exits_zero_when_completed(tmp_path, monkeypatch, capsys):
@@ -289,6 +552,13 @@ VALID_LICENSE_RECORD = {
     "Version": "1.0",
     "License": "MIT",
     "LicenseTexts": ["MIT License text\n"],
+    "NoticeText": ["UNKNOWN"],
+    "NoticeTextSources": [],
+    "NoticeFileScan": {
+        "status": "no-record-listed-notice-files",
+        "recordEntries": 4,
+        "matchedFiles": 0,
+    },
 }
 
 VALID_FREEZE = "pkg-a==1.0\npkg-b==2.0\n"
@@ -339,6 +609,35 @@ def test_validate_license_report_valid(tmp_path):
     path = tmp_path / "third-party-licenses-linux.json"
     _write_json(path, [VALID_LICENSE_RECORD])
     vra.validate_license_report(path)  # should not raise
+
+
+def test_validate_license_report_requires_notice_scan_receipt(tmp_path):
+    record = dict(VALID_LICENSE_RECORD)
+    record.pop("NoticeFileScan")
+    path = tmp_path / "third-party-licenses-linux.json"
+    _write_json(path, [record])
+    with pytest.raises(ValueError, match="no bounded NOTICE scan receipt"):
+        vra.validate_license_report(path)
+
+
+def test_validate_license_report_requires_verified_notice_sources(tmp_path):
+    record = dict(VALID_LICENSE_RECORD)
+    record["NoticeFileScan"] = {
+        "status": "verified-record-listed-notice-files",
+        "recordEntries": 2,
+        "matchedFiles": 1,
+    }
+    record["NoticeText"] = ["Verified third-party notice."]
+    record["NoticeTextSources"] = [{
+        "path": "pkg.dist-info/NOTICE",
+        "sha256": "not-a-sha256",
+        "recordHash": "sha256=YQ",
+        "bytes": 12,
+    }]
+    path = tmp_path / "third-party-licenses-linux.json"
+    _write_json(path, [record])
+    with pytest.raises(ValueError, match="invalid NOTICE SHA-256"):
+        vra.validate_license_report(path)
 
 
 def test_validate_license_report_path_fields_rejected(tmp_path):

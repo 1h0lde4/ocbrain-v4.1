@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from complete_license_inventory import license_texts_are_missing
 
@@ -38,6 +38,73 @@ def validate_sbom(path: Path) -> None:
             raise ValueError(f"SBOM component {index} is malformed: {path}")
 
 
+def validate_notice_scan(record: dict, label: str, path: Path) -> None:
+    scan = record.get("NoticeFileScan")
+    if not isinstance(scan, dict):
+        raise ValueError(f"{label} has no bounded NOTICE scan receipt in {path}")
+    status = scan.get("status")
+    allowed = {
+        "verified-record-listed-notice-files",
+        "no-record-listed-notice-files",
+        "record-unavailable",
+        "distribution-unavailable",
+    }
+    if status not in allowed:
+        raise ValueError(f"{label} has an unsupported NOTICE scan status in {path}: {status!r}")
+
+    record_entries = scan.get("recordEntries")
+    matched_files = scan.get("matchedFiles")
+    if isinstance(matched_files, bool) or not isinstance(matched_files, int) or matched_files < 0:
+        raise ValueError(f"{label} has an invalid NOTICE matchedFiles count in {path}")
+    sources = record.get("NoticeTextSources")
+    if not isinstance(sources, list):
+        raise ValueError(f"{label} has no NOTICE source list in {path}")
+
+    notice_text = record.get("NoticeText")
+    if isinstance(notice_text, str):
+        notice_texts = [] if notice_text.strip().upper() in SENTINELS or not notice_text.strip() else [notice_text]
+    elif notice_text is None:
+        notice_texts = []
+    elif isinstance(notice_text, list) and all(isinstance(item, str) for item in notice_text):
+        notice_texts = [item for item in notice_text if item.strip() and item.strip().upper() not in SENTINELS]
+    else:
+        raise ValueError(f"{label} has malformed NoticeText in {path}")
+
+    if status == "verified-record-listed-notice-files":
+        if isinstance(record_entries, bool) or not isinstance(record_entries, int) or record_entries < matched_files:
+            raise ValueError(f"{label} has invalid NOTICE RECORD entry counts in {path}")
+        if matched_files == 0 or len(sources) != matched_files:
+            raise ValueError(f"{label} NOTICE source count does not match verified files in {path}")
+        if not notice_texts:
+            raise ValueError(f"{label} has verified NOTICE files but no NOTICE text in {path}")
+    elif status == "no-record-listed-notice-files":
+        if isinstance(record_entries, bool) or not isinstance(record_entries, int) or record_entries < 0 or matched_files != 0 or sources:
+            raise ValueError(f"{label} has inconsistent no-NOTICE scan evidence in {path}")
+    elif status == "record-unavailable":
+        if record_entries is not None or matched_files != 0 or sources:
+            raise ValueError(f"{label} has inconsistent unavailable-RECORD evidence in {path}")
+    elif status == "distribution-unavailable":
+        detail = scan.get("detail")
+        if not isinstance(detail, str) or not detail.strip() or record_entries is not None or matched_files != 0 or sources:
+            raise ValueError(f"{label} has inconsistent unavailable-distribution evidence in {path}")
+
+    for source in sources:
+        if not isinstance(source, dict):
+            raise ValueError(f"{label} has a malformed NOTICE source record in {path}")
+        relative = PurePosixPath(str(source.get("path", "")))
+        if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+            raise ValueError(f"{label} has an unsafe NOTICE source path in {path}")
+        digest = source.get("sha256")
+        record_hash = source.get("recordHash")
+        size = source.get("bytes")
+        if not isinstance(digest, str) or len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+            raise ValueError(f"{label} has an invalid NOTICE SHA-256 in {path}")
+        if not isinstance(record_hash, str) or not record_hash.startswith("sha256=") or len(record_hash) <= len("sha256="):
+            raise ValueError(f"{label} has an invalid NOTICE RECORD hash in {path}")
+        if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+            raise ValueError(f"{label} has an invalid NOTICE byte count in {path}")
+
+
 def validate_license_report(path: Path) -> None:
     records = _load_json(path)
     if not isinstance(records, list) or not records:
@@ -62,6 +129,7 @@ def validate_license_report(path: Path) -> None:
             or license_value.strip().upper() in SENTINELS
         ):
             raise ValueError(f"license record {index} has no identified license in {path}")
+        validate_notice_scan(record, f"{name} {version}", path)
         try:
             missing = license_texts_are_missing(record, f"{name} {version}")
         except ValueError as exc:
