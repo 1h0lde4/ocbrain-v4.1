@@ -539,6 +539,10 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
 
     assert "Verify required release assets" in release_job
     assert "check_release_group()" in release_job
+    assert "path: ${{ runner.temp }}/release-dist" in release_job
+    assert 'cd "$RUNNER_TEMP"' in release_job
+    assert 'python3 "$GITHUB_WORKSPACE/scripts/verify_release_assets.py" release-dist' in release_job
+    assert "path: release-dist" not in release_job
     for required in (
         "release-dist/ocbrain-linux-amd64",
         "release-dist/ocbrain-windows-amd64.exe",
@@ -570,8 +574,8 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
     assert "fail_on_unmatched_files: true" in release_job
 
     upload_files = release_job.split("          files: |", 1)[1].split("\n          draft:", 1)[0]
-    assert "release-dist/ocbrain-windows-amd64.exe" in upload_files
-    assert "release-dist/ocbrain-*-setup.exe" in upload_files
+    assert "${{ runner.temp }}/release-dist/ocbrain-windows-amd64.exe" in upload_files
+    assert "${{ runner.temp }}/release-dist/ocbrain-*-setup.exe" in upload_files
     assert "release-dist/*.exe" not in upload_files
 
     step_start = release_job.index("      - name: Verify required release assets")
@@ -622,6 +626,7 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
         return subprocess.run(
             ["bash", "-e", "-u", "-o", "pipefail", "-c", shell_script],
             cwd=case_root,
+            env={**os.environ, "RUNNER_TEMP": str(case_root)},
             capture_output=True,
             text=True,
             check=False,

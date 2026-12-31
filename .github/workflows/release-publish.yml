@@ -97,7 +97,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linux-artifacts
-          path: release-dist
+          path: ${{ runner.temp }}/release-dist
           repository: ${{ github.repository }}
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -106,7 +106,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-artifacts
-          path: release-dist
+          path: ${{ runner.temp }}/release-dist
           repository: ${{ github.repository }}
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -115,7 +115,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: macos-artifacts
-          path: release-dist
+          path: ${{ runner.temp }}/release-dist
           repository: ${{ github.repository }}
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -124,7 +124,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: android-artifacts
-          path: release-dist
+          path: ${{ runner.temp }}/release-dist
           repository: ${{ github.repository }}
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -133,6 +133,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cd "$RUNNER_TEMP"
           required_files=(
             release-dist/ocbrain-linux-amd64
             release-dist/ocbrain-start-linux-amd64
@@ -183,7 +184,7 @@ jobs:
           check_release_group "Homebrew Cask" "${cask_files[@]}"
 
           # Validate report shapes and the Android source archive, not just bytes.
-          python3 scripts/verify_release_assets.py release-dist
+          python3 "$GITHUB_WORKSPACE/scripts/verify_release_assets.py" release-dist
 
       - name: Verify release source commit and tag
         shell: bash
@@ -251,30 +252,30 @@ jobs:
           target_commitish: ${{ github.event.workflow_run.head_sha }}
           name: Release ${{ needs.validate-source.outputs.release_tag }}
           files: |
-            release-dist/ocbrain-linux-amd64
-            release-dist/ocbrain-start-linux-amd64
-            release-dist/*.deb
-            release-dist/*.spec
-            release-dist/PKGBUILD
-            release-dist/ocbrain-windows-amd64.exe
-            release-dist/ocbrain-start-windows-amd64.exe
-            release-dist/ocbrain-*-setup.exe
-            release-dist/ocbrain-macos-amd64
-            release-dist/ocbrain-start-macos-amd64
-            release-dist/*.pkg
-            release-dist/*.rb
-            release-dist/ocbrain-android-termux.tar.gz
-            release-dist/LICENSE
-            release-dist/NOTICE
-            release-dist/build-environment-linux.sbom.cdx.json
-            release-dist/build-environment-linux.freeze.txt
-            release-dist/third-party-licenses-linux.json
-            release-dist/build-environment-windows.sbom.cdx.json
-            release-dist/build-environment-windows.freeze.txt
-            release-dist/third-party-licenses-windows.json
-            release-dist/build-environment-macos.sbom.cdx.json
-            release-dist/build-environment-macos.freeze.txt
-            release-dist/third-party-licenses-macos.json
+            ${{ runner.temp }}/release-dist/ocbrain-linux-amd64
+            ${{ runner.temp }}/release-dist/ocbrain-start-linux-amd64
+            ${{ runner.temp }}/release-dist/*.deb
+            ${{ runner.temp }}/release-dist/*.spec
+            ${{ runner.temp }}/release-dist/PKGBUILD
+            ${{ runner.temp }}/release-dist/ocbrain-windows-amd64.exe
+            ${{ runner.temp }}/release-dist/ocbrain-start-windows-amd64.exe
+            ${{ runner.temp }}/release-dist/ocbrain-*-setup.exe
+            ${{ runner.temp }}/release-dist/ocbrain-macos-amd64
+            ${{ runner.temp }}/release-dist/ocbrain-start-macos-amd64
+            ${{ runner.temp }}/release-dist/*.pkg
+            ${{ runner.temp }}/release-dist/*.rb
+            ${{ runner.temp }}/release-dist/ocbrain-android-termux.tar.gz
+            ${{ runner.temp }}/release-dist/LICENSE
+            ${{ runner.temp }}/release-dist/NOTICE
+            ${{ runner.temp }}/release-dist/build-environment-linux.sbom.cdx.json
+            ${{ runner.temp }}/release-dist/build-environment-linux.freeze.txt
+            ${{ runner.temp }}/release-dist/third-party-licenses-linux.json
+            ${{ runner.temp }}/release-dist/build-environment-windows.sbom.cdx.json
+            ${{ runner.temp }}/release-dist/build-environment-windows.freeze.txt
+            ${{ runner.temp }}/release-dist/third-party-licenses-windows.json
+            ${{ runner.temp }}/release-dist/build-environment-macos.sbom.cdx.json
+            ${{ runner.temp }}/release-dist/build-environment-macos.freeze.txt
+            ${{ runner.temp }}/release-dist/third-party-licenses-macos.json
           draft: false
           prerelease: false
           fail_on_unmatched_files: true
