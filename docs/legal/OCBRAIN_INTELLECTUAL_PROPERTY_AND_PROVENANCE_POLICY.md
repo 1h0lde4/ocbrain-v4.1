@@ -78,6 +78,18 @@ Before a release:
 
 An incomplete inventory must be described as incomplete; absence of a discovered notice is not proof that material is original or unencumbered.
 
+### Modified-file notices under Apache 2.0
+
+For a distribution of the Work or a Derivative Work, Apache License 2.0 Section 4(b) requires modified files to carry prominent notices stating that they were changed. This is a file-level condition; a Git commit message, changelog entry, root NOTICE, or release note does not itself place the required notice in a modified file. Section 4(c) separately requires applicable source-form copyright, patent, trademark, and attribution notices to be retained. See the [authoritative Apache License 2.0 text, Section 4](https://www.apache.org/licenses/LICENSE-2.0.html#redistribution).
+
+The release review must therefore:
+- identify modified third-party files and preserve their upstream notices;
+- ensure each modified file distributed as part of a derivative work carries an appropriate prominent modification notice;
+- distinguish a modification notice from an optional SPDX/license header;
+- avoid adding blanket OCBrain ownership headers to files unless the rights and provenance for that file have been established.
+
+This rule does not convert the root project copyright statement into an ownership claim over third-party or AI-assisted material. The current PR's source changes and transition baseline are not represented as a complete file-by-file §4(b) notice audit; that check remains a release proof obligation.
+
 ## 7. AI-assisted and generated material
 
 AI-provider assistance is disclosed as part of the development history.
