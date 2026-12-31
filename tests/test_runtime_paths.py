@@ -96,6 +96,49 @@ def test_memory_vault_defaults_to_shared_persistent_memory_root(tmp_path, monkey
     assert expected.is_dir()
 
 
+def test_source_checkout_migrates_legacy_data_memory_into_state_root(tmp_path, monkeypatch):
+    project = tmp_path / "checkout"
+    legacy_memory = project / "data" / "memory"
+    legacy_memory.mkdir(parents=True)
+    legacy_vault = legacy_memory / "vault.json"
+    legacy_vault.write_text(
+        '[{"id":"source-checkout-legacy","fact":"preserve this memory"}]',
+        encoding="utf-8",
+    )
+    legacy_token = project / "data" / "api_token"
+    legacy_token.write_text("source-checkout-token-value-0123456789abcdef", encoding="utf-8")
+
+    state_root = tmp_path / "persistent-state"
+    monkeypatch.setattr(paths, "IS_SOURCE_CHECKOUT", True)
+    monkeypatch.setattr(paths, "PROJECT_ROOT", project)
+    monkeypatch.setattr(paths, "RUNTIME_ROOT", project)
+    monkeypatch.setattr(paths, "LEGACY_WHEEL_ROOT", None)
+    monkeypatch.setattr(paths, "DATA_DIR", project / "data")
+    monkeypatch.setattr(paths, "CONFIG_DIR", project / "config")
+    monkeypatch.setattr(paths, "MODULES_DIR", project / "modules")
+    monkeypatch.setattr(paths, "STATE_DIR", state_root)
+    monkeypatch.setattr(paths, "MEMORY_DIR", state_root / "memory")
+
+    paths.prepare_runtime_layout()
+
+    migrated_vault = state_root / "memory" / "vault.json"
+    assert json.loads(migrated_vault.read_text(encoding="utf-8"))[0]["id"] == "source-checkout-legacy"
+    assert legacy_vault.read_text(encoding="utf-8") == (
+        '[{"id":"source-checkout-legacy","fact":"preserve this memory"}]'
+    )
+    assert legacy_token.read_text(encoding="utf-8") == "source-checkout-token-value-0123456789abcdef"
+
+    receipt = state_root / ".ocbrain-migrations" / "legacy-wheel-state-v1.json"
+    manifest = json.loads(receipt.read_text(encoding="utf-8"))
+    assert manifest["legacy_root"] is None
+    assert manifest["source_retained"] is True
+    memory_mapping = next(
+        item for item in manifest["mappings"]
+        if item["source"].endswith("data/memory")
+    )
+    assert memory_mapping["copied"] == 1
+
+
 def test_frozen_legacy_wheel_root_requires_absolute_known_package_root(monkeypatch, tmp_path):
     package = tmp_path / 'venv' / 'lib' / 'site-packages' / 'ocbrain'
     marker = package / 'core' / 'runtime' / 'paths.py'

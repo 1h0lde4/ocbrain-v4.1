@@ -532,6 +532,7 @@ def _perform_migration(
     state_dir: Path,
     memory_dir: Path,
     token_file: Path | None,
+    working_directory: Path | None,
     manifest_path: Path,
 ) -> dict:
     mappings: list[tuple[str, Path, Path, tuple[str, ...]]] = []
@@ -554,7 +555,21 @@ def _perform_migration(
             ("site-packages-modules", legacy_root / "modules", modules_dir, ()),
         ])
 
-    cwd = Path.cwd()
+    cwd = Path.cwd() if working_directory is None else Path(working_directory)
+    if cwd.is_symlink():
+        raise LegacyStateMigrationError(
+            f"refusing to inspect a symlinked legacy working directory: {cwd}"
+        )
+    try:
+        cwd = cwd.resolve(strict=True)
+    except OSError as exc:
+        raise LegacyStateMigrationError(
+            f"cannot resolve legacy working directory {cwd}: {exc}"
+        ) from exc
+    if not cwd.is_dir():
+        raise LegacyStateMigrationError(
+            f"legacy working directory is not a directory: {cwd}"
+        )
     cwd_hidden_state = cwd / ".data"
     if (
         (legacy_root is None or cwd_hidden_state != legacy_root / ".data")
@@ -687,6 +702,7 @@ def migrate_legacy_install_state(
     memory_dir: Path,
     enabled: bool,
     token_file: Path | None = None,
+    working_directory: Path | None = None,
 ) -> dict | None:
     """Import the deprecated wheel layout once; never delete legacy files.
 
@@ -702,8 +718,9 @@ def migrate_legacy_install_state(
       * <site-packages>/data/api_token -> per-user api_token file
       * <site-packages>/data/api_token.revoked -> per-user token exposure ledger
       * <site-packages>/.data   -> per-user .data
-      * the current working directory's known OCBrain .data/data-memory roots,
-        but only when a known OCBrain state marker is present.
+      * a supplied working directory's known OCBrain .data/data-memory roots,
+        or the process working directory when none is supplied, but only when a
+        known OCBrain state marker is present.
 
     SQLite files are copied with SQLite's online backup API (including committed
     WAL contents); companion non-SQLite files are copied only when stable during
@@ -758,6 +775,9 @@ def migrate_legacy_install_state(
                     state_dir=state_dir,
                     memory_dir=Path(memory_dir),
                     token_file=Path(token_file) if token_file is not None else None,
+                    working_directory=(
+                        Path(working_directory) if working_directory is not None else None
+                    ),
                     manifest_path=manifest_path,
                 )
                 lock.execute("COMMIT")

@@ -177,6 +177,22 @@ def prepare_runtime_layout() -> None:
     data-schema migrations executed by core.migrator during application startup.
     """
     if IS_SOURCE_CHECKOUT:
+        # A source checkout keeps its current config, modules, data and token
+        # paths, but older checkouts stored the MemoryVault under data/memory.
+        # Import only marker-bounded legacy state from the checkout root before
+        # MemoryVault initializes; never search unrelated working directories.
+        migrate_legacy_install_state(
+            legacy_root=None,
+            runtime_root=STATE_DIR,
+            config_dir=CONFIG_DIR,
+            modules_dir=MODULES_DIR,
+            data_dir=DATA_DIR,
+            state_dir=STATE_DIR,
+            memory_dir=MEMORY_DIR,
+            enabled=True,
+            token_file=DATA_DIR / "api_token",
+            working_directory=PROJECT_ROOT,
+        )
         return
     RUNTIME_ROOT.mkdir(parents=True, exist_ok=True)
 
