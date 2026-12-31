@@ -714,7 +714,8 @@ def migrate_legacy_install_state(
     if not enabled:
         return None
 
-    legacy_root = Path(legacy_root)
+    if legacy_root is not None:
+        legacy_root = Path(legacy_root)
     runtime_root = Path(runtime_root)
     state_dir = Path(state_dir)
     manifest_path = runtime_root / ".ocbrain-migrations" / f"{MIGRATION_ID}.json"
