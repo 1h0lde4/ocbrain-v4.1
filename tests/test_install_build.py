@@ -402,6 +402,44 @@ def test_homebrew_cask_fails_closed_when_the_pkg_is_missing(build_tree):
     assert not (dist / "ocbrain.rb").exists()
 
 
+def test_rpm_builder_stages_release_sources_and_emits_an_installable_package(build_tree, monkeypatch):
+    root, dist = build_tree
+    (dist / "ocbrain").write_bytes(b"fixture-linux-cli")
+    (dist / "ocbrain-start").write_bytes(b"fixture-linux-service")
+    observed = {}
+    monkeypatch.setattr(BUILDER.shutil, "which", lambda name: "/usr/bin/rpmbuild" if name == "rpmbuild" else None)
+
+    def fake_rpmbuild(command, check, cwd):
+        topdir = Path(command[command.index("--define") + 1].split(" ", 1)[1])
+        sources = topdir / "SOURCES"
+        observed["staged"] = {path.name: path.read_bytes() for path in sources.iterdir()}
+        output_dir = topdir / "RPMS" / "x86_64"
+        output_dir.mkdir(parents=True)
+        (output_dir / "ocbrain-9.8.7-1.x86_64.rpm").write_bytes(b"rpm-fixture")
+        observed["command"] = command
+
+    monkeypatch.setattr(BUILDER.subprocess, 'run', fake_rpmbuild)
+    BUILDER.build_rpm_package()
+
+    assert set(observed["staged"]) == {
+        "ocbrain-linux-amd64", "ocbrain-start-linux-amd64", "LICENSE", "NOTICE",
+        "third-party-licenses-linux.json",
+    }
+    assert observed["staged"]["ocbrain-linux-amd64"] == b"fixture-linux-cli"
+    assert observed["staged"]["ocbrain-start-linux-amd64"] == b"fixture-linux-service"
+    assert (dist / "ocbrain-9.8.7-1.x86_64.rpm").read_bytes() == b"rpm-fixture"
+    assert observed["command"][1:3] == ["-bb", "--define"]
+
+
+def test_rpm_builder_fails_closed_without_rpmbuild(build_tree, monkeypatch):
+    _, dist = build_tree
+    (dist / "ocbrain").write_bytes(b"fixture-linux-cli")
+    (dist / "ocbrain-start").write_bytes(b"fixture-linux-service")
+    monkeypatch.setattr(BUILDER.shutil, "which", lambda name: None)
+    with pytest.raises(RuntimeError, match="rpmbuild is required"):
+        BUILDER.build_rpm_package()
+    assert not list(dist.glob("*.rpm"))
+
 def test_rpm_spec_declares_and_installs_its_binary_and_legal_sources(build_tree):
     _, dist = build_tree
 
@@ -409,6 +447,7 @@ def test_rpm_spec_declares_and_installs_its_binary_and_legal_sources(build_tree)
 
     spec = (dist / "ocbrain.spec").read_text(encoding="utf-8")
     assert "License: Apache-2.0" in spec
+    assert "BuildArch: x86_64" in spec
     assert "Source0: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain-linux-amd64" in spec
     assert "Source1: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain-start-linux-amd64" in spec
     assert "Source2: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v9.8.7/LICENSE" in spec
@@ -435,6 +474,19 @@ def test_rpm_spec_declares_and_installs_its_binary_and_legal_sources(build_tree)
     assert parts[6] == "<hello@ocbrain.io>"
     assert parts[7:] == ["-", "9.8.7-1"]
 
+
+def test_linux_native_package_lifecycle_verifiers_cover_install_upgrade_and_removal():
+    root = BUILDER_PATH.parents[1]
+    deb_rpm = (root / "scripts" / "verify_linux_package_lifecycle.py").read_text(encoding="utf-8")
+    arch = (root / "scripts" / "build_and_verify_arch_package.sh").read_text(encoding="utf-8")
+    assert '"dpkg", "-i"' in deb_rpm
+    assert '"dpkg", "--purge"' in deb_rpm
+    assert '"rpm", "-U"' in deb_rpm
+    assert '"rpm", "-e"' in deb_rpm
+    assert "makepkg --noconfirm" in arch
+    assert "pacman -U --noconfirm" in arch
+    assert "pacman -R --noconfirm ocbrain" in arch
+    assert ".f08-package-lifecycle-sentinel" in deb_rpm and ".f08-package-lifecycle-sentinel" in arch
 
 def test_debian_installer_falls_back_when_apt_metadata_refresh_fails():
     source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
@@ -795,7 +847,9 @@ def test_release_requires_desktop_assets_without_android_deliverables(tmp_path):
             "NOTICE",
             "PKGBUILD",
             "ocbrain_1.0.0_amd64.deb",
+            "ocbrain-1.0.0-1.x86_64.rpm",
             "ocbrain.spec",
+            "ocbrain-1.0.0-1-x86_64.pkg.tar.zst",
             "ocbrain-1.0.0-setup.exe",
             "ocbrain.rb",
             "build-environment-linux.sbom.cdx.json",
@@ -1183,6 +1237,10 @@ def test_release_workflow_uses_least_privilege_token_permissions():
     assert "contents: write" not in build
     assert "permissions:\n  contents: read" in publisher_header
     assert "contents: write" not in publisher_header
+    assert "rpm_files=(release-dist/*.rpm)" in publisher
+    assert "arch_files=(release-dist/*.pkg.tar.zst)" in publisher
+    assert 'check_release_group "RPM package"' in publisher
+    assert 'check_release_group "Arch package"' in publisher
 
     validator = publisher.split("  validate-source:", 1)[1].split("\n  publish-release:", 1)[0]
     publisher_job = publisher.split("  publish-release:", 1)[1]
@@ -1234,6 +1292,9 @@ def test_release_workflow_generates_and_publishes_platform_audit_reports():
     windows = build.split("  build-windows:", 1)[1].split("  build-macos:", 1)[0]
     macos = build.split("  build-macos:", 1)[1].split("  build-macos-cask:", 1)[0]
     assert linux.index("Generate linux build-environment SBOM and license report") < linux.index("Build RPM Spec & PKGBUILD")
+    assert linux.index("Build RPM Spec & PKGBUILD") < linux.index("Verify Debian and RPM install, upgrade, and removal")
+    assert linux.index("Verify Debian and RPM install, upgrade, and removal") < linux.index("Build and verify Arch package install, upgrade, and removal")
+    assert "dist/*.rpm" in linux and "dist/*.pkg.tar.zst" in linux
     assert linux.index("Generate linux build-environment SBOM and license report") < linux.index("Build Debian Package")
     assert windows.index("Generate windows build-environment SBOM and license report") < windows.index("Build Windows Installer")
     assert macos.index("Generate macOS build-environment SBOM and license report") < macos.index("Build native macOS package")

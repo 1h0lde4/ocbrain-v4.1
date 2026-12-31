@@ -158,7 +158,9 @@ jobs:
 
           shopt -s nullglob
           deb_files=(release-dist/*.deb)
+          rpm_files=(release-dist/*.rpm)
           spec_files=(release-dist/*.spec)
+          arch_files=(release-dist/*.pkg.tar.zst)
           setup_files=(release-dist/ocbrain-*-setup.exe)
           pkg_files=(release-dist/*.pkg)
           cask_files=(release-dist/*.rb)
@@ -175,7 +177,9 @@ jobs:
             done
           }
           check_release_group "Debian package" "${deb_files[@]}"
+          check_release_group "RPM package" "${rpm_files[@]}"
           check_release_group "RPM spec" "${spec_files[@]}"
+          check_release_group "Arch package" "${arch_files[@]}"
           check_release_group "Windows NSIS installer" "${setup_files[@]}"
           check_release_group "macOS package" "${pkg_files[@]}"
           check_release_group "Homebrew Cask" "${cask_files[@]}"

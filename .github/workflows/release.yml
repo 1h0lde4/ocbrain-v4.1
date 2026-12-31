@@ -18,6 +18,8 @@ on:
       - "version.txt"
       - "scripts/complete_license_inventory.py"
       - "scripts/verify_release_assets.py"
+      - "scripts/verify_linux_package_lifecycle.py"
+      - "scripts/build_and_verify_arch_package.sh"
       - "tests/test_install_build.py"
       - "tests/test_scripts.py"
       - "README.md"
@@ -48,6 +50,10 @@ jobs:
             echo "::error::Linux release artifacts are named amd64 but this runner reports $arch"
             exit 1
           fi
+      - name: Install RPM build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm
 
       - name: Install dependencies
         run: |
@@ -102,6 +108,11 @@ jobs:
 
       - name: Build Debian Package
         run: python install/build.py deb
+      - name: Verify Debian and RPM install, upgrade, and removal
+        run: python scripts/verify_linux_package_lifecycle.py --dist dist --repo-root .
+
+      - name: Build and verify Arch package install, upgrade, and removal
+        run: bash scripts/build_and_verify_arch_package.sh
 
       - name: Rename binary for release
         run: |
@@ -118,7 +129,9 @@ jobs:
             dist/LICENSE
             dist/NOTICE
             dist/*.deb
+            dist/*.rpm
             dist/*.spec
+            dist/*.pkg.tar.zst
             dist/PKGBUILD
             dist/build-environment-linux.sbom.cdx.json
             dist/build-environment-linux.freeze.txt

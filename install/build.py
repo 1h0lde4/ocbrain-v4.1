@@ -449,6 +449,7 @@ Version: {VERSION}
 Release: 1%{{?dist}}
 Summary: Local AI assistant with self-learning modules
 License: Apache-2.0
+BuildArch: x86_64
 URL:     https://github.com/1h0lde4/ocbrain-v4.1
 Source0: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-linux-amd64
 Source1: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-start-linux-amd64
@@ -479,6 +480,45 @@ install -D -m 644 %{{SOURCE4}} %{{buildroot}}/usr/share/doc/ocbrain/third-party-
 """)
     print(f"[build] .spec written: {spec}")
 
+
+def build_rpm_package():
+    """Build an installable RPM from the exact local release binaries and audit inventory."""
+    print("[build] Building installable RPM...")
+    build_rpm_spec()
+    rpmbuild = shutil.which("rpmbuild")
+    if not rpmbuild:
+        raise RuntimeError("rpmbuild is required to produce the Linux RPM package")
+
+    sources = {
+        "ocbrain-linux-amd64": DIST / "ocbrain",
+        "ocbrain-start-linux-amd64": DIST / "ocbrain-start",
+        "LICENSE": ROOT / "LICENSE",
+        "NOTICE": ROOT / "NOTICE",
+        "third-party-licenses-linux.json": require_build_environment_license_report("linux"),
+    }
+    for name, source in sources.items():
+        if not source.is_file():
+            raise FileNotFoundError(f"Required RPM source is missing: {source}")
+
+    with tempfile.TemporaryDirectory(prefix="ocbrain-rpmbuild-") as temporary:
+        topdir = Path(temporary) / 'rpmbuild'
+        for directory in ("BUILD", "BUILDROOT", "RPMS", "SOURCES", "SPECS", "SRPMS"):
+            (topdir / directory).mkdir(parents=True, exist_ok=True)
+        for name, source in sources.items():
+            shutil.copy2(source, topdir / "SOURCES" / name)
+        spec = DIST / 'ocbrain.spec'
+        command = [
+            rpmbuild, '-bb', '--define', f'_topdir {topdir}', str(spec)
+        ]
+        subprocess.run(command, check=True, cwd=str(ROOT))
+        packages = sorted((topdir / "RPMS").rglob("*.rpm"))
+        if len(packages) != 1 or not packages[0].is_file():
+            raise RuntimeError(
+                f"rpmbuild produced {len(packages)} RPM files; expected exactly one"
+            )
+        output = DIST / packages[0].name
+        shutil.copy2(packages[0], output)
+    print(f"[build] Installable RPM built: {output}")
 
 def build_pkgbuild():
     """Generate a verifiable PKGBUILD for AUR (Arch Linux)."""
@@ -718,7 +758,8 @@ end
 BUILDERS = {
     "binary":    build_binary,
     "deb":       build_deb,
-    "rpm":       build_rpm_spec,
+    "rpm":       build_rpm_package,
+    "rpm-spec":  build_rpm_spec,
     "arch":      build_pkgbuild,
     "windows":   build_nsis,
     "macos":     build_macos_pkg,
