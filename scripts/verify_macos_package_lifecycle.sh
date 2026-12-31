@@ -36,9 +36,36 @@ verify_package_documents() {
   test -s "$docs_root/LICENSE"
   test -s "$docs_root/NOTICE"
   test -s "$docs_root/third-party-licenses-macos.json"
-  cmp -s "$ROOT/LICENSE" "$docs_root/LICENSE"
-  cmp -s "$ROOT/NOTICE" "$docs_root/NOTICE"
-  cmp -s "$inventory" "$docs_root/third-party-licenses-macos.json"
+  python3 - "$ROOT/LICENSE" "$docs_root/LICENSE" "$ROOT/NOTICE" "$docs_root/NOTICE" "$inventory" "$docs_root/third-party-licenses-macos.json" <<'PY'
+from pathlib import Path
+import hashlib
+import sys
+
+arguments = sys.argv[1:]
+if len(arguments) != 6 or len(arguments) % 2:
+    raise SystemExit("expected three source/installed document pairs")
+
+for source_name, installed_name in zip(arguments[::2], arguments[1::2]):
+    source = Path(source_name)
+    installed = Path(installed_name)
+    if not source.is_file():
+        raise SystemExit(f"missing build-input document: {source}")
+    if not installed.is_file():
+        raise SystemExit(f"missing installed document: {installed}")
+    try:
+        source_bytes = source.read_bytes()
+        installed_bytes = installed.read_bytes()
+    except OSError as exc:
+        raise SystemExit(f"cannot read package document pair {source} / {installed}: {exc}") from exc
+    source_hash = hashlib.sha256(source_bytes).hexdigest()
+    installed_hash = hashlib.sha256(installed_bytes).hexdigest()
+    if source_hash != installed_hash:
+        raise SystemExit(
+            f"installed package document differs from build input: {installed} "
+            f"(source sha256={source_hash}, installed sha256={installed_hash})"
+        )
+    print(f"[package-lifecycle] exact document match: {installed}")
+PY
 }
 
 cleanup() {
