@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import email
+import json
 import os
 import sqlite3
 import subprocess
@@ -157,6 +158,10 @@ def verify_wheel_runtime(path: Path) -> None:
             "legacy-api-token-value-0123456789abcdef",
             encoding="utf-8",
         )
+        (legacy_token.parent / "api_token.revoked").write_text(
+            json.dumps({"version": 1, "revoked": [{"sha256": "c", "reason": "legacy"}]}),
+            encoding="utf-8",
+        )
         legacy_state = site_packages / "data" / "brain_state.json"
         legacy_state.parent.mkdir(parents=True, exist_ok=True)
         legacy_state.write_text(
@@ -182,6 +187,7 @@ def verify_wheel_runtime(path: Path) -> None:
         # a tiny import stub so this distribution-only job need not install runtime deps.
         (site_packages / "requests.py").write_text("", encoding="utf-8")
         smoke = f"""
+import json
 import sqlite3
 from importlib.metadata import version
 from pathlib import Path
@@ -200,6 +206,7 @@ assert (MODULES_DIR / "coding" / "module.py").is_file()
 assert DATA_DIR.is_dir()
 assert "legacy-host" in (CONFIG_DIR / "settings.toml").read_text()
 assert (RUNTIME_ROOT / "api_token").read_text() == "legacy-api-token-value-0123456789abcdef"
+assert json.loads((RUNTIME_ROOT / "api_token.revoked").read_text())["revoked"][0]["sha256"] == "c"
 assert (MODULES_DIR / "coding" / "weights" / "active" / "legacy.bin").read_bytes() == b"legacy-module-weight"
 assert BrainVersionManager().get_state().total_queries_handled == 41
 assert (MEMORY_DIR / "vault.json").is_file()

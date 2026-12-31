@@ -542,7 +542,7 @@ def _perform_migration(
             "site-packages-data",
             legacy_root / "data",
             data_dir,
-            ("memory", "api_token"),
+            ("memory", "api_token", "api_token.revoked"),
         ),
         ("site-packages-config", legacy_root / "config", config_dir, ()),
         ("site-packages-modules", legacy_root / "modules", modules_dir, ()),
@@ -592,21 +592,50 @@ def _perform_migration(
         )
 
     if token_file is not None:
-        legacy_token = legacy_root / "data" / "api_token"
-        token_label = "site-packages-token"
-        if (
-            not legacy_token.exists()
-            and not legacy_token.is_symlink()
-            and (cwd / "data" / "api_token").exists()
-        ):
-            legacy_token = cwd / "data" / "api_token"
-            token_label = "working-directory-token"
+        package_data = legacy_root / "data"
+        cwd_data = cwd / "data"
+        package_token = package_data / "api_token"
+        cwd_token = cwd_data / "api_token"
+        package_ledger = package_data / "api_token.revoked"
+        cwd_ledger = cwd_data / "api_token.revoked"
+
+        def candidate_exists(path: Path) -> bool:
+            return path.exists() or path.is_symlink()
+
+        legacy_token = (
+            package_token
+            if candidate_exists(package_token) or not candidate_exists(cwd_token)
+            else cwd_token
+        )
+        token_label = (
+            "site-packages-token"
+            if legacy_token == package_token
+            else "working-directory-token"
+        )
+        legacy_ledger = (
+            package_ledger
+            if candidate_exists(package_ledger) or not candidate_exists(cwd_ledger)
+            else cwd_ledger
+        )
+        ledger_label = (
+            "site-packages-token-ledger"
+            if legacy_ledger == package_ledger
+            else "working-directory-token-ledger"
+        )
         results.append(
             _copy_single_file(
                 legacy_token,
                 Path(token_file),
                 conflict_root,
                 token_label,
+            )
+        )
+        results.append(
+            _copy_single_file(
+                legacy_ledger,
+                Path(str(token_file) + ".revoked"),
+                conflict_root,
+                ledger_label,
             )
         )
 
@@ -665,6 +694,7 @@ def migrate_legacy_install_state(
       * <site-packages>/data     -> per-user data (except legacy memory/token)
       * <site-packages>/data/memory -> per-user .data/memory
       * <site-packages>/data/api_token -> per-user api_token file
+      * <site-packages>/data/api_token.revoked -> per-user token exposure ledger
       * <site-packages>/.data   -> per-user .data
       * the current working directory's known OCBrain .data/data-memory roots,
         but only when a known OCBrain state marker is present.

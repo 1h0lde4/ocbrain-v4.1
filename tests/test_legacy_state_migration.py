@@ -73,6 +73,11 @@ def test_legacy_site_packages_state_migrates_before_new_runtime_uses_it(tmp_path
     token.parent.mkdir(parents=True, exist_ok=True)
     token.write_text("legacy-api-token-value-0123456789abcdef", encoding="utf-8")
     token.chmod(0o600)
+    ledger = token.with_name("api_token.revoked")
+    ledger.write_text(
+        json.dumps({"version": 1, "revoked": [{"sha256": "a" * 64, "at": "2026-01-01T00:00:00Z", "reason": "legacy"}]}),
+        encoding="utf-8",
+    )
 
     # Keep the old writer open so the committed WAL contents must be captured by
     # SQLite's backup API rather than copying only the main database file.
@@ -98,12 +103,16 @@ def test_legacy_site_packages_state_migrates_before_new_runtime_uses_it(tmp_path
     assert vault[0]["id"] == "legacy-entry"
     assert rows == [("committed-from-wal",)]
     assert (runtime / "api_token").read_text(encoding="utf-8") == "legacy-api-token-value-0123456789abcdef"
+    migrated_ledger = json.loads((runtime / "api_token.revoked").read_text(encoding="utf-8"))
+    assert migrated_ledger["revoked"][0]["sha256"] == "a" * 64
     assert not (runtime / "data" / "api_token").exists()
+    assert not (runtime / "data" / "api_token.revoked").exists()
 
     # The old install tree and its source files remain in place as recovery data.
     assert legacy_config.is_file()
     assert (legacy / "data" / "memory" / "vault.json").is_file()
     assert (legacy / "data" / "api_token").is_file()
+    assert (legacy / "data" / "api_token.revoked").is_file()
     assert old_stream.is_file()
     assert not (runtime / "data" / "memory" / "vault.json").exists()
     receipt = runtime / ".ocbrain-migrations" / f"{MIGRATION_ID}.json"
@@ -240,6 +249,8 @@ def test_legacy_api_token_is_migrated_from_previous_working_directory(tmp_path, 
     token = old_cwd / "data" / "api_token"
     token.parent.mkdir(parents=True)
     token.write_text("legacy-cwd-api-token-value-0123456789abcdef", encoding="utf-8")
+    ledger = token.with_name("api_token.revoked")
+    ledger.write_text('{"version":1,"revoked":[{"sha256":"b"}]}', encoding="utf-8")
     monkeypatch.chdir(old_cwd)
 
     manifest = _migrate(legacy, runtime)
@@ -247,5 +258,7 @@ def test_legacy_api_token_is_migrated_from_previous_working_directory(tmp_path, 
     assert (runtime / "api_token").read_text(encoding="utf-8") == (
         "legacy-cwd-api-token-value-0123456789abcdef"
     )
+    assert json.loads((runtime / "api_token.revoked").read_text(encoding="utf-8"))["revoked"][0]["sha256"] == "b"
     assert token.is_file()
+    assert ledger.is_file()
     assert manifest["status"] == "complete"
