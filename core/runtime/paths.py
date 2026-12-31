@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+from core.runtime.legacy_migration import migrate_legacy_install_state
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 RESOURCE_ROOT = Path(getattr(sys, "_MEIPASS", PROJECT_ROOT)).resolve()
@@ -146,10 +148,25 @@ def _sync_module_sources() -> None:
 
 
 def prepare_runtime_layout() -> None:
-    """Create writable roots and seed packaged defaults/source without deleting user state."""
+    """Migrate legacy state, then seed packaged defaults/source without deleting user data."""
     if IS_SOURCE_CHECKOUT:
         return
     RUNTIME_ROOT.mkdir(parents=True, exist_ok=True)
+
+    # This must run before config defaults, module sources, StateStore,
+    # BrainVersionManager, or EventStream initialize their new locations.
+    migrate_legacy_install_state(
+        legacy_root=PROJECT_ROOT,
+        runtime_root=RUNTIME_ROOT,
+        config_dir=CONFIG_DIR,
+        modules_dir=MODULES_DIR,
+        data_dir=DATA_DIR,
+        state_dir=STATE_DIR,
+        memory_dir=MEMORY_DIR,
+        enabled=not IS_FROZEN,
+        token_file=RUNTIME_ROOT / "api_token",
+    )
+
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     _copy_default_config()
     _sync_module_sources()

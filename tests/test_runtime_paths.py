@@ -289,3 +289,38 @@ def test_user_data_root_uses_absolute_xdg_data_home(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg-data"))
     expected = (tmp_path / "xdg-data") / "ocbrain"
     assert paths._user_data_root(platform="linux") == expected
+
+
+def test_prepare_runtime_layout_migrates_before_defaults_and_module_sync(tmp_path, monkeypatch):
+    events = []
+    runtime_root = tmp_path / "user-data"
+    legacy_root = tmp_path / "site-packages"
+    data_dir = runtime_root / "data"
+
+    monkeypatch.setattr(paths, "IS_SOURCE_CHECKOUT", False)
+    monkeypatch.setattr(paths, "IS_FROZEN", False)
+    monkeypatch.setattr(paths, "PROJECT_ROOT", legacy_root)
+    monkeypatch.setattr(paths, "RUNTIME_ROOT", runtime_root)
+    monkeypatch.setattr(paths, "CONFIG_DIR", runtime_root / "config")
+    monkeypatch.setattr(paths, "MODULES_DIR", runtime_root / "modules")
+    monkeypatch.setattr(paths, "DATA_DIR", data_dir)
+    monkeypatch.setattr(paths, "STATE_DIR", runtime_root / ".data")
+    monkeypatch.setattr(paths, "MEMORY_DIR", runtime_root / ".data" / "memory")
+
+    def migrate(**kwargs):
+        events.append("migration")
+        assert kwargs["legacy_root"] == legacy_root
+        assert kwargs["runtime_root"] == runtime_root
+        assert kwargs["enabled"] is True
+        assert kwargs["token_file"] == runtime_root / "api_token"
+        assert runtime_root.is_dir()
+        assert not data_dir.exists()
+
+    monkeypatch.setattr(paths, "migrate_legacy_install_state", migrate)
+    monkeypatch.setattr(paths, "_copy_default_config", lambda: events.append("config"))
+    monkeypatch.setattr(paths, "_sync_module_sources", lambda: events.append("modules"))
+
+    paths.prepare_runtime_layout()
+
+    assert events == ["migration", "config", "modules"]
+    assert data_dir.is_dir()

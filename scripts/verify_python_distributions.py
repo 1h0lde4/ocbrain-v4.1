@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import email
 import os
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -70,6 +71,7 @@ def verify_wheel(path: Path) -> None:
                 fail(f"{path.name} omits main.py, required by the ocbrain-start console entry point")
             required_runtime_files = {
                 "core/runtime/paths.py",
+                "core/runtime/legacy_migration.py",
                 "core/defaults/config/models.toml",
                 "core/defaults/config/settings.toml",
                 "core/defaults/config/settings.yaml",
@@ -141,13 +143,49 @@ def verify_wheel_runtime(path: Path) -> None:
                 fail(f"{path.name} wheel metadata has no Version")
             archive.extractall(site_packages)
 
+        # Seed representative state from an older wheel before importing the package.
+        # Startup must migrate these files from site-packages before creating new defaults.
+        legacy_config = site_packages / "config" / "settings.toml"
+        legacy_config.parent.mkdir(parents=True, exist_ok=True)
+        legacy_config.write_text(
+            "[global]\\nollama_host = 'http://legacy-host:11434'\\n",
+            encoding="utf-8",
+        )
+        legacy_token = site_packages / "data" / "api_token"
+        legacy_token.parent.mkdir(parents=True, exist_ok=True)
+        legacy_token.write_text(
+            "legacy-api-token-value-0123456789abcdef",
+            encoding="utf-8",
+        )
+        legacy_state = site_packages / "data" / "brain_state.json"
+        legacy_state.parent.mkdir(parents=True, exist_ok=True)
+        legacy_state.write_text(
+            '{"schema_version":2,"total_queries_handled":41}',
+            encoding="utf-8",
+        )
+        legacy_vault = site_packages / "data" / "memory" / "vault.json"
+        legacy_vault.parent.mkdir(parents=True, exist_ok=True)
+        legacy_vault.write_text('[{"id":"legacy-memory"}]', encoding="utf-8")
+        legacy_weight = (
+            site_packages / "modules" / "coding" / "weights" / "active" / "legacy.bin"
+        )
+        legacy_weight.parent.mkdir(parents=True, exist_ok=True)
+        legacy_weight.write_bytes(b"legacy-module-weight")
+        legacy_event_store = site_packages / ".data" / "events" / "stream.db"
+        legacy_event_store.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(legacy_event_store) as connection:
+            connection.execute("CREATE TABLE legacy_event (value TEXT)")
+            connection.execute("INSERT INTO legacy_event(value) VALUES ('preserved')")
+            connection.commit()
+
         # The updater's requests dependency is not needed by current_version(); provide
         # a tiny import stub so this distribution-only job need not install runtime deps.
         (site_packages / "requests.py").write_text("", encoding="utf-8")
         smoke = f"""
+import sqlite3
 from importlib.metadata import version
 from pathlib import Path
-from core.runtime.paths import CONFIG_DIR, DATA_DIR, MODULES_DIR, PROJECT_ROOT, RUNTIME_ROOT, IS_SOURCE_CHECKOUT
+from core.runtime.paths import CONFIG_DIR, DATA_DIR, MEMORY_DIR, MODULES_DIR, PROJECT_ROOT, RUNTIME_ROOT, STATE_DIR, IS_SOURCE_CHECKOUT
 from core.brain_version import BrainVersionManager
 from interface.updater import current_version
 
@@ -160,13 +198,22 @@ for name in ("models.toml", "settings.toml", "settings.yaml", "sources.toml", "u
     assert (CONFIG_DIR / name).is_file(), name
 assert (MODULES_DIR / "coding" / "module.py").is_file()
 assert DATA_DIR.is_dir()
-print("wheel runtime smoke test passed")
+assert "legacy-host" in (CONFIG_DIR / "settings.toml").read_text()
+assert (RUNTIME_ROOT / "api_token").read_text() == "legacy-api-token-value-0123456789abcdef"
+assert (MODULES_DIR / "coding" / "weights" / "active" / "legacy.bin").read_bytes() == b"legacy-module-weight"
+assert BrainVersionManager().get_state().total_queries_handled == 41
+assert (MEMORY_DIR / "vault.json").is_file()
+with sqlite3.connect(STATE_DIR / "events" / "stream.db") as connection:
+    assert connection.execute("SELECT value FROM legacy_event").fetchone() == ("preserved",)
+assert (RUNTIME_ROOT / ".ocbrain-migrations" / "legacy-wheel-state-v1.json").is_file()
+print("wheel runtime and legacy-state migration smoke test passed")
 """
         env = os.environ.copy()
         env["PYTHONPATH"] = str(site_packages)
         env["XDG_DATA_HOME"] = str(root / "xdg-data")
         env["LOCALAPPDATA"] = str(root / "local-app-data")
         env["HOME"] = str(root / "home")
+        env.pop("OCBRAIN_STATE_DIR", None)
         result = subprocess.run(
             [sys.executable, "-c", smoke],
             cwd=root,
