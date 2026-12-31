@@ -2,6 +2,25 @@ name: Release Build
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/release.yml"
+      - ".github/workflows/release-publish.yml"
+      - "core/**"
+      - "interface/**"
+      - "install/**"
+      - "modules/**"
+      - "config/**"
+      - "main.py"
+      - "requirements.txt"
+      - "pyproject.toml"
+      - "version.txt"
+      - "scripts/complete_license_inventory.py"
+      - "scripts/verify_release_assets.py"
+      - "tests/test_install_build.py"
+      - "tests/test_scripts.py"
+      - "README.md"
 
 permissions:
   contents: read
@@ -10,7 +29,7 @@ jobs:
   build-linux:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout exact dispatch commit
+      - name: Checkout exact event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -109,7 +128,7 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - name: Checkout exact dispatch commit
+      - name: Checkout exact event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -226,7 +245,7 @@ jobs:
     env:
       OCBRAIN_MACOS_ARCH: ${{ matrix.architecture }}
     steps:
-      - name: Checkout exact dispatch commit
+      - name: Checkout exact event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -340,7 +359,7 @@ jobs:
     needs: [build-macos]
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout exact dispatch commit
+      - name: Checkout exact event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}

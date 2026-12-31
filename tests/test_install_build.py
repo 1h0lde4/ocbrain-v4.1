@@ -1092,6 +1092,8 @@ def test_release_build_and_publisher_have_separate_trust_boundaries():
 
     assert "name: Release Build" in build
     assert "workflow_dispatch:" in build
+    assert "pull_request:" in build
+    assert 'paths:' in build
     assert "contents: read" in build
     assert "contents: write" not in build
     assert "Create Release and Upload Assets" not in build
