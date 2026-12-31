@@ -20,6 +20,7 @@ on:
       - "scripts/verify_release_assets.py"
       - "scripts/verify_linux_package_lifecycle.py"
       - "scripts/build_and_verify_arch_package.sh"
+      - "scripts/verify_windows_installer_lifecycle.ps1"
       - "tests/test_install_build.py"
       - "tests/test_scripts.py"
       - "README.md"
@@ -221,6 +222,9 @@ jobs:
           cd dist || exit /b 1
           "C:\Program Files (x86)\NSIS\makensis.exe" ocbrain_installer.nsi
         shell: cmd
+      - name: Verify Windows installer install, in-place update, and uninstall
+        shell: pwsh
+        run: ./scripts/verify_windows_installer_lifecycle.ps1
 
       - name: Rename binary for release
         run: |

@@ -482,6 +482,15 @@ def test_rpm_spec_declares_and_installs_its_binary_and_legal_sources(build_tree)
     assert parts[7:] == ["-", "9.8.7-1"]
 
 
+def test_windows_installer_lifecycle_verifier_is_wired():
+    root = BUILDER_PATH.parents[1]
+    script = (root / "scripts" / "verify_windows_installer_lifecycle.ps1").read_text(encoding="utf-8")
+    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "Start-Process" in script and "uninstall.exe" in script
+    assert "LOCALAPPDATA" in script and ".f08-package-lifecycle-sentinel" in script
+    assert "verify_windows_installer_lifecycle.ps1" in workflow
+
+
 def test_linux_native_package_lifecycle_verifiers_cover_install_upgrade_and_removal():
     root = BUILDER_PATH.parents[1]
     deb_rpm = (root / "scripts" / "verify_linux_package_lifecycle.py").read_text(encoding="utf-8")
