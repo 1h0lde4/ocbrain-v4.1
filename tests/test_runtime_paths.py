@@ -111,7 +111,9 @@ def test_frozen_legacy_wheel_root_rejects_relative_and_unmarked_paths(monkeypatc
     monkeypatch.setenv('OCBRAIN_LEGACY_ROOT', 'relative/site-packages/ocbrain')
     with pytest.raises(ValueError, match='must be an absolute path'):
         paths._legacy_wheel_root()
-    monkeypatch.setenv('OCBRAIN_LEGACY_ROOT', str(tmp_path / 'not-ocbrain'))
+    unmarked_root = tmp_path / 'not-ocbrain'
+    unmarked_root.mkdir()
+    monkeypatch.setenv('OCBRAIN_LEGACY_ROOT', str(unmarked_root))
     with pytest.raises(ValueError, match='must point to an OCBrain wheel package root'):
         paths._legacy_wheel_root()
 

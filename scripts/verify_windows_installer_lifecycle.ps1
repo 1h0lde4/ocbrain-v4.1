@@ -18,8 +18,22 @@ Set-Content -LiteralPath $marker -Value 'preserve this user state' -NoNewline
 
 $desktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'OCBrain.lnk'
 if (Test-Path -LiteralPath $desktopShortcut) { throw 'Refusing to overwrite a pre-existing OCBrain desktop shortcut' }
-$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-$previousStartup = Get-ItemPropertyValue -Path $runKey -Name 'OCBrain' -ErrorAction SilentlyContinue
+$runKey = 'Software\Microsoft\Windows\CurrentVersion\Run'
+function Get-OcBrainStartupValue {
+    $registryKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($runKey, $false)
+    if ($null -eq $registryKey) { return $null }
+    try {
+        return $registryKey.GetValue(
+            'OCBrain',
+            $null,
+            [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames
+        )
+    }
+    finally {
+        $registryKey.Dispose()
+    }
+}
+$previousStartup = Get-OcBrainStartupValue
 if ($null -ne $previousStartup) { throw 'Refusing to overwrite a pre-existing OCBrain startup value' }
 
 $upgradeNsiPath = Join-Path $dist 'ocbrain_installer_upgrade.nsi'
@@ -38,7 +52,7 @@ try {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Installer omitted $path" }
     }
     if (-not (Test-Path -LiteralPath $desktopShortcut -PathType Leaf)) { throw 'Desktop shortcut was not created' }
-    $startup = Get-ItemPropertyValue -Path $runKey -Name 'OCBrain' -ErrorAction SilentlyContinue
+    $startup = Get-OcBrainStartupValue
     if ($startup -ne (Join-Path $installDir 'ocbrain-start.exe')) { throw 'Startup registry value does not match installed service executable' }
 
     # Compile a second installer with a higher version to test a real in-place upgrade.
@@ -78,7 +92,7 @@ try {
     if ($process.ExitCode -ne 0) { throw "NSIS uninstaller failed with exit code $($process.ExitCode)" }
     if (Test-Path -LiteralPath $installDir) { throw 'Uninstaller left the application installation directory behind' }
     if (Test-Path -LiteralPath $desktopShortcut) { throw 'Uninstaller left the desktop shortcut behind' }
-    $startup = Get-ItemPropertyValue -Path $runKey -Name 'OCBrain' -ErrorAction SilentlyContinue
+    $startup = Get-OcBrainStartupValue
     if ($null -ne $startup) { throw 'Uninstaller left the startup registry value behind' }
     if ((Get-Content -LiteralPath $marker -Raw) -ne 'preserve this user state') { throw 'Uninstaller removed or modified persistent user data' }
     Write-Host '[package-lifecycle] Windows install -> higher-version upgrade -> uninstall PASS'

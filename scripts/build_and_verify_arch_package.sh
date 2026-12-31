@@ -25,8 +25,16 @@ if ! grep -q "file:///workspace/sources/ocbrain-linux-amd64" "$ARCH_ROOT/release
   echo "::error::Arch test recipe source substitution failed"
   exit 1
 fi
-docker run --rm --platform linux/amd64 --entrypoint /usr/bin/bash -e OCBRAIN_VERSION="$VERSION" -v "$ARCH_ROOT:/workspace" archlinux:base-devel -s <<'ARCH'
+# Keep Docker options before the image reference and enable bash tracing so any
+# container-side failure is attributable to its exact command in the Actions log.
+docker run --rm --platform linux/amd64 \
+  --env "OCBRAIN_VERSION=$VERSION" \
+  --volume "$ARCH_ROOT:/workspace" \
+  --entrypoint /usr/bin/bash \
+  archlinux:base-devel -se -x <<'ARCH'
 set -euo pipefail
+trap 'status=$?; echo "::error::Arch package lifecycle failed at: ${BASH_COMMAND} (exit ${status})"; exit "$status"' ERR
+echo "[package-lifecycle] Arch container started"
 pacman -Syu --noconfirm
 id builder >/dev/null 2>&1 || useradd -m builder
 chown -R builder:builder /workspace

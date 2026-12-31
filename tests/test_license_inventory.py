@@ -117,6 +117,24 @@ def test_tokenizers_0222_uses_its_exact_pinned_upstream_license(tmp_path):
     assert source["sourceCommit"] == "f383101a26663708484cac0727792aad74f78234"
 
 
+def test_pyobjc_core_131_uses_pinned_upstream_license_text(tmp_path):
+    report = _write_report(tmp_path, _record("13.1", "MIT", "pyobjc-core"))
+
+    completed, fallbacks, changed = inventory.complete_report(report, search_paths=[])
+
+    result = json.loads(report.read_text(encoding="utf-8"))[0]
+    source = result["LicenseTextSources"][0]
+    assert completed == ["pyobjc-core 13.1"]
+    assert fallbacks == []
+    assert changed is True
+    assert result["License"] == "MIT"
+    assert result["LicenseTexts"][0].startswith("(This is the MIT license")
+    assert source["path"] == "licenses/third-party/pyobjc-core-13.1-LICENSE"
+    assert source["gitBlobSha1"] == "bc7b17ba4d0a4a8fd5afac8a6c11a2342c57c392"
+    assert source["source"] == "https://github.com/ronaldoussoren/pyobjc/blob/902694ce2c3409f166a8377b024fd9c1947097f0/pyobjc-core/License.txt"
+    assert source["sourceCommit"] == "902694ce2c3409f166a8377b024fd9c1947097f0"
+
+
 def test_distribution_version_comparison_uses_pep440_normalization(monkeypatch):
     class FakeDistribution:
         version = "0.8.1.post1"

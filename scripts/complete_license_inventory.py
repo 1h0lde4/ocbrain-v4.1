@@ -69,6 +69,16 @@ VERIFIED_LICENSE_OVERRIDES = {
         "source_commit": "f383101a26663708484cac0727792aad74f78234",
         "git_blob_sha1": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
     },
+    # PyPI metadata declares MIT for pyobjc-core 13.1, but its published files
+    # have no provenance attestation. This pins the upstream project's license
+    # text only; it does not establish that the PyPI artifact was built from this commit.
+    ("pyobjc-core", "13.1"): {
+        "license": "MIT",
+        "path": "licenses/third-party/pyobjc-core-13.1-LICENSE",
+        "source_url": "https://github.com/ronaldoussoren/pyobjc/blob/902694ce2c3409f166a8377b024fd9c1947097f0/pyobjc-core/License.txt",
+        "source_commit": "902694ce2c3409f166a8377b024fd9c1947097f0",
+        "git_blob_sha1": "bc7b17ba4d0a4a8fd5afac8a6c11a2342c57c392",
+    },
 }
 LICENSE_NAME_RE = re.compile(
     r"^(?:LICEN[CS]E|COPYING|COPYRIGHT|UNLICENSE)(?:[._-].*)?$",
