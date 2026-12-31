@@ -535,7 +535,7 @@ def test_tray_helpers_import_without_a_gui_display():
 def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
     root = BUILDER_PATH.parents[1]
     workflow = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
-    release_job = workflow.split("  release:", 1)[1]
+    release_job = workflow.split("  publish-release:", 1)[1]
 
     assert "Verify required release assets" in release_job
     assert "check_release_group()" in release_job
@@ -861,6 +861,8 @@ def test_release_build_and_publisher_have_separate_trust_boundaries():
     assert "  release:" not in build
 
     assert 'workflows: ["Release Build"]' in publisher
+    assert "workflow_id == 272537042" in publisher
+    assert "EXPECTED_WORKFLOW_ID: '272537042'" in publisher
     assert "types: [completed]" in publisher
     assert "branches: [main]" in publisher
     assert "github.event.workflow_run.event == 'workflow_dispatch'" in publisher
@@ -878,7 +880,7 @@ def test_release_publisher_uses_canonical_version_file():
     build = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     publisher = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
 
-    assert "version:" not in build
+    assert "inputs:" not in build
     assert "github.event.inputs.version" not in build
     assert "github.event.inputs.version" not in publisher
     assert "version.txt" in publisher
@@ -900,7 +902,7 @@ def test_release_version_is_read_from_checked_out_source_not_dispatch_input():
 
 def test_all_release_build_jobs_checkout_the_dispatch_commit():
     root = BUILDER_PATH.parents[1]
-    workflow = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
+    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     lines = workflow.splitlines()
 
     for job_name in ("build-linux", "build-windows", "build-macos", "build-android"):
