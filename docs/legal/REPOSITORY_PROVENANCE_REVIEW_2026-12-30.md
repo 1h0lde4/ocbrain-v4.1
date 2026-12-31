@@ -244,3 +244,21 @@ The executable pip-licenses smoke step passed on the preceding CI run [527817463
 These CI checks still do not build or inspect a real native Debian package, do not run the full release workflow, and do not prove completeness of the Python inventory for native/non-Python components or third-party NOTICE files.
 
 **Updated disposition:** OPEN. The CLI invocation is now exercised in PR CI, but native package validation, third-party NOTICE completeness, non-Python/native payload provenance, and release controls/signature policy remain unresolved.
+
+## 11. Current structural and signature snapshot — 31 December 2026
+
+**Snapshot commit:** `5be55cc4ef21b5de8e0cd9c43153a2b19ba7426b`  
+**Compared base commit:** `82530971680b66d2d7387c264de2dae5c797d056`
+
+A fresh recursive Git tree query at the snapshot returned **717 tree entries, including 632 blobs**; the result was not truncated.
+
+- The only tracked license/notice-named files are root `LICENSE` and root `NOTICE`.
+- No `vendor/`, `third_party/`, `third-party/`, `vendored/`, or `external/` subtree was present.
+- No symlink entries or Git submodule entries were present.
+- Tracked binary/data candidates still include `data/context.sqlite` (32,768 bytes); Chroma SQLite files under `modules/empty_test`, `modules/mock`, and `modules/system_ctrl`; HNSW `.bin` files and `index_metadata.pickle` under `modules/mock/knowledge.db`; and the 21,632-byte study-evidence ZIP under `docs/studies/evidence/`. The five evaluation JSON files remain `data/evals/{coding,knowledge,system_ctrl,web_search}.json` and `evals/dataset.json`.
+- For each of the listed SQLite/HNSW/pickle/ZIP candidates, the Git blob SHA at this PR snapshot was compared with the corresponding path at the base commit; every compared path had the same blob SHA. These files were not added or modified by PR #163. This is a content-identity comparison between Git revisions, not an inspection or rights clearance of the opaque file contents.
+- The existing packaging source audit was rechecked: `stage_pyinstaller_modules()` stages only Python source files and excludes `knowledge.db`, `weights`, and `__pycache__`; the PyInstaller data inputs are configuration, web UI resources, staged module sources, and `version.txt`. This source-level exclusion does not remove opaque databases from the public Git repository itself.
+
+The paginated GitHub PR-commits endpoint returned **247 commit records** for PR #163 at this snapshot. GitHub reported `verification.verified=false` and `verification.reason=unsigned` for all 247. The API author and committer logins were `1h0lde4` across the returned records. These are API metadata observations only; they do not independently establish human authorship, the origin of every line, or rights to AI-assisted output. They do establish that the PR commits do not currently have GitHub-verified signatures. The project’s stated preference for signed release tags and appropriate access controls therefore remains unfulfilled at this PR snapshot; no history rewrite, signing operation, merge, tag creation, or release publication was performed.
+
+**Updated disposition:** PARTIAL / OPEN. The root Apache-2.0 license and attribution notice are present, package metadata declares Apache-2.0, and the Python distribution verifier checks license documents in the wheel/sdist. This evidence does not complete a source-code similarity audit, identify the creator/license of the externally hosted README image, inspect the tracked database/archive contents, identify exact model snapshots/digests, establish all contributor/AI-output rights, complete third-party NOTICE collection, or validate actual native packages and their complete non-Python SBOMs. The owner’s independent-implementation statement remains a declarant statement, not an independently authenticated forensic conclusion.
