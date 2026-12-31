@@ -63,6 +63,10 @@ logging.basicConfig(
 )
 log = logging.getLogger("ocbrain")
 
+# Imported only after persistent-data migrations succeed. Shutdown helpers and
+# cli_start() use this module-level reference after main() returns.
+state_store = None
+
 
 async def check_ollama() -> bool:
     import httpx
@@ -110,6 +114,7 @@ async def prewarm_models(modules: dict):
 
 
 async def main():
+    global state_store
     print("=" * 55)
     
     # Step 0: Persistent-data schema migrations.
@@ -125,7 +130,8 @@ async def main():
         sys.exit(1)
 
     # Step 1: Start state services only after schema compatibility is established.
-    from core.runtime.state import state_store
+    from core.runtime.state import state_store as _runtime_state_store
+    state_store = _runtime_state_store
     await state_store.start()
 
     # Step 2: Config + version
@@ -541,6 +547,8 @@ async def _shutdown_abandoned_watchdogs(workflow_runtime, *, wait_s: float = ABA
     try:
         from core.config import config as _cfg
         _cfg.flush()
+        if state_store is None:
+            raise RuntimeError("StateStore was not initialized before shutdown")
         await asyncio.wait_for(state_store.stop(), timeout=wait_s)
     except Exception:
         log.exception("Flush before forced termination failed")
@@ -563,7 +571,8 @@ def cli_start() -> None:
     finally:
         from core.config import config as _cfg
         _cfg.flush()
-        asyncio.run(state_store.stop())
+        if state_store is not None:
+            asyncio.run(state_store.stop())
 
 
 if __name__ == "__main__":
