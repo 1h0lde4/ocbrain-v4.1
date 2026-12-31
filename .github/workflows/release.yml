@@ -21,6 +21,7 @@ on:
       - "scripts/verify_linux_package_lifecycle.py"
       - "scripts/build_and_verify_arch_package.sh"
       - "scripts/verify_windows_installer_lifecycle.ps1"
+      - "scripts/verify_macos_package_lifecycle.sh"
       - "tests/test_install_build.py"
       - "tests/test_scripts.py"
       - "README.md"
@@ -347,6 +348,8 @@ jobs:
 
       - name: Build native macOS package
         run: python install/build.py macos
+      - name: Verify native macOS package install, upgrade, and removal
+        run: bash scripts/verify_macos_package_lifecycle.sh
 
       - name: Name architecture-specific release assets
         shell: bash
