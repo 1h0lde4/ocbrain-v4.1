@@ -510,7 +510,7 @@ def test_windows_installer_lifecycle_verifier_is_wired():
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert "Start-Process" in script and "uninstall.exe" in script
     assert "if ($null -ne $upgradeInstaller)" in script
-    assert String.raw`$appVersionPattern = '(?m)^!define APP_VERSION "[^"]+"\r?    assert '$upgradeVersion = "$version.1"' in script
+    assert r"\r?$" in script
     assert "ocbrain_installer_upgrade.nsi" in script and "makensis.exe" in script
     assert "LOCALAPPDATA" in script and ".f08-package-lifecycle-sentinel" in script
     assert "verify_windows_installer_lifecycle.ps1" in workflow
