@@ -406,10 +406,23 @@ def test_validate_freeze_no_pinned_records(tmp_path):
 
 
 def test_validate_release_directory_valid(tmp_path):
-    for platform in ("linux", "windows", "macos"):
+    for platform in ("linux", "windows"):
         _write_json(tmp_path / f"build-environment-{platform}.sbom.cdx.json", VALID_SBOM)
         (tmp_path / f"build-environment-{platform}.freeze.txt").write_text(VALID_FREEZE, encoding="utf-8")
         _write_json(tmp_path / f"third-party-licenses-{platform}.json", [VALID_LICENSE_RECORD])
+
+    for architecture in ("amd64", "arm64"):
+        _write_json(
+            tmp_path / f"build-environment-macos-{architecture}.sbom.cdx.json",
+            VALID_SBOM,
+        )
+        (tmp_path / f"build-environment-macos-{architecture}.freeze.txt").write_text(
+            VALID_FREEZE, encoding="utf-8"
+        )
+        _write_json(
+            tmp_path / f"third-party-licenses-macos-{architecture}.json",
+            [VALID_LICENSE_RECORD],
+        )
 
     vra.validate_release_directory(tmp_path)  # should not raise
 
@@ -420,10 +433,23 @@ def test_validate_release_directory_missing_sbom(tmp_path):
 
 
 def test_main_release_assets_valid(tmp_path, monkeypatch, capsys):
-    for platform in ("linux", "windows", "macos"):
+    for platform in ("linux", "windows"):
         _write_json(tmp_path / f"build-environment-{platform}.sbom.cdx.json", VALID_SBOM)
         (tmp_path / f"build-environment-{platform}.freeze.txt").write_text(VALID_FREEZE, encoding="utf-8")
         _write_json(tmp_path / f"third-party-licenses-{platform}.json", [VALID_LICENSE_RECORD])
+
+    for architecture in ("amd64", "arm64"):
+        _write_json(
+            tmp_path / f"build-environment-macos-{architecture}.sbom.cdx.json",
+            VALID_SBOM,
+        )
+        (tmp_path / f"build-environment-macos-{architecture}.freeze.txt").write_text(
+            VALID_FREEZE, encoding="utf-8"
+        )
+        _write_json(
+            tmp_path / f"third-party-licenses-macos-{architecture}.json",
+            [VALID_LICENSE_RECORD],
+        )
 
     assert vra.main([str(tmp_path)]) == 0
     assert "OK" in capsys.readouterr().out
