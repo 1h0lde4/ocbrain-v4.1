@@ -1131,7 +1131,7 @@ def test_release_version_is_read_from_checked_out_source_not_dispatch_input():
     build = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     publisher = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
 
-    assert build.count("Checkout exact dispatch commit") == 3
+    assert build.count("Checkout exact dispatch commit") == 4
     assert "github.event.inputs.version" not in build
     assert "github.event.inputs.version" not in publisher
     assert publisher.count("ref: ${{ github.event.workflow_run.head_sha }}") == 2
@@ -1143,7 +1143,7 @@ def test_all_release_build_jobs_checkout_the_dispatch_commit():
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     lines = workflow.splitlines()
 
-    for job_name in ("build-linux", "build-windows", "build-macos"):
+    for job_name in ("build-linux", "build-windows", "build-macos", "build-macos-cask"):
         start = lines.index(f"  {job_name}:")
         end = next(
             (index for index in range(start + 1, len(lines))
@@ -1191,7 +1191,7 @@ def test_release_workflow_generates_and_publishes_platform_audit_reports():
     assert build.count("--gather-license-texts") == 3
     assert build.count("--with-license-files --with-notices --with-notice-files --with-urls --with-authors --without-paths") == 3
 
-    for platform in ("linux", "windows", "macos"):
+    for platform in ("linux", "windows"):
         sbom = f"build-environment-{platform}.sbom.cdx.json"
         freeze = f"build-environment-{platform}.freeze.txt"
         licenses = f"third-party-licenses-{platform}.json"
@@ -1206,13 +1206,26 @@ def test_release_workflow_generates_and_publishes_platform_audit_reports():
         assert freeze in release_assets
         assert licenses in release_assets
 
+    macos_reports = [
+        "build-environment-macos-amd64.sbom.cdx.json",
+        "build-environment-macos-amd64.freeze.txt",
+        "third-party-licenses-macos-amd64.json",
+        "build-environment-macos-arm64.sbom.cdx.json",
+        "build-environment-macos-arm64.freeze.txt",
+        "third-party-licenses-macos-arm64.json",
+    ]
+    for report in macos_reports:
+        assert f"release-dist/{report}" in publish_job
+        assert report in release_assets
+        assert f"dist/{report}" in build
+
     linux = build.split("  build-linux:", 1)[1].split("  build-windows:", 1)[0]
     windows = build.split("  build-windows:", 1)[1].split("  build-macos:", 1)[0]
-    macos = build.split("  build-macos:", 1)[1]
+    macos = build.split("  build-macos:", 1)[1].split("  build-macos-cask:", 1)[0]
     assert linux.index("Generate linux build-environment SBOM and license report") < linux.index("Build RPM Spec & PKGBUILD")
     assert linux.index("Generate linux build-environment SBOM and license report") < linux.index("Build Debian Package")
     assert windows.index("Generate windows build-environment SBOM and license report") < windows.index("Build Windows Installer")
-    assert macos.index("Generate macos build-environment SBOM and license report") < macos.index("Build macOS PKG")
+    assert macos.index("Generate macOS build-environment SBOM and license report") < macos.index("Build native macOS package")
 
 def test_release_tag_is_bound_to_the_exact_main_build_commit():
     root = BUILDER_PATH.parents[1]
