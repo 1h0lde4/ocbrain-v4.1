@@ -1,0 +1,32 @@
+name: tmp-st-verify
+on:
+  push:
+    branches: [tmp/st-verify-dec2026]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install old and new environments
+        run: |
+          for env in old new; do
+            python -m venv /tmp/v-$env
+            /tmp/v-$env/bin/pip install -q -U pip
+            /tmp/v-$env/bin/pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          done
+          /tmp/v-old/bin/pip install -q -r tmpverify/requirements-old.txt
+          /tmp/v-new/bin/pip install -q -r requirements.txt
+      - name: Old version
+        run: /tmp/v-old/bin/python tmpverify/verify.py old /tmp/shared
+      - name: New version
+        run: /tmp/v-new/bin/python tmpverify/verify.py new /tmp/shared
