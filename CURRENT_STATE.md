@@ -1,5 +1,7 @@
 # OCBrain Kernel v1.0 — Current State
 
+**Dec 30, 2026 update (PR #165, takes precedence where it differs):** DEBT-010 and DEBT-012 are **CLOSED** on the owner's instruction, after checking #164. PR #165 closes the remaining gap (test runs wrote into `.data/`) and adds `.data/` to the CI mutation gate. Evidence and accepted limits are in `KNOWN_ISSUES.md`. No independent review.
+
 **Dec 30, 2026 update (PR #164, takes precedence where it differs):** #91 (DEBT-012) is rebuilt on current `main`: root-bound module loading, instance-scoped config paths, and a CI gate that fails if tests change `config/`, `modules/`, `data/` or `workspace/`. Behaviour change: a module whose folder contains a symlink no longer loads. DEBT-010 and DEBT-012 stay OPEN pending closure authorization.
 
 **Dec 28, 2026 update (merge record; takes precedence where it differs):** on the owner's instruction to review, reconcile and merge the open PRs, these reached `main`: #154 (`31906fd`, release action bump), #157 (`2e558e9`, DEBT-025 release notes and date fixes), #158 (`a4673a5`, ADR-KERNEL-10 lease-expiry fix; DEBT-028 unchanged), #146 (`32ea897`, FZ-01 increment 1; FZ-01 stays OPEN) and #102 (DRIFT-10 extension; DEBT-014 stays OPEN pending closure authorization). #149, #151 and #155 were merged into `sandbox-network-isolation/b01-base`, not `main`. Review was by the merging agent (Claude), with no second independent review. #91 (DEBT-012) is not mergeable as it stands: its head commit `68cc469` removes earlier hardening, tests and a CI gate.
