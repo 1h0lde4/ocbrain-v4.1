@@ -688,6 +688,8 @@ def build_homebrew_cask():
         label: hashlib.sha256(package.read_bytes()).hexdigest()
         for label, package in packages.items()
     }
+    amd64_sha256 = hashes["amd64"]
+    arm64_sha256 = hashes["arm64"]
 
     cask = DIST / "ocbrain.rb"
     cask.write_text(f"""cask "ocbrain" do
@@ -698,13 +700,13 @@ def build_homebrew_cask():
 
   on_intel do
     url "https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-macos-amd64.pkg"
-    sha256 "{hashes["amd64"]}"
+    sha256 "{amd64_sha256}"
     pkg "ocbrain-macos-amd64.pkg"
   end
 
   on_arm do
     url "https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-macos-arm64.pkg"
-    sha256 "{hashes["arm64"]}"
+    sha256 "{arm64_sha256}"
     pkg "ocbrain-macos-arm64.pkg"
   end
 

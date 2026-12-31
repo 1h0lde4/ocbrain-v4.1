@@ -362,7 +362,8 @@ def test_macos_pkg_fails_closed_when_pkgbuild_is_missing(build_tree, monkeypatch
 
     with pytest.raises(RuntimeError, match="pkgbuild is required"):
         BUILDER.build_macos_pkg()
-    assert not (dist / "ocbrain-macos.pkg").exists()
+    assert not (dist / "ocbrain-macos-amd64.pkg").exists()
+    assert not (dist / "ocbrain-macos-arm64.pkg").exists()
 
 
 def test_homebrew_cask_selects_both_native_packages_and_hashes(build_tree):
@@ -796,7 +797,6 @@ def test_release_requires_desktop_assets_without_android_deliverables(tmp_path):
             "ocbrain_1.0.0_amd64.deb",
             "ocbrain.spec",
             "ocbrain-1.0.0-setup.exe",
-            "ocbrain-macos.pkg",
             "ocbrain.rb",
             "build-environment-linux.sbom.cdx.json",
             "build-environment-linux.freeze.txt",

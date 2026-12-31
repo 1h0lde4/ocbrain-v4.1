@@ -74,6 +74,12 @@ class BrainVersionManager:
         if BRAIN_STATE_PATH.exists():
             try:
                 data = json.loads(BRAIN_STATE_PATH.read_text())
+                if not isinstance(data, dict):
+                    raise ValueError("brain-state document must be a JSON object")
+                # Files written before schema_version was introduced are treated
+                # as the oldest supported data format, so every required step
+                # runs rather than inheriting the newest dataclass default.
+                data.setdefault("schema_version", 1)
                 return BrainState(**{
                     k: v for k, v in data.items()
                     if k in BrainState.__dataclass_fields__
