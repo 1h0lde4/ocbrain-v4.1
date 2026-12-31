@@ -363,10 +363,17 @@ def _copy_tree(
             backup_parent = _ensure_safe_parent(conflict_root, backup_relative)
             backup = backup_parent / backup_relative.name
             source_hash = _sha256(staged)
-            if backup.exists() and _sha256(backup) != source_hash:
-                backup = backup.with_name(backup.name + ".sha256-" + source_hash[:12])
+            if backup.exists():
+                if backup.is_symlink() or not backup.is_file():
+                    raise LegacyStateMigrationError(
+                        f"migration recovery path is not a regular file: {backup}"
+                    )
+                if _sha256(backup) != source_hash:
+                    backup = backup.with_name(
+                        backup.name + ".sha256-" + source_hash[:12]
+                    )
             if not backup.exists() and not _publish_without_overwrite(staged, backup):
-                if not backup.is_file() or _sha256(backup) != source_hash:
+                if backup.is_symlink() or not backup.is_file() or _sha256(backup) != source_hash:
                     raise LegacyStateMigrationError(
                         f"could not preserve concurrent legacy conflict: {source}"
                     )
