@@ -44,6 +44,23 @@ def test_exact_chroma_hnswlib_release_uses_pinned_upstream_license(tmp_path):
     assert len(source["sha256"]) == 64
 
 
+def test_chroma_hnswlib_073_uses_its_exact_pinned_upstream_license(tmp_path):
+    report = _write_report(tmp_path, _record("0.7.3"))
+
+    completed, fallbacks, changed = inventory.complete_report(report, search_paths=[])
+
+    result = json.loads(report.read_text(encoding="utf-8"))[0]
+    source = result["LicenseTextSources"][0]
+    assert completed == ["chroma-hnswlib 0.7.3"]
+    assert fallbacks == []
+    assert changed is True
+    assert result["License"] == "Apache-2.0"
+    assert len(result["LicenseTexts"]) == 1
+    assert source["path"] == "licenses/third-party/chroma-hnswlib-0.7.3-LICENSE"
+    assert source["gitBlobSha1"] == "8dada3edaf50dbc082c9a125058f25def75e625a"
+    assert source["source"] == "https://github.com/chroma-core/hnswlib/blob/0.7.3/LICENSE"
+    assert source["sourceCommit"] == "d52dd85106c5a1955a7dbd745a76ba2a8259451a"
+
 def test_exact_version_override_updates_unknown_license_even_if_text_already_exists(tmp_path):
     record = _record()
     record["LicenseTexts"] = ["Existing verified text"]

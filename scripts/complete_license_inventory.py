@@ -43,6 +43,13 @@ VERIFIED_LICENSE_OVERRIDES = {
         "source_commit": "1aaa5e12320d0bf39844d4fb4fd9504c272c44e2",
         "git_blob_sha1": "8dada3edaf50dbc082c9a125058f25def75e625a",
     },
+    ("chroma-hnswlib", "0.7.3"): {
+        "license": "Apache-2.0",
+        "path": "licenses/third-party/chroma-hnswlib-0.7.3-LICENSE",
+        "source_url": "https://github.com/chroma-core/hnswlib/blob/0.7.3/LICENSE",
+        "source_commit": "d52dd85106c5a1955a7dbd745a76ba2a8259451a",
+        "git_blob_sha1": "8dada3edaf50dbc082c9a125058f25def75e625a",
+    },
 }
 LICENSE_NAME_RE = re.compile(
     r"^(?:LICEN[CS]E|COPYING|COPYRIGHT|UNLICENSE)(?:[._-].*)?$",

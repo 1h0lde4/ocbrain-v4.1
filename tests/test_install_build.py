@@ -1133,14 +1133,14 @@ def test_release_version_is_read_from_checked_out_source_not_dispatch_input():
     build = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     publisher = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
 
-    assert build.count("Checkout exact dispatch commit") == 4
+    assert build.count("Checkout exact event commit") == 4
     assert "github.event.inputs.version" not in build
     assert "github.event.inputs.version" not in publisher
     assert publisher.count("ref: ${{ github.event.workflow_run.head_sha }}") == 2
     assert r'[[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]' in publisher
     assert 'version="$(sed -e' in publisher
 
-def test_all_release_build_jobs_checkout_the_dispatch_commit():
+def test_all_release_build_jobs_checkout_the_event_commit():
     root = BUILDER_PATH.parents[1]
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     lines = workflow.splitlines()
@@ -1153,7 +1153,7 @@ def test_all_release_build_jobs_checkout_the_dispatch_commit():
             len(lines),
         )
         job_lines = lines[start:end]
-        checkout = job_lines.index("      - name: Checkout exact dispatch commit")
+        checkout = job_lines.index("      - name: Checkout exact event commit")
         next_step = next(
             (index for index in range(checkout + 1, len(job_lines))
              if job_lines[index].startswith("      - name:")),
@@ -1162,6 +1162,15 @@ def test_all_release_build_jobs_checkout_the_dispatch_commit():
         checkout_block = "\n".join(job_lines[checkout:next_step])
         assert "ref: $" + "{{ github.sha }}" in checkout_block
 
+
+
+
+def test_macos_release_disables_hnswlib_native_cpu_flag():
+    root = BUILDER_PATH.parents[1]
+    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    macos_job = workflow.split("  build-macos:", 1)[1].split("\n  build-macos-cask:", 1)[0]
+    install_step = macos_job.split("      - name: Install dependencies\n", 1)[1].split("\n      - name:", 1)[0]
+    assert 'HNSWLIB_NO_NATIVE: "1"' in install_step
 
 def test_release_workflow_uses_least_privilege_token_permissions():
     root = BUILDER_PATH.parents[1]
