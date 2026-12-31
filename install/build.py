@@ -163,7 +163,11 @@ def copy_build_environment_license_report(platform, destination):
     source = require_build_environment_license_report(platform)
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, destination / source.name)
+    target = destination / source.name
+    shutil.copy2(source, target)
+    # pip-licenses may create its JSON output with owner-only permissions.
+    # Bundled license inventory must remain readable by non-root users.
+    os.chmod(target, 0o644)
 
 
 def append_debian_third_party_license_texts(copyright_path, license_report_path):

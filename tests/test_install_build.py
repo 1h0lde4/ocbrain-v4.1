@@ -322,6 +322,8 @@ def test_macos_pkg_stages_license_inventory_and_names_native_architecture(
     _, dist = build_tree
     (dist / "ocbrain").write_bytes(b"fixture-macos-cli")
     (dist / "ocbrain-start").write_bytes(b"fixture-macos-service")
+    # Simulate pip-licenses' restrictive output-file mode.
+    (dist / "third-party-licenses-macos.json").chmod(0o600)
     fake_pkgbuild = dist / "fake-pkgbuild"
     fake_pkgbuild.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
 
@@ -347,6 +349,7 @@ def test_macos_pkg_stages_license_inventory_and_names_native_architecture(
     assert (docs / "NOTICE").is_file()
     inventory = json.loads((docs / "third-party-licenses-macos.json").read_text(encoding="utf-8"))
     assert inventory[0]["Name"] == "dependency-fixture"
+    assert (docs / "third-party-licenses-macos.json").stat().st_mode & 0o777 == 0o644
     assert (dist / f"ocbrain-macos-{suffix}.pkg").is_file()
 
 
