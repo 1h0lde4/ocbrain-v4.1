@@ -257,7 +257,9 @@ jobs:
             ocbrain-linux-amd64
             ocbrain-start-linux-amd64
             *.deb
+            *.rpm
             *.spec
+            *.pkg.tar.zst
             PKGBUILD
             ocbrain-windows-amd64.exe
             ocbrain-start-windows-amd64.exe

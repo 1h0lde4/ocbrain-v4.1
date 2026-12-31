@@ -884,6 +884,14 @@ def test_release_requires_desktop_assets_without_android_deliverables(tmp_path):
     assert missing_arm64_pkg.returncode != 0
     assert "Required release asset missing or empty" in missing_arm64_pkg.stdout
 
+    missing_rpm = run_preflight("missing-rpm", omit=("ocbrain-1.0.0-1.x86_64.rpm",))
+    assert missing_rpm.returncode != 0
+    assert "Required release asset group is empty: RPM package" in missing_rpm.stdout
+
+    missing_arch = run_preflight("missing-arch", omit=("ocbrain-1.0.0-1-x86_64.pkg.tar.zst",))
+    assert missing_arch.returncode != 0
+    assert "Required release asset group is empty: Arch package" in missing_arch.stdout
+
     missing_windows = run_preflight("missing-windows", omit=("ocbrain-windows-amd64.exe",))
     assert missing_windows.returncode != 0
     assert "Required release asset missing or empty" in missing_windows.stdout
@@ -1247,6 +1255,8 @@ def test_release_workflow_uses_least_privilege_token_permissions():
     assert "permissions:\n      contents: read" in validator
     assert "permissions:\n      actions: read\n      contents: write" in publisher_job
     assert "contents: write" not in validator
+    assert "*.rpm" in publisher_job
+    assert "*.pkg.tar.zst" in publisher_job
 
 def test_release_workflow_generates_and_publishes_platform_audit_reports():
     root = BUILDER_PATH.parents[1]
