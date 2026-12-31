@@ -33,6 +33,18 @@ from typing import Iterable
 SENTINELS = {"UNKNOWN", "NOASSERTION"}
 COMMON_LICENSE_FALLBACKS = {"Apache-2.0"}
 
+# NVIDIA documents cuda-toolkit 13.2.2 as a meta-package containing no software;
+# it only installs separately distributed CUDA component packages. Keep this
+# exception exact-version and verify that the installed wheel contains only
+# .dist-info metadata. The CUDA component distributions remain in the SBOM and
+# are independently evaluated for their own license records.
+METADATA_ONLY_DISTRIBUTIONS = {
+    ("cuda-toolkit", "13.2.2"): {
+        "source_url": "https://pypi.org/project/cuda-toolkit/13.2.2/",
+        "description": "NVIDIA PyPI metadata identifies this release as a meta-package that contains no software and installs other packages.",
+    },
+}
+
 VERIFIED_LICENSE_OVERRIDES = {
     # This wheel omits the LICENSE file from its installed RECORD and reports
     # License=UNKNOWN. Keep the exception exact-version and source-pinned.
@@ -217,6 +229,31 @@ def _collect_verified_license_texts(
 
 
 
+def _verify_metadata_only_distribution(
+    dist: importlib.metadata.Distribution,
+    name: str,
+    version: str,
+) -> None:
+    """Require an explicitly classified meta-package to contain only dist-info metadata."""
+    entries = dist.files or []
+    if not entries:
+        raise ValueError(f"{name} {version}: metadata-only package has no verifiable RECORD files")
+    metadata_roots: set[str] = set()
+    has_metadata = False
+    has_record = False
+    for entry in entries:
+        relative = PurePosixPath(str(entry))
+        if relative.is_absolute() or ".." in relative.parts or len(relative.parts) < 2:
+            raise ValueError(f"{name} {version}: unsafe or unexpected distribution file path: {relative}")
+        root = relative.parts[0]
+        if not root.endswith(".dist-info"):
+            raise ValueError(f"{name} {version}: package is not metadata-only; found {relative}")
+        metadata_roots.add(root)
+        has_metadata = has_metadata or relative.name == "METADATA"
+        has_record = has_record or relative.name == "RECORD"
+    if len(metadata_roots) != 1 or not has_metadata or not has_record:
+        raise ValueError(f"{name} {version}: expected one complete .dist-info metadata directory")
+
 def _load_verified_license_override(
     override: dict[str, str],
     package_label: str,
@@ -291,6 +328,7 @@ def complete_report(
     completed: list[str] = []
     allowed_fallbacks: list[str] = []
     unresolved: list[str] = []
+    excluded_metadata_only: set[int] = set()
 
     for index, record in enumerate(records):
         if not isinstance(record, dict):
@@ -300,6 +338,24 @@ def complete_report(
         license_value = record.get("License")
 
         label = f"{name} {version}"
+        metadata_only = METADATA_ONLY_DISTRIBUTIONS.get((normalize_name(name), version))
+        if metadata_only is not None and (
+            not isinstance(license_value, str)
+            or not license_value.strip()
+            or license_value.strip().upper() in SENTINELS
+        ):
+            try:
+                dist = _find_distribution(name, version, search_paths)
+                _verify_metadata_only_distribution(dist, name, version)
+            except (LookupError, ValueError) as exc:
+                unresolved.append(f"{label} [metadata-only declaration]: {exc}")
+                continue
+            excluded_metadata_only.add(index)
+            allowed_fallbacks.append(
+                f"metadata-only package excluded from software license-text inventory: {label}; "
+                f"{metadata_only['source_url']}"
+            )
+            continue
         override = VERIFIED_LICENSE_OVERRIDES.get((normalize_name(name), version))
         override_changed = False
 
@@ -364,7 +420,9 @@ def complete_report(
             "installed distribution files: " + "; ".join(unresolved)
         )
 
-    changed = bool(completed)
+    if excluded_metadata_only:
+        records = [record for index, record in enumerate(records) if index not in excluded_metadata_only]
+    changed = bool(completed) or bool(excluded_metadata_only)
     if changed:
         payload = json.dumps(records, indent=2, ensure_ascii=False) + "\n"
         fd, temp_name = tempfile.mkstemp(
@@ -400,10 +458,13 @@ def main(argv: list[str] | None = None) -> int:
     for label in completed:
         print(f"[licenses] Completed LicenseTexts from verified installed files: {label}")
     for detail in allowed_fallbacks:
-        print(
-            "[licenses] Leaving text unembedded for Debian common-licenses fallback: "
-            f"{detail}"
-        )
+        if detail.startswith("metadata-only package excluded from software license-text inventory:"):
+            print(f"[licenses] {detail}")
+        else:
+            print(
+                "[licenses] Leaving text unembedded for Debian common-licenses fallback: "
+                f"{detail}"
+            )
     if not changed and not allowed_fallbacks:
         print("[licenses] No missing LicenseTexts fields required completion.")
     return 0

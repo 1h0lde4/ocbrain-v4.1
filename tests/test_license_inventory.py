@@ -14,14 +14,52 @@ def _write_report(tmp_path: Path, record: dict) -> Path:
     return report
 
 
-def _record(version: str = "0.7.6", license_value: str = "UNKNOWN") -> dict:
+def _record(version: str = "0.7.6", license_value: str = "UNKNOWN", name: str = "chroma-hnswlib") -> dict:
     return {
-        "Name": "chroma-hnswlib",
+        "Name": name,
         "Version": version,
         "License": license_value,
         "LicenseTexts": [],
     }
 
+
+def test_cuda_toolkit_1322_metadata_only_package_is_not_misclassified_as_software(tmp_path, monkeypatch):
+    class FakeDistribution:
+        version = "13.2.2"
+        metadata = {"Name": "cuda-toolkit"}
+        files = [
+            "cuda_toolkit-13.2.2.dist-info/METADATA",
+            "cuda_toolkit-13.2.2.dist-info/RECORD",
+            "cuda_toolkit-13.2.2.dist-info/WHEEL",
+        ]
+
+    monkeypatch.setattr(inventory, "_find_distribution", lambda *args, **kwargs: FakeDistribution())
+    report = _write_report(tmp_path, _record("13.2.2", name="cuda-toolkit"))
+
+    completed, exclusions, changed = inventory.complete_report(report)
+
+    assert completed == []
+    assert len(exclusions) == 1
+    assert exclusions[0].startswith("metadata-only package excluded from software license-text inventory: cuda-toolkit 13.2.2")
+    assert changed is True
+    assert json.loads(report.read_text(encoding="utf-8")) == []
+
+
+def test_cuda_toolkit_metadata_only_exception_rejects_software_files(tmp_path, monkeypatch):
+    class FakeDistribution:
+        version = "13.2.2"
+        metadata = {"Name": "cuda-toolkit"}
+        files = [
+            "cuda_toolkit-13.2.2.dist-info/METADATA",
+            "cuda_toolkit-13.2.2.dist-info/RECORD",
+            "cuda_toolkit/__init__.py",
+        ]
+
+    monkeypatch.setattr(inventory, "_find_distribution", lambda *args, **kwargs: FakeDistribution())
+    report = _write_report(tmp_path, _record("13.2.2", name="cuda-toolkit"))
+
+    with pytest.raises(ValueError, match="metadata-only declaration"):
+        inventory.complete_report(report)
 
 def test_exact_chroma_hnswlib_release_uses_pinned_upstream_license(tmp_path):
     report = _write_report(tmp_path, _record())
