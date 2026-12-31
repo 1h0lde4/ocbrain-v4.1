@@ -879,3 +879,10 @@ This supersedes section 21 where they differ.
 - **Verification:** hosted CI on `f9f3195`: 3051 passed, 31 skipped, 1 xfailed, 4 XPASS failures, 0 unlisted. Local sandbox and CI tests: 1126 passed, 97 skipped, 4 xfailed, 3 known environmental failures (A9 needs Docker; the two `TestExecutionChecksSteps` cases); `mypy --strict` and the drift check pass. The VM checks were not rerun on the fixed code.
 - **Waiting on the owner:** the TC-01, TC-02 and TC-04 markers; no canary timer; the negative probe covers one host port only (26.5); merging #160.
 - **Next:** B13, once the markers are decided.
+
+## 25. Addendum, 2026-12-31: B30 started
+
+- **Why now:** B30 depends on B04 (merged) and DG-2 (decided, DR-2), not on #160.
+- **Done:** B04-F2 fixed on `sandbox-network-isolation/b30-namespace` (`36e7e63`), draft PR #167 into `b01-base`; hosted CI green. Behaviour change: `NamespaceBackend` sandboxes get a fixed system `PATH` and `request.env`, not the controller's environment.
+- **Left in B30:** B04-F1 (unique addressing across processes), the veth host rule, canary and fail-closed gate (need #160), IPv6, the strict markers, the reconciliation entry (after #160, which adds section 26).
+- **Still waiting on the owner:** the markers and merge of #160; merge of #167.
