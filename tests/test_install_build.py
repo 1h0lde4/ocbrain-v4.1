@@ -149,7 +149,8 @@ def test_debian_package_uses_usr_bin_and_usr_lib_for_managed_files(build_tree, m
     assert "Package: dependency-fixture" in copyright_text
     assert "License identifier(s): MIT" in copyright_text
     assert "MIT verbatim license fixture text.\nSecond line." in copyright_text
-    assert "Third-party notice fixture." not in copyright_text
+    assert "Third-party NOTICE texts reported for dependency-fixture 1.2.3:" in copyright_text
+    assert "Third-party notice fixture." in copyright_text
     inventory = json.loads((docs / license_report.name).read_text(encoding="utf-8"))
     assert inventory[0]["Name"] == "dependency-fixture"
     assert inventory[0]["NoticeText"] == ["Third-party notice fixture."]
@@ -213,7 +214,7 @@ def test_debian_copyright_includes_notice_text_and_record_verified_source(tmp_pa
 
 def test_debian_copyright_rejects_unsafe_notice_source_identity(tmp_path):
     copyright_file = tmp_path / "copyright"
-    copyright_file.write_text("OCBrain project license reference\\n", encoding="utf-8")
+    copyright_file.write_text("OCBrain project license reference\n", encoding="utf-8")
     inventory = tmp_path / "third-party-licenses-linux.json"
     inventory.write_text(
         json.dumps([{
