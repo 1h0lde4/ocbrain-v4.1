@@ -53,7 +53,7 @@ The current register distinguishes verified fixes from partial remediation and p
 - FZ-06 / DEBT-030 execution identity across event, workflow, and capability boundaries remains open.
 - G4 (FTS delete-trigger and migration correctness) is closed on the owner-amended scope as of Dec 3, 2026: PR #124 (merge `dcea09c`) is IMPLEMENTED and VERIFIED on `main` (DEBT-047); see `docs/reports/g4-fts-correctness/G4_CLOSURE_RECORD_DEC2026.md` for the decisions, timings and limits. The isolation requirements INV-01 to INV-22 remain open outside G4. DEBT-042 (`_fts_escape`, PR #116) stays OPEN pending independent verification. No freeze-readiness claim.
 
-Other important open areas include API authentication/authorization (DEBT-025), test/config isolation (DEBT-012), learning-boundary remediation (DEBT-014), Context authority boundaries (including CTX-AUTH-001b), and incomplete sandbox isolation. See the live register rather than relying on this abbreviated list.
+Other important open areas include API authentication/authorization (DEBT-025), learning-boundary remediation (DEBT-014), Context authority boundaries (including CTX-AUTH-001b), and incomplete sandbox isolation. See the live register rather than relying on this abbreviated list.
 
 ### Repository coordination snapshot
 
