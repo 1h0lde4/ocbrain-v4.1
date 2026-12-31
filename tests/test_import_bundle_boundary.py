@@ -356,7 +356,7 @@ def test_a_legitimate_bundle_inside_the_root_still_imports(tmp_path, monkeypatch
     import core.config as config_module
     import core.module_factory as factory_module
     monkeypatch.setattr(factory_module, "MODULES_DIR", fake_repo / "modules")
-    monkeypatch.setattr(factory_module, "TEMPLATE_DIR", Path("modules/_template").resolve())
+    monkeypatch.setattr(factory_module, "TEMPLATE_DIR", (Path(__file__).resolve().parents[1] / "modules" / "_template"))
     monkeypatch.setattr(
         config_module.config, "get",
         lambda key, default=None: True if key == "global.module_factory_enabled" else default)

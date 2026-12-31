@@ -99,7 +99,7 @@ def test_legitimate_module_name_still_imports(tmp_path, monkeypatch):
 
     import core.module_factory as factory_module
     monkeypatch.setattr(factory_module, "MODULES_DIR", fake_repo / "modules")
-    monkeypatch.setattr(factory_module, "TEMPLATE_DIR", Path("modules/_template").resolve())
+    monkeypatch.setattr(factory_module, "TEMPLATE_DIR", (Path(__file__).resolve().parents[1] / "modules" / "_template"))
 
     import core.config as config_module
     monkeypatch.setattr(

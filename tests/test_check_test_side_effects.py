@@ -49,6 +49,17 @@ def test_verify_detects_workspace_runtime_writes(tmp_path):
     assert main(["--verify", str(baseline), "--root", str(tmp_path)]) == 1
 
 
+def test_verify_detects_writes_to_the_default_state_directory(tmp_path):
+    """``.data/`` holds the event log, memory and runtime state; a test run must not create or change it."""
+    baseline = tmp_path / "baseline.json"
+    assert main(["--snapshot", str(baseline), "--root", str(tmp_path)]) == 0
+
+    events = tmp_path / ".data" / "events"
+    events.mkdir(parents=True)
+    (events / "stream.db").write_bytes(b"test event")
+    assert main(["--verify", str(baseline), "--root", str(tmp_path)]) == 1
+
+
 def test_verify_detects_symlink_metadata_changes(tmp_path):
     modules = tmp_path / "modules"
     modules.mkdir()

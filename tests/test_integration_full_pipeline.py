@@ -35,6 +35,7 @@ Not in scope: WorkflowRuntime.execute() of the compiled WorkflowDefinition
 line stops at "-> WorkflowDefinition"), any C-MoE/capability-selection
 behavior, and wiring any of this into main.py's composition root.
 """
+from pathlib import Path as _Path
 import sqlite3
 
 import pytest
@@ -56,6 +57,8 @@ from core.capabilities.registry import CapabilityRegistry
 from core.workers.evaluator import EvaluatorWorker
 from core.workers.reflection import ReflectionWorker
 from core.workers.supervisor import SupervisorOutcome, SupervisorWorker
+
+_REPO = _Path(__file__).resolve().parents[1]
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -516,7 +519,7 @@ class TestRuntimeInvariants:
         PlanStep or ExecutionPlan construction."""
         import ast
         for path in ("core/workflow/runtime.py", "core/runtime/execution_runtime.py"):
-            tree = ast.parse(open(path).read())
+            tree = ast.parse(open(_REPO / path).read())
             identifiers = set()
             for node in ast.walk(tree):
                 if isinstance(node, ast.Name):
@@ -559,7 +562,7 @@ class TestRuntimeInvariants:
         confirmation here: EvaluatorWorker never calls UnifiedMemory's
         mutation methods, only write() (new entries)."""
         import ast
-        tree = ast.parse(open("core/workers/evaluator.py").read())
+        tree = ast.parse(open(_REPO / "core/workers/evaluator.py").read())
         attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
         assert "update" not in attrs
         assert "delete" not in attrs
@@ -572,8 +575,8 @@ class TestRuntimeInvariants:
         Plan Compiler's own structural invariant, not a bypass of
         Governance — there is nothing for Governance to evaluate yet)."""
         import ast
-        tree = ast.parse(open("core/cognitive/compiler.py").read())
-        source = open("core/cognitive/compiler.py").read()
+        tree = ast.parse(open(_REPO / "core/cognitive/compiler.py").read())
+        source = open(_REPO / "core/cognitive/compiler.py").read()
         assert "governance.evaluate_action(action)" in source
         calls = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute)
                  and n.attr == "evaluate_action"]
@@ -591,7 +594,7 @@ class TestRuntimeInvariants:
         independent of any particular test input.
         """
         import ast
-        tree = ast.parse(open("core/workers/supervisor.py").read())
+        tree = ast.parse(open(_REPO / "core/workers/supervisor.py").read())
         func = next(
             n for n in ast.walk(tree)
             if isinstance(n, ast.AsyncFunctionDef)

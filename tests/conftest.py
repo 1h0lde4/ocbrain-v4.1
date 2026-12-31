@@ -40,6 +40,20 @@ def _isolate_context_database() -> None:
 _isolate_context_database()
 
 
+def _run_from_a_throwaway_directory() -> None:
+    """Event, memory, runtime-state and learning stores default to paths relative to the working directory
+    (``.data/...``), and some are opened at import. Move away from the checkout before any test module is
+    imported, so no test writes into its real state (DEBT-012). Subprocesses still import the checkout."""
+    tmp = tempfile.mkdtemp(prefix="ocbrain-test-cwd-")
+    atexit.register(shutil.rmtree, tmp, ignore_errors=True)
+    repo = str(Path(__file__).resolve().parent.parent)
+    os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (repo, os.environ.get("PYTHONPATH")) if p)
+    os.chdir(tmp)
+
+
+_run_from_a_throwaway_directory()
+
+
 @pytest.fixture(autouse=True)
 def _api_auth_opt_out(monkeypatch, tmp_path):
     """DEBT-025: the HTTP API is authenticated by default (interface/auth.py).
