@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+set -x
 ROOT="$GITHUB_WORKSPACE"
 VERSION="$(tr -d "\r\n" < "$ROOT/version.txt")"
 case "$OCBRAIN_MACOS_ARCH" in

@@ -40,8 +40,8 @@ id builder >/dev/null 2>&1 || useradd -m builder
 chown -R builder:builder /workspace
 runuser -u builder -- bash -lc 'cd /workspace/release && makepkg --noconfirm --nodeps --nosign --force'
 runuser -u builder -- bash -lc 'cd /workspace/upgrade && makepkg --noconfirm --nodeps --nosign --force'
-release_package="$(find /workspace/release -maxdepth 1 -type f -name "*.pkg.tar.zst" -print -quit)"
-upgrade_package="$(find /workspace/upgrade -maxdepth 1 -type f -name "*.pkg.tar.zst" -print -quit)"
+release_package="$(find /workspace/release -maxdepth 1 -type f -name "ocbrain-${OCBRAIN_VERSION}-1-*.pkg.tar.zst" -print -quit)"
+upgrade_package="$(find /workspace/upgrade -maxdepth 1 -type f -name "ocbrain-${OCBRAIN_VERSION}-2-*.pkg.tar.zst" -print -quit)"
 test -s "$release_package"
 test -s "$upgrade_package"
 state_root="/root/.local/share/ocbrain"

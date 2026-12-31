@@ -540,6 +540,8 @@ def test_linux_native_package_lifecycle_verifiers_cover_install_upgrade_and_remo
     assert '"rpm", "-U"' in deb_rpm
     assert '"rpm", "-e"' in deb_rpm
     assert "makepkg --noconfirm" in arch
+    assert 'ocbrain-${OCBRAIN_VERSION}-1-*.pkg.tar.zst' in arch
+    assert 'ocbrain-${OCBRAIN_VERSION}-2-*.pkg.tar.zst' in arch
     assert "pacman -U --noconfirm" in arch
     assert "pacman -R --noconfirm ocbrain" in arch
     assert "docker run --rm -i --platform linux/amd64" in arch
