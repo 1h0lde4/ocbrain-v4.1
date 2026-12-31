@@ -144,6 +144,9 @@ _CAPS = RuntimeCapabilities(
     ),
 )
 
+# The PATH of a sandbox that is not given one: the system directories the jail mounts.
+_SANDBOX_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
 _subnet_counter = itertools.count()
 _subnet_lock = threading.Lock()
 
@@ -302,13 +305,13 @@ class NamespaceBackend(SandboxBackend):
         state = self._handles[handle.handle_id]
         state.state = SandboxState.RUNNING
 
-        # Always start from a full copy of this process's own environment
-        # (equivalent to env=None's inherit-everything, just explicit) so
-        # PATH etc. survive -- _ns_init.py's own `mount` subprocess calls
-        # need PATH lookup to work. request.env applies on top as
-        # overrides, not a wholesale replacement; proxy vars (allowlist
-        # mode only) are layered on top of that.
-        env = dict(os.environ)
+        # Nothing of this process's own environment is passed on: it can hold
+        # credentials, and code in the sandbox reads whatever it is given
+        # (B04-F2). The sandbox gets a bare system PATH (the argv below and
+        # _ns_init.py's `mount` calls are found through it), then request.env,
+        # then the proxy variables (allowlist mode only), which the request
+        # therefore cannot replace.
+        env = {"PATH": _SANDBOX_PATH}
         env.update(request.env)
 
         if state.netns_name is not None:
