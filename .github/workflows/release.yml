@@ -303,7 +303,7 @@ jobs:
           HNSWLIB_NO_NATIVE: ${{ matrix.architecture == 'x86_64' && '1' || '' }}
         run: |
           python -m pip install --upgrade "pip==26.3.1"
-          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install torch
           python -m pip install chromadb==0.5.3 numpy==1.26.4 scipy==1.13.1
           python -m pip install -r requirements.txt
           python -m pip install "pyinstaller==6.22.3"

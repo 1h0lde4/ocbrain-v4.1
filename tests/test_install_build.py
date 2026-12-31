@@ -1261,7 +1261,7 @@ def test_macos_release_disables_hnswlib_native_cpu_flag():
     install_step = macos_job.split("      - name: Install dependencies\n", 1)[1].split("\n      - name:", 1)[0]
     assert "HNSWLIB_NO_NATIVE: ${{ matrix.architecture == 'x86_64' && '1' || '' }}" in install_step
 
-def test_native_release_builds_use_cpu_only_torch_on_all_platforms():
+def test_native_release_builds_use_platform_appropriate_cpu_torch_on_all_platforms():
     root = BUILDER_PATH.parents[1]
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     verifier = (root / "scripts" / "verify_cpu_release_build.py").read_text(encoding="utf-8")
@@ -1270,10 +1270,13 @@ def test_native_release_builds_use_cpu_only_torch_on_all_platforms():
     for job_name, next_job in (("build-linux", "build-windows"), ("build-windows", "build-macos"), ("build-macos", "build-macos-cask")):
         section = workflow.split(f"  {job_name}:", 1)[1].split(f"\n  {next_job}:", 1)[0]
         install = section.split("      - name: Install dependencies\n", 1)[1].split("\n      - name:", 1)[0]
-        assert "torch --index-url https://download.pytorch.org/whl/cpu" in install
-        assert install.index("torch --index-url") < install.index("pip install -r requirements.txt")
         assert "python scripts/verify_cpu_release_build.py" in install
-
+        if job_name == "build-macos":
+            assert "pip install torch --index-url" not in install
+            assert "python -m pip install torch\n" in install
+        else:
+            assert "torch --index-url https://download.pytorch.org/whl/cpu" in install
+        assert install.index("pip install torch") < install.index("pip install -r requirements.txt")
 
 def test_release_workflow_uses_least_privilege_token_permissions():
     root = BUILDER_PATH.parents[1]
