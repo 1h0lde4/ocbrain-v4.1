@@ -304,6 +304,19 @@ A second source-path inspection was performed at PR head `b17b915c1bee0f8c6fdbf6
 - The [Ollama Llama 3 page](https://ollama.com/library/llama3) identifies the Meta Llama 3 Community License, not Apache-2.0. The associated [license text](https://ollama.com/library/llama3/license) includes specific use, distribution, attribution, and acceptable-use terms. The fallback is not the configured default, but the code path exists; whether the licensed model is actually selected in a deployment must be observed and recorded rather than assumed.
 - OpenAI's [Whisper repository](https://github.com/openai/whisper) states that code and model weights are released under MIT and links the [MIT license text](https://github.com/openai/whisper/blob/main/LICENSE). This does not identify the exact `base` checkpoint file used in a particular installation or prove that it was downloaded by the current build.
 
+### Current Hugging Face repository heads and dataset metadata
+
+The Hugging Face model-info API returned these default-branch commit IDs during this recheck:
+
+| Repository | Current `main` commit | API `lastModified` | API license metadata |
+|---|---|---|---|
+| [sentence-transformers/all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) | `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` | 2026-06-01T06:29:13Z | `apache-2.0` |
+| [sentence-transformers/all-mpnet-base-v2](https://huggingface.co/sentence-transformers/all-mpnet-base-v2) | `e8c3b32edf5434bc2275fc9bab85f82640a19130` | 2025-08-19T10:14:25Z | `apache-2.0` |
+
+API references: [MiniLM model metadata](https://huggingface.co/api/models/sentence-transformers/all-MiniLM-L6-v2) and [MPNet model metadata](https://huggingface.co/api/models/sentence-transformers/all-mpnet-base-v2). These are the upstream `main` commit IDs observed on 31 December 2026. They are **not** OCBrain runtime pins, are not proof that a deployment downloaded those revisions, and are not SHA-256 digests of individual weight files. OCBrain's Sentence Transformers calls omit `revision=`, so its loader continues to resolve the repository's current default revision when fetching a missing model.
+
+The model-info API metadata also lists dataset identifiers for these repositories, including S2ORC, StackExchange XML, MS MARCO, GooAQ, Yahoo Answers Topics, CodeSearchNet, SearchQA, ELI5, SNLI, MultiNLI, WikiHow, Natural Questions, TriviaQA, SPECTER, and other embedding-data collections. The two model repositories expose dataset metadata but this review has **not** established the individual dataset versions, licenses, source terms, or the actual training-data composition used for the downloaded weights. A model card's Apache-2.0 label must not be treated as a grant of rights to each referenced training dataset.
+
 ### What is and is not proven
 
 The current Git tree contains no bundled GGUF, Safetensors, PyTorch checkpoint, ONNX, or TFLite model-weight file. The `.bin` files beneath `modules/mock/knowledge.db` are Chroma/HNSW index artifacts, not identified foundation-model weights. This tree observation does not exclude user-provisioned models outside the repository.
