@@ -556,7 +556,6 @@ pkgdesc="Local AI assistant with self-learning expert modules"
 arch=('x86_64')
 url="https://github.com/1h0lde4/ocbrain-v4.1"
 license=('Apache-2.0')
-options=('docs')
 source=(
   "ocbrain-linux-amd64::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-linux-amd64"
   "ocbrain-start-linux-amd64::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-start-linux-amd64"
@@ -571,7 +570,7 @@ package() {{
   install -Dm755 "$srcdir/ocbrain-start-linux-amd64" "$pkgdir/usr/bin/ocbrain-start"
   install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/ocbrain/LICENSE"
   install -Dm644 "$srcdir/NOTICE" "$pkgdir/usr/share/licenses/ocbrain/NOTICE"
-  install -Dm644 "$srcdir/third-party-licenses-linux.json" "$pkgdir/usr/share/doc/ocbrain/third-party-licenses-linux.json"
+  install -Dm644 "$srcdir/third-party-licenses-linux.json" "$pkgdir/usr/share/licenses/ocbrain/third-party-licenses-linux.json"
 }}
 """)
     print(f"[build] PKGBUILD written: {pb}")

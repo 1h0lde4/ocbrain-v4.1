@@ -280,7 +280,6 @@ def test_arch_recipe_uses_spdx_and_hashes_exact_source_bytes(build_tree):
 
     recipe = (dist / "PKGBUILD").read_text(encoding="utf-8")
     assert "license=('Apache-2.0')" in recipe
-    assert "options=('docs')" in recipe
     assert "https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain-linux-amd64" in recipe
     assert "third-party-licenses-linux.json::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/third-party-licenses-linux.json" in recipe
     assert "ocbrain-start-linux-amd64" in recipe
@@ -291,7 +290,7 @@ def test_arch_recipe_uses_spdx_and_hashes_exact_source_bytes(build_tree):
     assert "/usr/local/bin/ocbrain" not in recipe
     assert 'install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/ocbrain/LICENSE"' in recipe
     assert 'install -Dm644 "$srcdir/NOTICE" "$pkgdir/usr/share/licenses/ocbrain/NOTICE"' in recipe
-    assert 'install -Dm644 "$srcdir/third-party-licenses-linux.json" "$pkgdir/usr/share/doc/ocbrain/third-party-licenses-linux.json"' in recipe
+    assert 'install -Dm644 "$srcdir/third-party-licenses-linux.json" "$pkgdir/usr/share/licenses/ocbrain/third-party-licenses-linux.json"' in recipe
 
 
 def test_arch_recipe_fails_closed_when_a_required_source_is_missing(build_tree):
@@ -554,6 +553,9 @@ def test_linux_native_package_lifecycle_verifiers_cover_install_upgrade_and_remo
     assert 'bsdtar -tvf "$release_package"' in arch
     assert 'stat -c \'type=%F mode=%a uid=%u gid=%g link=%N\' "$path"' in arch
     assert 'readlink "$path" || true' in arch
+    assert "pacman-conf NoExtract" in arch
+    assert "/usr/share/licenses/ocbrain/third-party-licenses-linux.json" in arch
+    assert "/usr/share/doc/ocbrain/third-party-licenses-linux.json" not in arch
     assert "--entrypoint /usr/bin/bash" in arch
     assert "Refusing to alter pre-existing Arch user state" in arch
     assert "printf '%s\\n' 'preserve this user state'" in arch

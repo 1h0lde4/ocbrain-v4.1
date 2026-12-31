@@ -50,10 +50,13 @@ state_root="/root/.local/share/ocbrain"
 if [[ -e "$state_root" ]]; then echo "::error::Refusing to alter pre-existing Arch user state"; exit 1; fi
 mkdir -p "$state_root"
 printf '%s\n' 'preserve this user state' > /root/.local/share/ocbrain/.f08-package-lifecycle-sentinel
+echo "[package-lifecycle] pacman NoExtract rules:"
+pacman-conf NoExtract || true
+grep -nE '^[[:space:]]*NoExtract[[:space:]]*=' /etc/pacman.conf /etc/pacman.conf.d/*.conf 2>/dev/null || true
 pacman -U --noconfirm "$release_package"
 pacman -Qk ocbrain
 pacman -Ql ocbrain
-for path in /usr/bin/ocbrain /usr/bin/ocbrain-start /usr/share/licenses/ocbrain/LICENSE /usr/share/licenses/ocbrain/NOTICE /usr/share/doc/ocbrain/third-party-licenses-linux.json; do
+for path in /usr/bin/ocbrain /usr/bin/ocbrain-start /usr/share/licenses/ocbrain/LICENSE /usr/share/licenses/ocbrain/NOTICE /usr/share/licenses/ocbrain/third-party-licenses-linux.json; do
   if [[ ! -f "$path" ]]; then
     echo "[package-lifecycle] expected regular file missing: $path"
     ls -lad "$path" || true
@@ -67,7 +70,7 @@ pacman -U --noconfirm "$upgrade_package"
 test "$(pacman -Q --qf "%v-%r" ocbrain)" = "$OCBRAIN_VERSION-2"
 test "$(cat /root/.local/share/ocbrain/.f08-package-lifecycle-sentinel)" = "preserve this user state"
 pacman -R --noconfirm ocbrain
-for path in /usr/bin/ocbrain /usr/bin/ocbrain-start /usr/share/licenses/ocbrain/LICENSE /usr/share/licenses/ocbrain/NOTICE /usr/share/doc/ocbrain/third-party-licenses-linux.json; do test ! -e "$path"; done
+for path in /usr/bin/ocbrain /usr/bin/ocbrain-start /usr/share/licenses/ocbrain/LICENSE /usr/share/licenses/ocbrain/NOTICE /usr/share/licenses/ocbrain/third-party-licenses-linux.json; do test ! -e "$path"; done
 test "$(cat /root/.local/share/ocbrain/.f08-package-lifecycle-sentinel)" = "preserve this user state"
 mkdir -p /workspace/artifacts
 cp "$release_package" /workspace/artifacts/
