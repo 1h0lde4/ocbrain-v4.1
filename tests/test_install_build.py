@@ -574,8 +574,9 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
     assert "fail_on_unmatched_files: true" in release_job
 
     upload_files = release_job.split("          files: |", 1)[1].split("\n          draft:", 1)[0]
-    assert "${{ runner.temp }}/release-dist/ocbrain-windows-amd64.exe" in upload_files
-    assert "${{ runner.temp }}/release-dist/ocbrain-*-setup.exe" in upload_files
+    assert "working_directory: ${{ runner.temp }}/release-dist" in release_job
+    assert "ocbrain-windows-amd64.exe" in upload_files
+    assert "ocbrain-*-setup.exe" in upload_files
     assert "release-dist/*.exe" not in upload_files
 
     step_start = release_job.index("      - name: Verify required release assets")
@@ -969,9 +970,9 @@ def test_release_workflow_generates_and_publishes_platform_audit_reports():
         assert f"release-dist/{sbom}" in publish_job
         assert f"release-dist/{freeze}" in publish_job
         assert f"release-dist/{licenses}" in publish_job
-        assert f"release-dist/{sbom}" in release_assets
-        assert f"release-dist/{freeze}" in release_assets
-        assert f"release-dist/{licenses}" in release_assets
+        assert sbom in release_assets
+        assert freeze in release_assets
+        assert licenses in release_assets
 
     linux = build.split("  build-linux:", 1)[1].split("  build-windows:", 1)[0]
     windows = build.split("  build-windows:", 1)[1].split("  build-macos:", 1)[0]

@@ -251,31 +251,32 @@ jobs:
           tag_name: ${{ needs.validate-source.outputs.release_tag }}
           target_commitish: ${{ github.event.workflow_run.head_sha }}
           name: Release ${{ needs.validate-source.outputs.release_tag }}
+          working_directory: ${{ runner.temp }}/release-dist
           files: |
-            ${{ runner.temp }}/release-dist/ocbrain-linux-amd64
-            ${{ runner.temp }}/release-dist/ocbrain-start-linux-amd64
-            ${{ runner.temp }}/release-dist/*.deb
-            ${{ runner.temp }}/release-dist/*.spec
-            ${{ runner.temp }}/release-dist/PKGBUILD
-            ${{ runner.temp }}/release-dist/ocbrain-windows-amd64.exe
-            ${{ runner.temp }}/release-dist/ocbrain-start-windows-amd64.exe
-            ${{ runner.temp }}/release-dist/ocbrain-*-setup.exe
-            ${{ runner.temp }}/release-dist/ocbrain-macos-amd64
-            ${{ runner.temp }}/release-dist/ocbrain-start-macos-amd64
-            ${{ runner.temp }}/release-dist/*.pkg
-            ${{ runner.temp }}/release-dist/*.rb
-            ${{ runner.temp }}/release-dist/ocbrain-android-termux.tar.gz
-            ${{ runner.temp }}/release-dist/LICENSE
-            ${{ runner.temp }}/release-dist/NOTICE
-            ${{ runner.temp }}/release-dist/build-environment-linux.sbom.cdx.json
-            ${{ runner.temp }}/release-dist/build-environment-linux.freeze.txt
-            ${{ runner.temp }}/release-dist/third-party-licenses-linux.json
-            ${{ runner.temp }}/release-dist/build-environment-windows.sbom.cdx.json
-            ${{ runner.temp }}/release-dist/build-environment-windows.freeze.txt
-            ${{ runner.temp }}/release-dist/third-party-licenses-windows.json
-            ${{ runner.temp }}/release-dist/build-environment-macos.sbom.cdx.json
-            ${{ runner.temp }}/release-dist/build-environment-macos.freeze.txt
-            ${{ runner.temp }}/release-dist/third-party-licenses-macos.json
+            ocbrain-linux-amd64
+            ocbrain-start-linux-amd64
+            *.deb
+            *.spec
+            PKGBUILD
+            ocbrain-windows-amd64.exe
+            ocbrain-start-windows-amd64.exe
+            ocbrain-*-setup.exe
+            ocbrain-macos-amd64
+            ocbrain-start-macos-amd64
+            *.pkg
+            *.rb
+            ocbrain-android-termux.tar.gz
+            LICENSE
+            NOTICE
+            build-environment-linux.sbom.cdx.json
+            build-environment-linux.freeze.txt
+            third-party-licenses-linux.json
+            build-environment-windows.sbom.cdx.json
+            build-environment-windows.freeze.txt
+            third-party-licenses-windows.json
+            build-environment-macos.sbom.cdx.json
+            build-environment-macos.freeze.txt
+            third-party-licenses-macos.json
           draft: false
           prerelease: false
           fail_on_unmatched_files: true
