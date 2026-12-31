@@ -19,13 +19,11 @@ ok()    { echo -e "${GRN}[ocbrain]${NC} ✓ $*"; }
 warn()  { echo -e "${YLW}[ocbrain]${NC} ⚠ $*"; }
 die()   { echo -e "${RED}[ocbrain]${NC} ✗ $*"; exit 1; }
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INSTALLER_VERSION="$(cat "$SCRIPT_DIR/version.txt" 2>/dev/null || echo "1.0.0")"
 
 banner() {
     echo ""
     echo "  ╔══════════════════════════════════════╗"
-    echo "  ║   OCBrain  Installer  v${INSTALLER_VERSION}   ║"
+    echo "  ║   OCBrain  Installer  v${VERSION}   ║"
     echo "  ║   github.com/${GITHUB_REPO}  ║"
     echo "  ╚══════════════════════════════════════╝"
     echo ""
@@ -149,7 +147,7 @@ install_macos() {
         info "Installing Homebrew..."
         /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
     fi
-    local cask_url="https://github.com/${GITHUB_REPO}/releases/download/v${INSTALLER_VERSION}/ocbrain.rb"
+    local cask_url="https://github.com/${GITHUB_REPO}/releases/download/v${VERSION}/ocbrain.rb"
     if brew install --cask "$cask_url" 2>/dev/null; then
         ok "Installed via the versioned Homebrew Cask"
         # The macOS package installs its own LaunchAgent at /Library/LaunchAgents.
@@ -263,11 +261,11 @@ post_install() {
 }
 
 main() {
-    banner
     check_python
+    VERSION="$(get_latest_version)"
+    banner
 
-    OS=$(detect_os)
-    VERSION=$(get_latest_version)
+    OS="$(detect_os)"
     info "OS: $OS | Latest release: v$VERSION"
 
     # Allow --pip flag to force pip install

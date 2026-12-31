@@ -348,6 +348,8 @@ The package exposes two entry points:
 
 The native installers ship both executables. Start the service with `ocbrain-start`; use `ocbrain "your question"` to send a query to the running local API.
 
+The current macOS PKG and Homebrew Cask contain Intel (`x86_64`) binaries only. The Cask rejects Apple Silicon (`arm64`); Apple Silicon is unsupported by these native macOS artifacts, and no native Apple Silicon or Universal package is published.
+
 Mutable state is installation-aware. Source checkouts keep their existing repository-local layout. Wheel and frozen installations keep configuration, databases, module knowledge, and generated exports outside the installation directory:
 - Windows: `%LOCALAPPDATA%\\OCBrain`
 - macOS: `~/Library/Application Support/OCBrain`

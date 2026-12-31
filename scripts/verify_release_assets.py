@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate release report assets and the curated Android Termux archive."""
+"""Validate platform release audit reports."""
 from __future__ import annotations
 
 import argparse
@@ -8,7 +8,6 @@ import sys
 from pathlib import Path
 
 from complete_license_inventory import license_texts_are_missing
-from verify_android_bundle import validate_archive
 
 PLATFORMS = ("linux", "windows", "macos")
 SENTINELS = {"UNKNOWN", "NOASSERTION"}
@@ -99,7 +98,6 @@ def validate_release_directory(release_dir: Path | str) -> None:
         validate_sbom(directory / f"build-environment-{platform}.sbom.cdx.json")
         validate_freeze(directory / f"build-environment-{platform}.freeze.txt")
         validate_license_report(directory / f"third-party-licenses-{platform}.json")
-    validate_archive(directory / "ocbrain-android-termux.tar.gz")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -117,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[release-assets] ERROR: {exc}", file=sys.stderr)
         return 1
 
-    print(f"[release-assets] OK: validated reports and Android archive in {args.release_dir}")
+    print(f"[release-assets] OK: validated platform audit reports in {args.release_dir}")
     return 0
 
 

@@ -652,14 +652,17 @@ def build_homebrew_cask():
 
     cask = DIST / "ocbrain.rb"
     cask.write_text(f"""cask "ocbrain" do
+  depends_on arch: :intel
+
   version "{VERSION}"
   sha256 "{package_sha256}"
   url "https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-macos.pkg"
   name "OCBrain"
-  desc "Local AI assistant with self-learning expert modules"
+  desc "Intel-only local AI assistant; Apple Silicon is unsupported"
   homepage "https://github.com/1h0lde4/ocbrain-v4.1"
   pkg "ocbrain-macos.pkg"
   uninstall launchctl: "io.ocbrain", pkgutil: "io.ocbrain"
+  caveats "This package contains x86_64-only binaries. Apple Silicon (arm64) is unsupported; no Apple Silicon or Universal package is published."
 end
 """)
     print(f"[build] Homebrew Cask written: {cask}")

@@ -201,7 +201,7 @@ def test_macos_installer_uses_the_versioned_release_cask_not_an_unpublished_tap(
     root = BUILDER_PATH.parents[1]
     installer = (root / "install.sh").read_text(encoding="utf-8")
     assert 'brew install --cask "$cask_url"' in installer
-    assert 'releases/download/v${INSTALLER_VERSION}/ocbrain.rb' in installer
+    assert 'releases/download/v${VERSION}/ocbrain.rb' in installer
     assert 'brew tap "1h0lde4/ocbrain-v4.1"' not in installer
     assert 'service_executable="$(command -v ocbrain-start || true)"' in installer
     assert '"ProgramArguments": [executable]' in installer
@@ -362,6 +362,9 @@ def test_homebrew_cask_targets_pkg_and_hashes_the_built_package(build_tree):
     assert 'version "9.8.7"' in cask
     assert f'sha256 "{expected_hash}"' in cask
     assert 'pkg "ocbrain-macos.pkg"' in cask
+    assert "depends_on arch: :intel" in cask
+    assert 'desc "Intel-only local AI assistant; Apple Silicon is unsupported"' in cask
+    assert "Apple Silicon (arm64) is unsupported" in cask
     assert 'uninstall launchctl: "io.ocbrain", pkgutil: "io.ocbrain"' in cask
     assert 'app "OCBrain.app"' not in cask
 
@@ -491,7 +494,8 @@ def test_install_sh_version_fallback_is_not_stale():
     source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
     assert '|| echo "2.0.0"' not in source, "install.sh still has stale 2.0.0 fallback"
     assert '|| echo "1.0.0"' in source
-    assert 'cat "$SCRIPT_DIR/version.txt"' in source
+    assert 'VERSION="$(get_latest_version)"' in source
+    assert "INSTALLER_VERSION" not in source
 
 
 def test_install_sh_copr_slug_uses_github_repo():
@@ -503,7 +507,7 @@ def test_install_sh_copr_slug_uses_github_repo():
 def test_install_sh_macos_uses_versioned_release_cask():
     source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
     assert 'YOUR_USERNAME/ocbrain' not in source
-    assert 'local cask_url="https://github.com/${GITHUB_REPO}/releases/download/v${INSTALLER_VERSION}/ocbrain.rb"' in source
+    assert 'local cask_url="https://github.com/${GITHUB_REPO}/releases/download/v${VERSION}/ocbrain.rb"' in source
     assert 'brew install --cask "$cask_url"' in source
     assert 'brew tap "1h0lde4/ocbrain-v4.1"' not in source
 
@@ -548,6 +552,7 @@ def test_install_sh_macos_uses_package_launchagent_for_cask_and_absolute_path_fo
                 encoding="utf-8",
             )
         harness = f"""
+VERSION="9.8.7"
 ok() {{ :; }}
 warn() {{ :; }}
 info() {{ :; }}
@@ -590,8 +595,67 @@ install_macos
 
 def test_install_sh_banner_version_is_dynamic():
     source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
-    assert 'v${INSTALLER_VERSION}' in source
-    assert 'INSTALLER_VERSION="$(cat' in source
+    assert 'v${VERSION}' in source
+    assert 'VERSION="$(get_latest_version)"' in source
+    assert "INSTALLER_VERSION" not in source
+    assert "version.txt" not in source
+
+
+@pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="stdin installer regression requires bash")
+def test_install_sh_from_stdin_uses_latest_release_version_without_source_checkout(tmp_path):
+    source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    brew_log = tmp_path / "brew.log"
+
+    curl = fake_bin / "curl"
+    curl.write_text(
+        """#!/bin/sh
+echo '{"tag_name":"v9.8.7"}'
+""",
+        encoding="utf-8",
+    )
+    curl.chmod(0o755)
+
+    brew = fake_bin / "brew"
+    brew.write_text(
+        """#!/bin/sh
+printf '%s\\n' "$*" >> "$BREW_LOG"
+""",
+        encoding="utf-8",
+    )
+    brew.chmod(0o755)
+
+    ollama = fake_bin / "ollama"
+    ollama.write_text(
+        """#!/bin/sh
+if [ "$1" = list ]; then echo 'NAME ID SIZE MODIFIED'; fi
+exit 0
+""",
+        encoding="utf-8",
+    )
+    ollama.chmod(0o755)
+
+    result = subprocess.run(
+        ["bash", "-s"],
+        input=source,
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "OSTYPE": "darwin",
+            "PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+            "BREW_LOG": str(brew_log),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert not (tmp_path / "version.txt").exists()
+    assert "Installer  v9.8.7" in result.stdout
+    invocation = brew_log.read_text(encoding="utf-8")
+    assert "install --cask https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain.rb" in invocation
 
 
 def test_tray_helpers_import_without_a_gui_display():

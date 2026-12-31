@@ -6,8 +6,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tarfile
-from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -25,7 +23,6 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import complete_license_inventory as cli  # noqa: E402
-import verify_android_bundle as vab  # noqa: E402
 import verify_release_assets as vra  # noqa: E402
 
 
@@ -278,119 +275,6 @@ def test_main_exits_one_on_failure(tmp_path, monkeypatch, capsys):
 
 
 # ---------------------------------------------------------------------------
-# verify_android_bundle.py
-# ---------------------------------------------------------------------------
-
-REQUIRED_FILES = set(vab.REQUIRED_FILES)
-
-
-def _make_archive(tmp_path, files, extra_names=()):
-    """Create a .tar.gz archive from {name: bytes} and return its path."""
-    archive = tmp_path / "bundle.tar.gz"
-    with tarfile.open(archive, "w:gz") as tar:
-        for name, data in files.items():
-            info = tarfile.TarInfo(name=name)
-            info.size = len(data)
-            tar.addfile(info, BytesIO(data))
-        for name in extra_names:
-            info = tarfile.TarInfo(name=name)
-            info.size = 0
-            tar.addfile(info, BytesIO(b""))
-    return archive
-
-
-def test_validate_archive_valid(tmp_path):
-    files = {name: b"content for " + name.encode() for name in sorted(REQUIRED_FILES)}
-    archive = _make_archive(tmp_path, files)
-    counts = vab.validate_archive(archive)
-    assert counts["files"] == len(REQUIRED_FILES)
-    assert counts["directories"] == 0
-
-
-def test_validate_archive_missing_required_file(tmp_path):
-    files = {name: b"x" for name in sorted(REQUIRED_FILES)}
-    del files["main.py"]
-    archive = _make_archive(tmp_path, files)
-    with pytest.raises(ValueError, match="missing required runtime files"):
-        vab.validate_archive(archive)
-
-
-def test_validate_archive_banned_suffix(tmp_path):
-    files = {name: b"x" for name in sorted(REQUIRED_FILES)}
-    files["module.cpython-312.pyc"] = b"\x00\x01"
-    archive = _make_archive(tmp_path, files)
-    with pytest.raises(ValueError, match="banned generated/binary file"):
-        vab.validate_archive(archive)
-
-
-def test_validate_archive_banned_env_file(tmp_path):
-    files = {name: b"x" for name in sorted(REQUIRED_FILES)}
-    files[".env"] = b"SECRET=1"
-    archive = _make_archive(tmp_path, files)
-    with pytest.raises(ValueError, match="banned file"):
-        vab.validate_archive(archive)
-
-
-def test_validate_archive_absolute_path(tmp_path):
-    files = {name: b"x" for name in sorted(REQUIRED_FILES)}
-    files["/etc/passwd"] = b"root:x:0:0:"
-    archive = _make_archive(tmp_path, files)
-    with pytest.raises(ValueError, match="absolute path"):
-        vab.validate_archive(archive)
-
-
-def test_validate_archive_traversal_path(tmp_path):
-    files = {name: b"x" for name in sorted(REQUIRED_FILES)}
-    files["../outside.txt"] = b"leaked"
-    archive = _make_archive(tmp_path, files)
-    with pytest.raises(ValueError, match="escapes the archive root"):
-        vab.validate_archive(archive)
-
-
-def test_validate_archive_symlink_member(tmp_path):
-    files = {name: b"x" for name in sorted(REQUIRED_FILES)}
-    archive = tmp_path / "bundle.tar.gz"
-    with tarfile.open(archive, "w:gz") as tar:
-        for name, data in files.items():
-            info = tarfile.TarInfo(name=name)
-            info.size = len(data)
-            tar.addfile(info, BytesIO(data))
-        link = tarfile.TarInfo(name="link-to-main.py")
-        link.type = tarfile.SYMTYPE
-        link.linkname = "main.py"
-        tar.addfile(link)
-    with pytest.raises(ValueError, match="link member"):
-        vab.validate_archive(archive)
-
-
-def test_validate_archive_empty(tmp_path):
-    archive = tmp_path / "empty.tar.gz"
-    with tarfile.open(archive, "w:gz") as tar:
-        pass
-    with pytest.raises(ValueError, match="no members"):
-        vab.validate_archive(archive)
-
-
-def test_validate_archive_missing_file(tmp_path):
-    with pytest.raises(ValueError, match="is missing"):
-        vab.validate_archive(tmp_path / "does-not-exist.tar.gz")
-
-
-def test_main_android_valid(tmp_path, monkeypatch, capsys):
-    files = {name: b"content for " + name.encode() for name in sorted(REQUIRED_FILES)}
-    archive = _make_archive(tmp_path, files)
-    assert vab.main([str(archive)]) == 0
-    assert "OK" in capsys.readouterr().out
-
-
-def test_main_android_invalid(tmp_path, monkeypatch, capsys):
-    archive = tmp_path / "bad.tar.gz"
-    archive.write_bytes(b"not a tar.gz")
-    assert vab.main([str(archive)]) == 1
-    assert "ERROR:" in capsys.readouterr().err
-
-
-# ---------------------------------------------------------------------------
 # verify_release_assets.py
 # ---------------------------------------------------------------------------
 
@@ -527,12 +411,6 @@ def test_validate_release_directory_valid(tmp_path):
         (tmp_path / f"build-environment-{platform}.freeze.txt").write_text(VALID_FREEZE, encoding="utf-8")
         _write_json(tmp_path / f"third-party-licenses-{platform}.json", [VALID_LICENSE_RECORD])
 
-    files = {name: b"content for " + name.encode() for name in sorted(REQUIRED_FILES)}
-    _make_archive(tmp_path, files)
-    # Move the archive to the right name
-    import os as _os
-    _os.replace(tmp_path / "bundle.tar.gz", tmp_path / "ocbrain-android-termux.tar.gz")
-
     vra.validate_release_directory(tmp_path)  # should not raise
 
 
@@ -546,11 +424,6 @@ def test_main_release_assets_valid(tmp_path, monkeypatch, capsys):
         _write_json(tmp_path / f"build-environment-{platform}.sbom.cdx.json", VALID_SBOM)
         (tmp_path / f"build-environment-{platform}.freeze.txt").write_text(VALID_FREEZE, encoding="utf-8")
         _write_json(tmp_path / f"third-party-licenses-{platform}.json", [VALID_LICENSE_RECORD])
-
-    files = {name: b"content for " + name.encode() for name in sorted(REQUIRED_FILES)}
-    _make_archive(tmp_path, files)
-    import os as _os
-    _os.replace(tmp_path / "bundle.tar.gz", tmp_path / "ocbrain-android-termux.tar.gz")
 
     assert vra.main([str(tmp_path)]) == 0
     assert "OK" in capsys.readouterr().out

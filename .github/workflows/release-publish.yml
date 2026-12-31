@@ -120,15 +120,6 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Download Android Artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: android-artifacts
-          path: ${{ runner.temp }}/release-dist
-          repository: ${{ github.repository }}
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Verify required release assets
         shell: bash
         run: |
@@ -141,7 +132,6 @@ jobs:
             release-dist/ocbrain-start-windows-amd64.exe
             release-dist/ocbrain-macos-amd64
             release-dist/ocbrain-start-macos-amd64
-            release-dist/ocbrain-android-termux.tar.gz
             release-dist/LICENSE
             release-dist/NOTICE
             release-dist/PKGBUILD
@@ -183,7 +173,7 @@ jobs:
           check_release_group "macOS package" "${pkg_files[@]}"
           check_release_group "Homebrew Cask" "${cask_files[@]}"
 
-          # Validate report shapes and the Android source archive, not just bytes.
+          # Validate report shapes, not just bytes.
           python3 "$GITHUB_WORKSPACE/scripts/verify_release_assets.py" release-dist
 
       - name: Verify release source commit and tag
@@ -265,7 +255,6 @@ jobs:
             ocbrain-start-macos-amd64
             *.pkg
             *.rb
-            ocbrain-android-termux.tar.gz
             LICENSE
             NOTICE
             build-environment-linux.sbom.cdx.json
