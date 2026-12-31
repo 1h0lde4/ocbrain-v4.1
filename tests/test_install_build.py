@@ -604,6 +604,10 @@ def test_install_sh_banner_version_is_dynamic():
 @pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="stdin installer regression requires bash")
 def test_install_sh_from_stdin_uses_latest_release_version_without_source_checkout(tmp_path):
     source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
+    # Override platform detection so the stdin execution is portable across CI runners.
+    original_source = source
+    source = source.replace('\nmain "$@"', '\ndetect_os() { echo "macos"; }\nmain "$@"')
+    assert source != original_source
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     brew_log = tmp_path / "brew.log"
@@ -629,7 +633,7 @@ printf '%s\\n' "$*" >> "$BREW_LOG"
     ollama = fake_bin / "ollama"
     ollama.write_text(
         """#!/bin/sh
-if [ "$1" = list ]; then echo 'NAME ID SIZE MODIFIED'; fi
+if [ "$1" = list ]; then echo 'NAME ID SIZE MODIFIED'; echo 'mistral:latest'; fi
 exit 0
 """,
         encoding="utf-8",
@@ -678,7 +682,7 @@ def test_tray_helpers_import_without_a_gui_display():
     assert result.returncode == 0, result.stderr
 
 
-def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
+def test_release_requires_desktop_assets_without_android_deliverables(tmp_path):
     root = BUILDER_PATH.parents[1]
     workflow = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
     release_job = workflow.split("  publish-release:", 1)[1]
@@ -693,7 +697,6 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
         "release-dist/ocbrain-linux-amd64",
         "release-dist/ocbrain-windows-amd64.exe",
         "release-dist/ocbrain-macos-amd64",
-        "release-dist/ocbrain-android-termux.tar.gz",
         "release-dist/LICENSE",
         "release-dist/NOTICE",
         "release-dist/PKGBUILD",
@@ -714,9 +717,11 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
     ):
         assert required in release_job, f"release preflight omits required asset: {required}"
 
-    # Android APK assembly was removed; the Termux archive is the deliverable.
-    assert "apk_files=(release-dist/*.apk)" not in release_job
-    assert "No Android APK was produced" not in release_job
+    build_workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "build-android" not in build_workflow
+    assert "android-artifacts" not in release_job
+    assert "Download Android Artifacts" not in release_job
+    assert "ocbrain-android-termux.tar.gz" not in release_job
     assert "fail_on_unmatched_files: true" in release_job
 
     upload_files = release_job.split("          files: |", 1)[1].split("\n          draft:", 1)[0]
@@ -748,7 +753,6 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
             "ocbrain-start-windows-amd64.exe",
             "ocbrain-macos-amd64",
             "ocbrain-start-macos-amd64",
-            "ocbrain-android-termux.tar.gz",
             "LICENSE",
             "NOTICE",
             "PKGBUILD",
@@ -1045,7 +1049,7 @@ def test_release_version_is_read_from_checked_out_source_not_dispatch_input():
     build = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     publisher = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
 
-    assert build.count("Checkout exact dispatch commit") == 4
+    assert build.count("Checkout exact dispatch commit") == 3
     assert "github.event.inputs.version" not in build
     assert "github.event.inputs.version" not in publisher
     assert publisher.count("ref: ${{ github.event.workflow_run.head_sha }}") == 2
@@ -1057,7 +1061,7 @@ def test_all_release_build_jobs_checkout_the_dispatch_commit():
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     lines = workflow.splitlines()
 
-    for job_name in ("build-linux", "build-windows", "build-macos", "build-android"):
+    for job_name in ("build-linux", "build-windows", "build-macos"):
         start = lines.index(f"  {job_name}:")
         end = next(
             (index for index in range(start + 1, len(lines))
@@ -1122,7 +1126,7 @@ def test_release_workflow_generates_and_publishes_platform_audit_reports():
 
     linux = build.split("  build-linux:", 1)[1].split("  build-windows:", 1)[0]
     windows = build.split("  build-windows:", 1)[1].split("  build-macos:", 1)[0]
-    macos = build.split("  build-macos:", 1)[1].split("  build-android:", 1)[0]
+    macos = build.split("  build-macos:", 1)[1]
     assert linux.index("Generate linux build-environment SBOM and license report") < linux.index("Build RPM Spec & PKGBUILD")
     assert linux.index("Generate linux build-environment SBOM and license report") < linux.index("Build Debian Package")
     assert windows.index("Generate windows build-environment SBOM and license report") < windows.index("Build Windows Installer")
