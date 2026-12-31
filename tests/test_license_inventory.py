@@ -157,6 +157,32 @@ def test_license_override_rejects_conflicting_installed_metadata(tmp_path):
         inventory.complete_report(report, search_paths=[])
 
 
+def test_license_override_verifies_windows_crlf_checkout_against_git_blob(tmp_path, monkeypatch):
+    scripts_dir = tmp_path / 'scripts'
+    license_dir = tmp_path / 'licenses' / 'third-party'
+    scripts_dir.mkdir(parents=True)
+    license_dir.mkdir(parents=True)
+    fake_script = scripts_dir / 'complete_license_inventory.py'
+    fake_script.write_text('# test path root', encoding='utf-8')
+    repository_root = Path(inventory.__file__).resolve().parents[1]
+    upstream = (repository_root / 'licenses' / 'third-party' / 'tokenizers-0.22.2-LICENSE').read_bytes()
+    crlf_checkout = upstream.replace(b'\\r\\n', b'\\n').replace(b'\\n', b'\\r\\n')
+    (license_dir / 'tokenizers-0.22.2-LICENSE').write_bytes(crlf_checkout)
+    monkeypatch.setattr(inventory, '__file__', str(fake_script))
+    report = _write_report(tmp_path, _record('0.22.2', 'Apache Software License', 'tokenizers'))
+
+    completed, fallbacks, changed = inventory.complete_report(report, search_paths=[])
+
+    result = json.loads(report.read_text(encoding='utf-8'))[0]
+    source = result['LicenseTextSources'][0]
+    assert completed == ['tokenizers 0.22.2']
+    assert fallbacks == []
+    assert changed is True
+    assert source['gitBlobSha1'] == '261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64'
+    assert source['bytes'] == len(upstream)
+    assert source['sha256'] == inventory.hashlib.sha256(upstream).hexdigest()
+    assert result['LicenseTexts'][0] == upstream.decode('utf-8')
+
 def test_license_override_rejects_modified_vendored_license(tmp_path, monkeypatch):
     scripts_dir = tmp_path / "scripts"
     license_dir = tmp_path / "licenses" / "third-party"

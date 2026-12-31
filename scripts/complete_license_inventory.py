@@ -287,10 +287,15 @@ def _load_verified_license_override(
             f"{package_label}: vendored upstream license escapes the repository or is not a file"
         )
     try:
-        data = resolved.read_bytes()
+        checkout_data = resolved.read_bytes()
     except OSError as exc:
         raise ValueError(f"{package_label}: cannot read vendored upstream license: {exc}") from exc
 
+    # Git stores text blobs with LF line endings. Windows checkouts may
+    # convert the same blob to CRLF under core.autocrlf; normalize before
+    # checking the pinned Git object identity so the provenance check is
+    # platform-independent.
+    data = checkout_data.replace(b"\r\n", b"\n")
     git_object = b"blob " + str(len(data)).encode("ascii") + b"\0" + data
     git_blob_sha1 = hashlib.sha1(git_object).hexdigest()
     if git_blob_sha1 != override["git_blob_sha1"]:
