@@ -1,7 +1,9 @@
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $repoRoot 'dist'
-$installer = Get-ChildItem -LiteralPath $dist -Filter 'ocbrain-*-setup.exe' | Select-Object -First 1
+$installerCandidates = Get-ChildItem -LiteralPath $dist -Filter 'ocbrain-*-setup.exe' |
+    Where-Object { $_.Name -notmatch '-upgrade-setup\.exe$' }
+$installer = $installerCandidates | Select-Object -First 1
 if (-not $installer) { throw 'NSIS installer artifact is missing' }
 
 $installDir = Join-Path $env:RUNNER_TEMP ("ocbrain-f08-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
@@ -15,15 +17,21 @@ if (Test-Path -LiteralPath $marker) { throw 'Refusing to overwrite pre-existing 
 Set-Content -LiteralPath $marker -Value 'preserve this user state' -NoNewline
 
 $desktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'OCBrain.lnk'
+if (Test-Path -LiteralPath $desktopShortcut) { throw 'Refusing to overwrite a pre-existing OCBrain desktop shortcut' }
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$previousStartup = Get-ItemPropertyValue -Path $runKey -Name 'OCBrain' -ErrorAction SilentlyContinue
+if ($null -ne $previousStartup) { throw 'Refusing to overwrite a pre-existing OCBrain startup value' }
 
-function Invoke-Installer {
-    $process = Start-Process -FilePath $installer.FullName -ArgumentList @("/S", "/D=$installDir") -Wait -PassThru
-    if ($process.ExitCode -ne 0) { throw "NSIS installer failed with exit code $($process.ExitCode)" }
+$upgradeNsiPath = Join-Path $dist 'ocbrain_installer_upgrade.nsi'
+$upgradeInstaller = $null
+
+function Invoke-Installer([string]$Path) {
+    $process = Start-Process -FilePath $Path -ArgumentList @('/S', "/D=$installDir") -Wait -PassThru
+    if ($process.ExitCode -ne 0) { throw "NSIS installer failed with exit code $($process.ExitCode): $Path" }
 }
 
 try {
-    Invoke-Installer
+    Invoke-Installer $installer.FullName
     $required = @('ocbrain.exe', 'ocbrain-start.exe', 'LICENSE', 'NOTICE', 'third-party-licenses-windows.json', 'uninstall.exe')
     foreach ($name in $required) {
         $path = Join-Path $installDir $name
@@ -37,73 +45,17 @@ try {
     $version = (Get-Content -LiteralPath (Join-Path $repoRoot 'version.txt') -Raw).Trim()
     $upgradeVersion = "$version.1"
     $nsiPath = Join-Path $dist 'ocbrain_installer.nsi'
-    $upgradeNsiPath = Join-Path $dist 'ocbrain_installer_upgrade.nsi'
-    $upgradeInstaller = Join-Path $dist ("ocbrain-" + $upgradeVersion + "-upgrade-setup.exe")
     $nsi = Get-Content -LiteralPath $nsiPath -Raw
-    $nsi = [regex]::Replace($nsi, '(?m)^!define APP_VERSION "[^"]+"
-    foreach ($name in $required) {
-        $path = Join-Path $installDir $name
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "In-place update removed $path" }
-    }
-    if ((Get-Content -LiteralPath $marker -Raw) -ne 'preserve this user state') { throw 'Installer modified persistent user data' }
-
-    $uninstaller = Join-Path $installDir 'uninstall.exe'
-    $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
-    if ($process.ExitCode -ne 0) { throw "NSIS uninstaller failed with exit code $($process.ExitCode)" }
-    if (Test-Path -LiteralPath $installDir) { throw 'Uninstaller left the application installation directory behind' }
-    if (Test-Path -LiteralPath $desktopShortcut) { throw 'Uninstaller left the desktop shortcut behind' }
-    $startup = Get-ItemPropertyValue -Path $runKey -Name 'OCBrain' -ErrorAction SilentlyContinue
-    if ($null -ne $startup) { throw 'Uninstaller left the startup registry value behind' }
-    if ((Get-Content -LiteralPath $marker -Raw) -ne 'preserve this user state') { throw 'Uninstaller removed or modified persistent user data' }
-    Write-Host '[package-lifecycle] Windows install -> in-place update -> uninstall PASS'
-}
-finally {
-    if (Test-Path -LiteralPath $installDir) {
-        $uninstaller = Join-Path $installDir 'uninstall.exe'
-        if (Test-Path -LiteralPath $uninstaller) {
-            Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru | Out-Null
-        }
-    }
-    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
-    if (-not $stateRootExisted -and (Test-Path -LiteralPath $stateRoot)) {
-        $remaining = Get-ChildItem -LiteralPath $stateRoot -Force -ErrorAction SilentlyContinue
-        if (-not $remaining) { Remove-Item -LiteralPath $stateRoot -Force }
-    }
-}
-, ('!define APP_VERSION "' + $upgradeVersion + '"'), 1)
-    $nsi = [regex]::Replace($nsi, '(?m)^OutFile "ocbrain-[^"]+-setup\.exe"
-    foreach ($name in $required) {
-        $path = Join-Path $installDir $name
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "In-place update removed $path" }
-    }
-    if ((Get-Content -LiteralPath $marker -Raw) -ne 'preserve this user state') { throw 'Installer modified persistent user data' }
-
-    $uninstaller = Join-Path $installDir 'uninstall.exe'
-    $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
-    if ($process.ExitCode -ne 0) { throw "NSIS uninstaller failed with exit code $($process.ExitCode)" }
-    if (Test-Path -LiteralPath $installDir) { throw 'Uninstaller left the application installation directory behind' }
-    if (Test-Path -LiteralPath $desktopShortcut) { throw 'Uninstaller left the desktop shortcut behind' }
-    $startup = Get-ItemPropertyValue -Path $runKey -Name 'OCBrain' -ErrorAction SilentlyContinue
-    if ($null -ne $startup) { throw 'Uninstaller left the startup registry value behind' }
-    if ((Get-Content -LiteralPath $marker -Raw) -ne 'preserve this user state') { throw 'Uninstaller removed or modified persistent user data' }
-    Write-Host '[package-lifecycle] Windows install -> in-place update -> uninstall PASS'
-}
-finally {
-    if (Test-Path -LiteralPath $installDir) {
-        $uninstaller = Join-Path $installDir 'uninstall.exe'
-        if (Test-Path -LiteralPath $uninstaller) {
-            Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru | Out-Null
-        }
-    }
-    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
-    if (-not $stateRootExisted -and (Test-Path -LiteralPath $stateRoot)) {
-        $remaining = Get-ChildItem -LiteralPath $stateRoot -Force -ErrorAction SilentlyContinue
-        if (-not $remaining) { Remove-Item -LiteralPath $stateRoot -Force }
-    }
-}
-, ('OutFile "ocbrain-' + $upgradeVersion + '-upgrade-setup.exe"'), 1)
+    $appVersionPattern = '(?m)^!define APP_VERSION "[^"]+"$'
+    $outFilePattern = '(?m)^OutFile "ocbrain-[^"]+-setup\.exe"$'
+    if (-not [regex]::IsMatch($nsi, $appVersionPattern)) { throw 'NSIS script has no APP_VERSION define' }
+    if (-not [regex]::IsMatch($nsi, $outFilePattern)) { throw 'NSIS script has no versioned OutFile declaration' }
+    $nsi = [regex]::Replace($nsi, $appVersionPattern, ('!define APP_VERSION "' + $upgradeVersion + '"'), 1)
+    $nsi = [regex]::Replace($nsi, $outFilePattern, ('OutFile "ocbrain-' + $upgradeVersion + '-upgrade-setup.exe"'), 1)
     if (-not $nsi.Contains('!define APP_VERSION "' + $upgradeVersion + '"')) { throw 'Could not set the higher NSIS app version' }
+    $upgradeInstaller = Join-Path $dist ("ocbrain-" + $upgradeVersion + "-upgrade-setup.exe")
     Set-Content -LiteralPath $upgradeNsiPath -Value $nsi -NoNewline
+
     $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
     if (-not (Test-Path -LiteralPath $makensis -PathType Leaf)) { throw 'NSIS compiler is missing from the hosted runner' }
     Push-Location $dist
@@ -113,11 +65,11 @@ finally {
     }
     finally { Pop-Location }
     if (-not (Test-Path -LiteralPath $upgradeInstaller -PathType Leaf)) { throw 'Higher-version NSIS installer was not produced' }
-    $upgradeProcess = Start-Process -FilePath $upgradeInstaller -ArgumentList @('/S', "/D=$installDir") -Wait -PassThru
-    if ($upgradeProcess.ExitCode -ne 0) { throw "NSIS in-place upgrade failed with exit code $($upgradeProcess.ExitCode)" }
+
+    Invoke-Installer $upgradeInstaller
     foreach ($name in $required) {
         $path = Join-Path $installDir $name
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "In-place update removed $path" }
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Higher-version update removed $path" }
     }
     if ((Get-Content -LiteralPath $marker -Raw) -ne 'preserve this user state') { throw 'Installer modified persistent user data' }
 
@@ -129,7 +81,7 @@ finally {
     $startup = Get-ItemPropertyValue -Path $runKey -Name 'OCBrain' -ErrorAction SilentlyContinue
     if ($null -ne $startup) { throw 'Uninstaller left the startup registry value behind' }
     if ((Get-Content -LiteralPath $marker -Raw) -ne 'preserve this user state') { throw 'Uninstaller removed or modified persistent user data' }
-    Write-Host '[package-lifecycle] Windows install -> in-place update -> uninstall PASS'
+    Write-Host '[package-lifecycle] Windows install -> higher-version upgrade -> uninstall PASS'
 }
 finally {
     if (Test-Path -LiteralPath $installDir) {
@@ -137,7 +89,12 @@ finally {
         if (Test-Path -LiteralPath $uninstaller) {
             Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru | Out-Null
         }
+        if (Test-Path -LiteralPath $installDir) {
+            Remove-Item -LiteralPath $installDir -Recurse -Force
+        }
     }
+    Remove-Item -LiteralPath $upgradeInstaller -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $upgradeNsiPath -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
     if (-not $stateRootExisted -and (Test-Path -LiteralPath $stateRoot)) {
         $remaining = Get-ChildItem -LiteralPath $stateRoot -Force -ErrorAction SilentlyContinue
