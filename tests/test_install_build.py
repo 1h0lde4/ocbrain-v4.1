@@ -507,6 +507,7 @@ def test_install_sh_macos_uses_versioned_release_cask():
 
 
 
+@pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="macOS installer fixture requires bash")
 def test_install_sh_macos_uses_package_launchagent_for_cask_and_absolute_path_for_pip(tmp_path):
     source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
     start = source.index("install_macos() {")
@@ -535,6 +536,15 @@ def test_install_sh_macos_uses_package_launchagent_for_cask_and_absolute_path_fo
         home = tmp_path / case
         home.mkdir()
         launch_log = home / "launchctl.log"
+        if not cask_succeeds:
+            legacy_dir = home / "Library" / "LaunchAgents"
+            legacy_dir.mkdir(parents=True)
+            (legacy_dir / "io.ocbrain.plist").write_text(
+                '<plist><dict><key>Label</key><string>io.ocbrain</string>'
+                '<key>ProgramArguments</key><array><string>ocbrain-start</string></array>'
+                '</dict></plist>',
+                encoding="utf-8",
+            )
         harness = f"""
 ok() {{ :; }}
 warn() {{ :; }}
@@ -572,7 +582,9 @@ install_macos
         plist = plistlib.load(stream)
     assert plist["Label"] == "io.ocbrain"
     assert plist["ProgramArguments"] == [str(service)]
-    assert "bootstrap gui/" in launch_log.read_text(encoding="utf-8")
+    launch_commands = launch_log.read_text(encoding="utf-8")
+    assert "bootout gui/" in launch_commands
+    assert "bootstrap gui/" in launch_commands
 
 def test_install_sh_banner_version_is_dynamic():
     source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
