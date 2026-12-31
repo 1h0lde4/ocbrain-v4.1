@@ -994,6 +994,13 @@ def test_release_asset_verifier_requires_both_macos_architecture_reports(tmp_pat
             json.dumps([{
                 "Name": "fixture", "Version": "1.0", "License": "MIT",
                 "LicenseTexts": ["MIT fixture license text"],
+                "NoticeText": ["UNKNOWN"],
+                "NoticeTextSources": [],
+                "NoticeFileScan": {
+                    "status": "no-record-listed-notice-files",
+                    "recordEntries": 0,
+                    "matchedFiles": 0,
+                },
             }]),
             encoding="utf-8",
         )
