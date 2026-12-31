@@ -513,6 +513,9 @@ def test_linux_native_package_lifecycle_verifiers_cover_install_upgrade_and_remo
     assert "makepkg --noconfirm" in arch
     assert "pacman -U --noconfirm" in arch
     assert "pacman -R --noconfirm ocbrain" in arch
+    assert "--entrypoint /usr/bin/bash" in arch
+    assert "Refusing to alter pre-existing Arch user state" in arch
+    assert "printf '%s\\n' 'preserve this user state'" in arch
     assert ".f08-package-lifecycle-sentinel" in deb_rpm and ".f08-package-lifecycle-sentinel" in arch
 
 def test_debian_installer_falls_back_when_apt_metadata_refresh_fails():

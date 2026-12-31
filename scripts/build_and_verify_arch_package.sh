@@ -25,7 +25,7 @@ if ! grep -q "file:///workspace/sources/ocbrain-linux-amd64" "$ARCH_ROOT/release
   echo "::error::Arch test recipe source substitution failed"
   exit 1
 fi
-docker run --rm --platform linux/amd64 -e OCBRAIN_VERSION="$VERSION" -v "$ARCH_ROOT:/workspace" archlinux:base-devel bash -s <<'ARCH'
+docker run --rm --platform linux/amd64 --entrypoint /usr/bin/bash -e OCBRAIN_VERSION="$VERSION" -v "$ARCH_ROOT:/workspace" archlinux:base-devel -s <<'ARCH'
 set -euo pipefail
 pacman -Syu --noconfirm
 id builder >/dev/null 2>&1 || useradd -m builder
@@ -36,8 +36,10 @@ release_package="$(find /workspace/release -maxdepth 1 -type f -name "*.pkg.tar.
 upgrade_package="$(find /workspace/upgrade -maxdepth 1 -type f -name "*.pkg.tar.zst" -print -quit)"
 test -s "$release_package"
 test -s "$upgrade_package"
-mkdir -p /root/.local/share/ocbrain
-printf "preserve this user state\\n" > /root/.local/share/ocbrain/.f08-package-lifecycle-sentinel
+state_root="/root/.local/share/ocbrain"
+if [[ -e "$state_root" ]]; then echo "::error::Refusing to alter pre-existing Arch user state"; exit 1; fi
+mkdir -p "$state_root"
+printf '%s\n' 'preserve this user state' > /root/.local/share/ocbrain/.f08-package-lifecycle-sentinel
 pacman -U --noconfirm "$release_package"
 pacman -Qk ocbrain
 for path in /usr/bin/ocbrain /usr/bin/ocbrain-start /usr/share/licenses/ocbrain/LICENSE /usr/share/licenses/ocbrain/NOTICE /usr/share/doc/ocbrain/third-party-licenses-linux.json; do test -f "$path"; done
@@ -50,7 +52,8 @@ for path in /usr/bin/ocbrain /usr/bin/ocbrain-start /usr/share/licenses/ocbrain/
 test "$(cat /root/.local/share/ocbrain/.f08-package-lifecycle-sentinel)" = "preserve this user state"
 mkdir -p /workspace/artifacts
 cp "$release_package" /workspace/artifacts/
-rm -rf /root/.local/share/ocbrain
+rm -f /root/.local/share/ocbrain/.f08-package-lifecycle-sentinel
+rmdir /root/.local/share/ocbrain 2>/dev/null || true
 ARCH
 package="$(find "$ARCH_ROOT/artifacts" -maxdepth 1 -type f -name "*.pkg.tar.zst" -print -quit)"
 test -s "$package"
