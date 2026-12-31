@@ -10,6 +10,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
+from typing import Optional
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 IS_FROZEN = bool(getattr(sys, "frozen", False))
@@ -21,18 +22,35 @@ IS_SOURCE_CHECKOUT = (
 )
 
 
-def _user_data_root() -> Path:
+def _absolute_env(var: str) -> Optional[Path]:
+    """Resolve an environment variable to an absolute path, or None when unset.
+
+    A relative value would place runtime state under a working-directory-relative
+    root, so it is rejected instead of silently producing cwd-dependent storage
+    paths.
+    """
+    value = os.environ.get(var)
+    if value is None:
+        return None
+    candidate = Path(value).expanduser()
+    if not candidate.is_absolute():
+        raise ValueError(f"{var} must be an absolute path; got {value!r}")
+    return candidate
+
+
+def _user_data_root(platform: Optional[str] = None) -> Path:
     home = Path.home()
-    if sys.platform.startswith("win"):
-        base = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+    platform = platform or sys.platform
+    if platform.startswith("win"):
+        base = _absolute_env("LOCALAPPDATA") or home / "AppData" / "Local"
         return base / "OCBrain"
-    if sys.platform == "darwin":
+    if platform == "darwin":
         return home / "Library" / "Application Support" / "OCBrain"
-    base = Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share")
+    base = _absolute_env("XDG_DATA_HOME") or home / ".local" / "share"
     return base / "ocbrain"
 
 
-RUNTIME_ROOT = PROJECT_ROOT if IS_SOURCE_CHECKOUT else _user_data_root()
+RUNTIME_ROOT = PROJECT_ROOT if IS_SOURCE_CHECKOUT else _user_data_root(sys.platform)
 
 
 def _state_dir(runtime_root: Path) -> Path:

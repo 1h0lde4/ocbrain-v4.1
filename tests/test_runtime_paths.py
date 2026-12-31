@@ -249,3 +249,43 @@ def test_wheel_install_token_path_uses_per_user_directory(monkeypatch, tmp_path)
         home=str(tmp_path),
     )
     assert path == expected
+
+
+def test_absolute_env_returns_none_when_unset(monkeypatch):
+    monkeypatch.delenv("OCBRAIN_TEST_VAR", raising=False)
+    assert paths._absolute_env("OCBRAIN_TEST_VAR") is None
+
+
+def test_absolute_env_returns_absolute_path(monkeypatch, tmp_path):
+    monkeypatch.setenv("OCBRAIN_TEST_VAR", str(tmp_path))
+    assert paths._absolute_env("OCBRAIN_TEST_VAR") == tmp_path.resolve()
+
+
+def test_absolute_env_rejects_relative_path(monkeypatch):
+    monkeypatch.setenv("OCBRAIN_TEST_VAR", ".relative/path")
+    with pytest.raises(ValueError, match="must be an absolute path"):
+        paths._absolute_env("OCBRAIN_TEST_VAR")
+
+
+def test_user_data_root_rejects_relative_localappdata(monkeypatch, tmp_path):
+    monkeypatch.setenv("LOCALAPPDATA", ".relative")
+    with pytest.raises(ValueError, match="LOCALAPPDATA must be an absolute path"):
+        paths._user_data_root(platform="win32")
+
+
+def test_user_data_root_rejects_relative_xdg_data_home(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_DATA_HOME", "relative/path")
+    with pytest.raises(ValueError, match="XDG_DATA_HOME must be an absolute path"):
+        paths._user_data_root(platform="linux")
+
+
+def test_user_data_root_uses_absolute_localappdata(monkeypatch, tmp_path):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local-app-data"))
+    expected = (tmp_path / "local-app-data") / "OCBrain"
+    assert paths._user_data_root(platform="win32") == expected
+
+
+def test_user_data_root_uses_absolute_xdg_data_home(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg-data"))
+    expected = (tmp_path / "xdg-data") / "ocbrain"
+    assert paths._user_data_root(platform="linux") == expected
