@@ -203,7 +203,9 @@ def test_macos_installer_uses_the_versioned_release_cask_not_an_unpublished_tap(
     assert 'brew install --cask "$cask_url"' in installer
     assert 'releases/download/v${INSTALLER_VERSION}/ocbrain.rb' in installer
     assert 'brew tap "1h0lde4/ocbrain-v4.1"' not in installer
-    assert 'ocbrain-start</string>' in installer
+    assert 'service_executable="$(command -v ocbrain-start || true)"' in installer
+    assert '"ProgramArguments": [executable]' in installer
+    assert '<array><string>ocbrain-start</string></array>' not in installer
 
 
 def test_active_install_and_project_urls_use_the_current_repository():
