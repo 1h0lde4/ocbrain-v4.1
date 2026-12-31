@@ -556,6 +556,7 @@ pkgdesc="Local AI assistant with self-learning expert modules"
 arch=('x86_64')
 url="https://github.com/1h0lde4/ocbrain-v4.1"
 license=('Apache-2.0')
+options=('docs')
 source=(
   "ocbrain-linux-amd64::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-linux-amd64"
   "ocbrain-start-linux-amd64::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/ocbrain-start-linux-amd64"

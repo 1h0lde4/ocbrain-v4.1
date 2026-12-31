@@ -280,6 +280,7 @@ def test_arch_recipe_uses_spdx_and_hashes_exact_source_bytes(build_tree):
 
     recipe = (dist / "PKGBUILD").read_text(encoding="utf-8")
     assert "license=('Apache-2.0')" in recipe
+    assert "options=('docs')" in recipe
     assert "https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain-linux-amd64" in recipe
     assert "third-party-licenses-linux.json::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/third-party-licenses-linux.json" in recipe
     assert "ocbrain-start-linux-amd64" in recipe

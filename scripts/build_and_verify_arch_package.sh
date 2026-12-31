@@ -44,12 +44,15 @@ release_package="$(find /workspace/release -maxdepth 1 -type f -name "ocbrain-${
 upgrade_package="$(find /workspace/upgrade -maxdepth 1 -type f -name "ocbrain-${OCBRAIN_VERSION}-2-*.pkg.tar.zst" -print -quit)"
 test -s "$release_package"
 test -s "$upgrade_package"
+echo "[package-lifecycle] Arch package documentation and license payload:"
+bsdtar -tf "$release_package" | grep -E '(^|/)usr/share/(doc|licenses)/ocbrain/' || true
 state_root="/root/.local/share/ocbrain"
 if [[ -e "$state_root" ]]; then echo "::error::Refusing to alter pre-existing Arch user state"; exit 1; fi
 mkdir -p "$state_root"
 printf '%s\n' 'preserve this user state' > /root/.local/share/ocbrain/.f08-package-lifecycle-sentinel
 pacman -U --noconfirm "$release_package"
 pacman -Qk ocbrain
+pacman -Ql ocbrain
 for path in /usr/bin/ocbrain /usr/bin/ocbrain-start /usr/share/licenses/ocbrain/LICENSE /usr/share/licenses/ocbrain/NOTICE /usr/share/doc/ocbrain/third-party-licenses-linux.json; do test -f "$path"; done
 test "$(pacman -Q --qf "%v-%r" ocbrain)" = "$OCBRAIN_VERSION-1"
 pacman -U --noconfirm "$upgrade_package"
