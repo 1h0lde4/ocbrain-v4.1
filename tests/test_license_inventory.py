@@ -166,7 +166,7 @@ def test_license_override_verifies_windows_crlf_checkout_against_git_blob(tmp_pa
     fake_script.write_text('# test path root', encoding='utf-8')
     repository_root = Path(inventory.__file__).resolve().parents[1]
     upstream = (repository_root / 'licenses' / 'third-party' / 'tokenizers-0.22.2-LICENSE').read_bytes()
-    crlf_checkout = upstream.replace(b'\\r\\n', b'\\n').replace(b'\\n', b'\\r\\n')
+    crlf_checkout = upstream.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
     (license_dir / 'tokenizers-0.22.2-LICENSE').write_bytes(crlf_checkout)
     monkeypatch.setattr(inventory, '__file__', str(fake_script))
     report = _write_report(tmp_path, _record('0.22.2', 'Apache Software License', 'tokenizers'))
@@ -182,6 +182,7 @@ def test_license_override_verifies_windows_crlf_checkout_against_git_blob(tmp_pa
     assert source['bytes'] == len(upstream)
     assert source['sha256'] == inventory.hashlib.sha256(upstream).hexdigest()
     assert result['LicenseTexts'][0] == upstream.decode('utf-8')
+
 
 def test_license_override_rejects_modified_vendored_license(tmp_path, monkeypatch):
     scripts_dir = tmp_path / "scripts"
