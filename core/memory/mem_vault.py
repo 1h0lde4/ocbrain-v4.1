@@ -6,8 +6,6 @@ import re
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
 
-from core.runtime.paths import DATA_DIR
-
 from core.runtime.paths import MEMORY_DIR
 
 logger = logging.getLogger("ocbrain.memory.vault")
@@ -16,8 +14,8 @@ class MemoryVault:
     """
     Storage layer for structured knowledge derived from the web-learning pipeline.
     """
-    def __init__(self, storage_dir: str = str(DATA_DIR / "memory" )):
-        self.storage_dir = storage_dir
+    def __init__(self, storage_dir: Optional[str] = None):
+        self.storage_dir = str(MEMORY_DIR if storage_dir is None else storage_dir)
         self.entries = []
         self._ensure_dir()
         self._load()

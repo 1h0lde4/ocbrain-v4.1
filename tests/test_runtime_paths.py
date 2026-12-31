@@ -80,3 +80,14 @@ def test_packaged_config_defaults_track_source_config_with_version_alignment():
     source_yaml = (root / "config" / "settings.yaml").read_text(encoding="utf-8")
     packaged_yaml = (root / "core" / "defaults" / "config" / "settings.yaml").read_text(encoding="utf-8")
     assert source_yaml.replace('version: "0.1.0"', 'version: "1.0.0"') == packaged_yaml
+
+def test_memory_vault_defaults_to_shared_persistent_memory_root(tmp_path, monkeypatch):
+    from core.memory import mem_vault
+
+    expected = tmp_path / ".data" / "memory"
+    monkeypatch.setattr(mem_vault, "MEMORY_DIR", expected)
+
+    vault = mem_vault.MemoryVault()
+
+    assert Path(vault.storage_dir) == expected
+    assert expected.is_dir()

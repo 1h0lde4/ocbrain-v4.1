@@ -498,10 +498,12 @@ def test_install_sh_copr_slug_uses_github_repo():
     assert '${GITHUB_REPO/\\//\\/}' not in source
 
 
-def test_install_sh_macos_tap_not_placeholder():
+def test_install_sh_macos_uses_versioned_release_cask():
     source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
     assert 'YOUR_USERNAME/ocbrain' not in source
-    assert 'brew tap "1h0lde4/ocbrain-v4.1"' in source
+    assert 'local cask_url="https://github.com/${GITHUB_REPO}/releases/download/v${INSTALLER_VERSION}/ocbrain.rb"' in source
+    assert 'brew install --cask "$cask_url"' in source
+    assert 'brew tap "1h0lde4/ocbrain-v4.1"' not in source
 
 
 def test_install_sh_banner_version_is_dynamic():

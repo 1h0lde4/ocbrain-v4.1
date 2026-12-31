@@ -164,6 +164,7 @@ print("wheel runtime smoke test passed")
         env["HOME"] = str(root / "home")
         result = subprocess.run(
             [sys.executable, "-c", smoke],
+            cwd=root,
             env=env,
             capture_output=True,
             text=True,

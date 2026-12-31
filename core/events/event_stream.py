@@ -202,10 +202,12 @@ class SQLiteEventStore(EventStore):
     All writes are through a single connection to maintain sequence ordering.
     """
 
-    def __init__(self, db_path: str = str(STATE_DIR / "events" / "stream.db"), *,
+    def __init__(self, db_path: Optional[str] = None, *,
                  clock: Callable[[], float] = time.time,
                  busy_timeout_s: float = 5.0) -> None:
-        self._db_path = db_path
+        if db_path is None:
+            db_path = str(STATE_DIR / "events" / "stream.db")
+        self._db_path = str(db_path)
         # The clock a fence's lease expiry is judged by. It is the SAME clock the claim
         # store uses (SqliteClaimStore.from_event_store shares it), so claim operations
         # and the protected insert can never disagree about "now".
