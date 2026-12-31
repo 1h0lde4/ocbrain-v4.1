@@ -159,7 +159,7 @@ def test_debian_package_uses_usr_bin_and_usr_lib_for_managed_files(build_tree, m
 
 def test_debian_copyright_fails_closed_without_verbatim_dependency_license_text(tmp_path):
     copyright_file = tmp_path / "copyright"
-    copyright_file.write_text("OCBrain project license reference\\n", encoding="utf-8")
+    copyright_file.write_text("OCBrain project license reference\n", encoding="utf-8")
     inventory = tmp_path / "third-party-licenses-linux.json"
     inventory.write_text(
         """[
@@ -181,9 +181,87 @@ def test_debian_copyright_fails_closed_without_verbatim_dependency_license_text(
     )
 
 
-def test_debian_copyright_references_debian_common_license_when_text_is_not_embedded(tmp_path):
+def test_debian_copyright_includes_notice_text_and_record_verified_source(tmp_path):
+    copyright_file = tmp_path / "copyright"
+    copyright_file.write_text("OCBrain project license reference\n", encoding="utf-8")
+    inventory = tmp_path / "third-party-licenses-linux.json"
+    inventory.write_text(
+        json.dumps([{
+            "Name": "notice-fixture",
+            "Version": "1.0",
+            "License": "MIT",
+            "LicenseTexts": ["MIT fixture license text"],
+            "NoticeText": ["Third-party attribution notice."],
+            "NoticeTextSources": [{
+                "path": "notice_fixture-1.0.dist-info/NOTICE.txt",
+                "sha256": "a" * 64,
+                "recordHash": "sha256=qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqo",
+                "bytes": 31,
+            }],
+        }]),
+        encoding="utf-8",
+    )
+
+    BUILDER.append_debian_third_party_license_texts(copyright_file, inventory)
+
+    text = copyright_file.read_text(encoding="utf-8")
+    assert "Third-party NOTICE texts reported for notice-fixture 1.0:" in text
+    assert "Third-party attribution notice." in text
+    assert "notice_fixture-1.0.dist-info/NOTICE.txt" in text
+    assert f"SHA-256: {'a' * 64}" in text
+
+
+def test_debian_copyright_rejects_unsafe_notice_source_identity(tmp_path):
     copyright_file = tmp_path / "copyright"
     copyright_file.write_text("OCBrain project license reference\\n", encoding="utf-8")
+    inventory = tmp_path / "third-party-licenses-linux.json"
+    inventory.write_text(
+        json.dumps([{
+            "Name": "notice-fixture",
+            "Version": "1.0",
+            "License": "MIT",
+            "LicenseTexts": ["MIT fixture license text"],
+            "NoticeText": ["Third-party attribution notice."],
+            "NoticeTextSources": [{
+                "path": "../outside/NOTICE",
+                "sha256": "a" * 64,
+                "recordHash": "sha256=YQ",
+                "bytes": 31,
+            }],
+        }]),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="Malformed NOTICE source identity"):
+        BUILDER.append_debian_third_party_license_texts(copyright_file, inventory)
+
+
+def test_debian_copyright_ignores_notice_placeholder(tmp_path):
+    copyright_file = tmp_path / "copyright"
+    copyright_file.write_text("OCBrain project license reference\n", encoding="utf-8")
+    inventory = tmp_path / "third-party-licenses-linux.json"
+    inventory.write_text(
+        json.dumps([{
+            "Name": "notice-placeholder",
+            "Version": "1.0",
+            "License": "MIT",
+            "LicenseTexts": ["MIT fixture license text"],
+            "NoticeText": ["UNKNOWN"],
+            "NoticeTextSources": [],
+        }]),
+        encoding="utf-8",
+    )
+
+    BUILDER.append_debian_third_party_license_texts(copyright_file, inventory)
+
+    text = copyright_file.read_text(encoding="utf-8")
+    assert "Package: notice-placeholder" in text
+    assert "Third-party NOTICE texts reported for notice-placeholder" not in text
+
+
+def test_debian_copyright_references_debian_common_license_when_text_is_not_embedded(tmp_path):
+    copyright_file = tmp_path / "copyright"
+    copyright_file.write_text("OCBrain project license reference\n", encoding="utf-8")
     inventory = tmp_path / "third-party-licenses-linux.json"
     inventory.write_text(
         """[

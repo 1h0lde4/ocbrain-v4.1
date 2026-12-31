@@ -3,6 +3,7 @@ install/build.py — CI packaging script.
 Run by GitHub Actions on every tagged release.
 Builds .deb, .rpm, PKGBUILD, .exe (NSIS), .pkg (macOS) from one script.
 """
+import base64
 import hashlib
 import json
 import os
@@ -12,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 from datetime import date
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).parent.parent
 
@@ -43,6 +44,27 @@ def copy_license_documents(destination):
                 f"Required licensing document is missing: {source}"
             )
         shutil.copy2(source, destination / filename)
+
+
+def _normalize_notice_texts(record, index):
+    """Return real third-party NOTICE texts, rejecting malformed placeholders."""
+    value = record.get("NoticeText")
+    if value is None:
+        return []
+    if isinstance(value, str):
+        stripped = value.strip()
+        return [] if not stripped or stripped.upper() in {"UNKNOWN", "NOASSERTION"} else [value]
+    if not isinstance(value, list):
+        raise ValueError(f"Malformed verbatim notice text for third-party record {index}")
+    if any(not isinstance(item, str) for item in value):
+        raise ValueError(f"Malformed verbatim notice text for third-party record {index}")
+    placeholders = [
+        not item.strip() or item.strip().upper() in {"UNKNOWN", "NOASSERTION"}
+        for item in value
+    ]
+    if any(placeholders) and not all(placeholders):
+        raise ValueError(f"Mixed placeholder and verbatim notice text for third-party record {index}")
+    return [] if all(placeholders) else value
 
 
 def _normalize_license_texts(record, index):
@@ -230,11 +252,62 @@ def append_debian_third_party_license_texts(copyright_path, license_report_path)
                 )
             sections.append("")
 
-        # pip-licenses 6.0.2 emits a singular NoticeText output field. Its
-        # formatter selects the first value from the distribution's notice
-        # list, so it cannot establish a complete set of third-party NOTICE
-        # texts. Keep the report as a sidecar; do not treat that field as
-        # exhaustive NOTICE preservation in the Debian copyright file.
+        notice_texts = _normalize_notice_texts(record, index)
+        if notice_texts:
+            sections.extend(
+                [
+                    f"Third-party NOTICE texts reported for {name} {version}:",
+                    "",
+                ]
+            )
+            for notice_index, notice_text in enumerate(notice_texts, start=1):
+                sections.append(f"NOTICE text {notice_index}:")
+                sections.append("")
+                sections.append(notice_text)
+                if not notice_text.endswith("\n"):
+                    sections.append("")
+                sections.append("")
+
+        notice_sources = record.get("NoticeTextSources", [])
+        if not isinstance(notice_sources, list):
+            raise ValueError(
+                f"Malformed NOTICE source list for third-party package {name} {version}"
+            )
+        if notice_sources:
+            sections.append(f"RECORD-verified NOTICE source files for {name} {version}:")
+            for source in notice_sources:
+                if not isinstance(source, dict):
+                    raise ValueError(
+                        f"Malformed NOTICE source record for third-party package {name} {version}"
+                    )
+                source_path = source.get("path")
+                source_sha256 = source.get("sha256")
+                record_hash = source.get("recordHash")
+                source_bytes = source.get("bytes")
+                relative = PurePosixPath(source_path) if isinstance(source_path, str) else PurePosixPath(".")
+                if (
+                    not isinstance(source_path, str)
+                    or not source_path.strip()
+                    or "\\" in source_path
+                    or relative.is_absolute()
+                    or ".." in relative.parts
+                    or not relative.parts
+                    or not isinstance(source_sha256, str)
+                    or len(source_sha256) != 64
+                    or any(character not in "0123456789abcdef" for character in source_sha256)
+                    or not isinstance(record_hash, str)
+                    or record_hash != "sha256=" + base64.urlsafe_b64encode(
+                        bytes.fromhex(source_sha256)
+                    ).rstrip(b"=").decode("ascii")
+                    or isinstance(source_bytes, bool)
+                    or not isinstance(source_bytes, int)
+                    or source_bytes <= 0
+                ):
+                    raise ValueError(
+                        f"Malformed NOTICE source identity for third-party package {name} {version}"
+                    )
+                sections.append(f"  {source_path} (SHA-256: {source_sha256})")
+            sections.append("")
 
     copyright_file = Path(copyright_path)
     with copyright_file.open("a", encoding="utf-8", newline="") as stream:
@@ -416,14 +489,15 @@ Third-party materials:
 Third-party software, dependencies, assets, models, datasets, and other
 separately licensed materials are not relicensed by the project Apache
 license. They retain their own applicable copyright and license terms.
-The companion third-party-licenses-linux.json records the source
-inventory, including NOTICE information reported by the scanner. The 6.0.2
-scanner output exposes NOTICE text through a singular field and does not
-establish a complete set of NOTICE files; that part of third-party notice
-preservation remains an explicit release obligation. This inventory is not
-a file-level determination of which components PyInstaller embeds, and it
-does not establish clearance for every native library or other non-Python
-item in the application binary.
+The companion third-party-licenses-linux.json records the Python
+distribution inventory, pip-reported NOTICE text, and a bounded scan of
+conventional NOTICE filenames listed in installed distribution RECORD files.
+RECORD-verified NOTICE source paths and SHA-256 digests are recorded separately.
+A result with no matching conventional filename is not proof that no other
+NOTICE or attribution obligation exists. This inventory is not a file-level
+determination of which components PyInstaller embeds, and it does not establish
+clearance for every native library or other non-Python item in the application
+binary.
 """,
         encoding="utf-8",
     )
