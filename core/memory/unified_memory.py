@@ -1207,9 +1207,15 @@ class UnifiedMemory:
 _unified_memory: Optional[UnifiedMemory] = None
 
 
-def get_unified_memory(db_prefix: str = ".data/memory") -> UnifiedMemory:
-    """Return (or create) the shared UnifiedMemory singleton."""
+def get_unified_memory(db_prefix: Optional[str] = None) -> UnifiedMemory:
+    """Return (or create) the shared UnifiedMemory singleton.
+
+    By default the persistent backend prefix follows the installation-aware
+    MEMORY_DIR. Callers may still provide an explicit prefix for isolated stores.
+    """
     global _unified_memory
     if _unified_memory is None:
-        _unified_memory = UnifiedMemory(db_prefix=db_prefix)
+        _unified_memory = UnifiedMemory(
+            db_prefix=str(MEMORY_DIR) if db_prefix is None else db_prefix
+        )
     return _unified_memory

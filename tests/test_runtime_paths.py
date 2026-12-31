@@ -132,3 +132,17 @@ def test_secondary_runtime_writers_use_the_shared_state_root(tmp_path, monkeypat
     assert Path(quarantine.storage_path) == expected / "learning" / "quarantine.jsonl"
     assert Path(claim_store.db_path) == expected / "events" / "workflow_claims.db"
     assert (expected / "events" / "workflow_claims.db").is_file()
+
+
+def test_unified_memory_factory_defaults_to_shared_memory_root(tmp_path, monkeypatch):
+    from core.memory import unified_memory
+
+    expected = tmp_path / ".data" / "memory"
+    monkeypatch.setattr(unified_memory, "MEMORY_DIR", expected)
+    monkeypatch.setattr(unified_memory, "_unified_memory", None)
+
+    memory = unified_memory.get_unified_memory()
+
+    assert Path(memory._storage.db_path) == expected / "unified.db"
+    assert Path(memory._archive.db_path) == expected / "archive.db"
+    assert (expected / "unified.db").is_file()

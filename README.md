@@ -355,6 +355,8 @@ Mutable state is installation-aware. Source checkouts keep their existing reposi
 
 Packaged default configuration is copied on first run without overwriting existing user configuration. Module Python sources are synchronized into the persistent module directory while module knowledge and weights remain there across application upgrades.
 
+For deployments and test environments that need to isolate writable runtime state, set `OCBRAIN_STATE_DIR` to an **absolute path** before starting OCBrain. When unset, source checkouts use the repository's `.data` directory; wheel and frozen installations use their per-user application-data root.
+
 Review `<user-data-root>/config/settings.toml` and the selected model/provider configuration before starting the service. OCBrain does not bundle a model server; local inference must be supplied by a configured local provider.
 
 Run the test suite with:
