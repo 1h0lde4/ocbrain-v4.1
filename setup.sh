@@ -473,18 +473,18 @@ step_sentence_transformers() {
     #   transformers>=4.56.2  — satisfies trl 1.2.0 AND sentence-transformers
     #   tokenizers>=0.21      — required by transformers 4.56+
     #   huggingface_hub>=0.26 — required by transformers 4.56+
-    #   sentence-transformers>=3.0.1 — the target package
+    #   sentence-transformers>=5.6.0 — the target package
     # NO upper-bound caps — let pip find a consistent set.
     info "  Resolving huggingface ecosystem in single pass..."
-    if pip_install "huggingface ecosystem"         "huggingface_hub>=0.26"         "tokenizers>=0.21"         "transformers>=4.56.2"         "sentence-transformers>=3.0.1"         --quiet; then
+    if pip_install "huggingface ecosystem"         "huggingface_hub>=0.26"         "tokenizers>=0.21"         "transformers>=4.56.2"         "sentence-transformers>=5.6.0"         --quiet; then
         : # success path below
     else
         # Retry without --prefer-binary (tokenizers may need source build)
         warn "  Retrying without binary restriction..."
-        "$PIP" install             --no-cache-dir             --timeout 180             "huggingface_hub>=0.26"             "tokenizers>=0.21"             "transformers>=4.56.2"             "sentence-transformers>=3.0.1"             || {
+        "$PIP" install             --no-cache-dir             --timeout 180             "huggingface_hub>=0.26"             "tokenizers>=0.21"             "transformers>=4.56.2"             "sentence-transformers>=5.6.0"             || {
                 # Final fallback: force-compile tokenizers from source
                 warn "  Final fallback: source build for tokenizers..."
-                "$PIP" install                     --no-cache-dir                     --timeout 300                     --no-binary tokenizers                     "huggingface_hub>=0.26"                     "tokenizers>=0.21"                     "transformers>=4.56.2"                     "sentence-transformers>=3.0.1"                     || die "sentence-transformers install failed after all attempts.\nEnsure Rust is installed: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh\nThen re-run: RESET_INSTALL=1 bash setup.sh"
+                "$PIP" install                     --no-cache-dir                     --timeout 300                     --no-binary tokenizers                     "huggingface_hub>=0.26"                     "tokenizers>=0.21"                     "transformers>=4.56.2"                     "sentence-transformers>=5.6.0"                     || die "sentence-transformers install failed after all attempts.\nEnsure Rust is installed: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh\nThen re-run: RESET_INSTALL=1 bash setup.sh"
             }
     fi
 
@@ -697,7 +697,8 @@ run_step "s7_core_a"     "Core packages (Phase A)"           step_core_a
 run_step "s8_core_b"     "Core packages (Phase B — compile)" step_core_b
 run_step "s9_torch"     "torch (CPU — always required)"     step_torch_cpu
 run_step "s9_chromadb"   "chromadb + sqlite3 check"          step_chromadb
-run_step "s10_sentrans"  "sentence-transformers stack"       step_sentence_transformers
+# New step key: installs made before the 5.6.0 floor (CVE-2026-68770) must run this step again.
+run_step "s10_sentrans_cve68770"  "sentence-transformers stack"       step_sentence_transformers
 run_step "s11_project"   "OCBrain package install"           step_project
 run_step "s12_spacy"     "spaCy language model"              step_spacy_model
 step_training   # optional — not wrapped in run_step (interactive prompt)
