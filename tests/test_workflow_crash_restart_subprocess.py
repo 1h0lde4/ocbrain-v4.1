@@ -33,7 +33,7 @@ def _run_child(mode: str, db: Path, log: Path, instance_id: str = "") -> subproc
     env["PYTHONPATH"] = str(REPO) + os.pathsep + env.get("PYTHONPATH", "")
     return subprocess.run(
         [sys.executable, str(CHILD), str(REPO), mode, str(db), str(log), instance_id],
-        cwd=str(REPO), env=env, capture_output=True, text=True, timeout=120,
+        cwd=str(db.parent), env=env, capture_output=True, text=True, timeout=120,
     )
 
 
