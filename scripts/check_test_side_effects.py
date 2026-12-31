@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-PROTECTED_ROOTS = ("config", "modules", "data", "workspace")
+PROTECTED_ROOTS = ("config", "modules", "data", ".data", "workspace")
 
 
 def _entry(path: Path, relative: str) -> dict[str, Any]:

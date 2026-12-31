@@ -10,6 +10,11 @@ from pathlib import Path
 # Ensure the root directory is in the python path for absolute imports
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
+# Keep test-created SQLite/event/memory stores outside the checkout. Set this
+# before importing modules that capture STATE_DIR or MEMORY_DIR.
+_TEST_STATE_ROOT = Path(tempfile.mkdtemp(prefix="ocbrain-test-state-")).resolve()
+os.environ["OCBRAIN_STATE_DIR"] = str(_TEST_STATE_ROOT)
+atexit.register(shutil.rmtree, _TEST_STATE_ROOT, ignore_errors=True)
 
 
 def _isolate_context_database() -> None:

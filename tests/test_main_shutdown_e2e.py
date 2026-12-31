@@ -110,6 +110,8 @@ def server(tmp_path):
     env[auth.ENV_TOKEN_FILE] = str(tmp_path / "api_token")
     env.pop(auth.ENV_MODE, None)   # default: authentication required
     app_dir = _copy_app(tmp_path / "app")
+    # Keep the child server state in its copied app, not the test process root.
+    env["OCBRAIN_STATE_DIR"] = str(app_dir / ".data")
     with open(log_file, "wb") as log:
         proc = subprocess.Popen(
             [sys.executable, str(app_dir / "main.py")], cwd=tmp_path, env=env, stdout=log, stderr=subprocess.STDOUT,

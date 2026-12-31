@@ -1,6 +1,8 @@
 """Installation-aware resource and writable-state paths.
 
-Source checkouts retain repository-local paths. Frozen and wheel installs use
+Source checkouts retain repository-local resource/config/module/data paths.
+Their writable runtime-state root defaults to repository-local .data, but can
+be redirected with an absolute OCBRAIN_STATE_DIR. Frozen and wheel installs use
 per-user application data, never the PyInstaller extraction directory or
 site-packages, for mutable configuration, module sources/state, and databases.
 """
@@ -31,8 +33,21 @@ def _user_data_root() -> Path:
 
 
 RUNTIME_ROOT = PROJECT_ROOT if IS_SOURCE_CHECKOUT else _user_data_root()
+
+
+def _state_dir(runtime_root: Path) -> Path:
+    """Resolve persistent runtime state, rejecting cwd-dependent overrides."""
+    override = os.environ.get("OCBRAIN_STATE_DIR")
+    if override is None:
+        return runtime_root / ".data"
+    candidate = Path(override).expanduser()
+    if not candidate.is_absolute():
+        raise ValueError("OCBRAIN_STATE_DIR must be an absolute path")
+    return candidate.resolve()
+
+
 DATA_DIR = RUNTIME_ROOT / "data"
-STATE_DIR = RUNTIME_ROOT / ".data"
+STATE_DIR = _state_dir(RUNTIME_ROOT)
 MEMORY_DIR = STATE_DIR / "memory"
 CONFIG_DIR = RUNTIME_ROOT / "config"
 MODULES_DIR = RUNTIME_ROOT / "modules"

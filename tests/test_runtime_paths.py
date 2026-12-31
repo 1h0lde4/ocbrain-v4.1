@@ -91,3 +91,20 @@ def test_memory_vault_defaults_to_shared_persistent_memory_root(tmp_path, monkey
 
     assert Path(vault.storage_dir) == expected
     assert expected.is_dir()
+
+
+def test_runtime_state_root_accepts_an_absolute_override(monkeypatch, tmp_path):
+    override = tmp_path / "isolated-state"
+    monkeypatch.setenv("OCBRAIN_STATE_DIR", str(override))
+
+    resolved = paths._state_dir(tmp_path / "checkout")
+
+    assert resolved == override.resolve()
+    assert resolved != (tmp_path / "checkout" / ".data")
+
+
+def test_runtime_state_root_rejects_a_relative_override(monkeypatch):
+    monkeypatch.setenv("OCBRAIN_STATE_DIR", ".test-state")
+
+    with pytest.raises(ValueError, match="must be an absolute path"):
+        paths._state_dir(paths.PROJECT_ROOT)
