@@ -750,7 +750,14 @@ def build_homebrew_cask():
     pkg "ocbrain-macos-arm64.pkg"
   end
 
-  uninstall launchctl: "io.ocbrain", pkgutil: "io.ocbrain"
+  uninstall launchctl: "io.ocbrain",
+            pkgutil: "io.ocbrain",
+            delete: [
+              "/usr/local/bin/ocbrain",
+              "/usr/local/bin/ocbrain-start",
+              "/Library/LaunchAgents/io.ocbrain.plist",
+              "/usr/share/doc/ocbrain",
+            ]
 end
 """)
     print(f"[build] Homebrew Cask written: {cask}")

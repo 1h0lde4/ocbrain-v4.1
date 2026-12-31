@@ -390,7 +390,14 @@ def test_homebrew_cask_selects_both_native_packages_and_hashes(build_tree):
     assert 'pkg "ocbrain-macos-amd64.pkg"' in cask
     assert 'pkg "ocbrain-macos-arm64.pkg"' in cask
     assert "Apple Silicon Macs" in cask
-    assert 'uninstall launchctl: "io.ocbrain", pkgutil: "io.ocbrain"' in cask
+    assert 'uninstall launchctl: "io.ocbrain",' in cask
+    assert 'pkgutil: "io.ocbrain",' in cask
+    assert 'delete: [' in cask
+    assert '"/usr/local/bin/ocbrain"' in cask
+    assert '"/usr/local/bin/ocbrain-start"' in cask
+    assert '"/Library/LaunchAgents/io.ocbrain.plist"' in cask
+    assert '"/usr/share/doc/ocbrain"' in cask
+    assert "/Library/Application Support/OCBrain" not in cask
     assert "depends_on arch: :intel" not in cask
     assert 'app "OCBrain.app"' not in cask
 
