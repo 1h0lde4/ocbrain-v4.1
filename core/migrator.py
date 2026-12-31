@@ -1,13 +1,16 @@
-"""
-core/migrator.py — Schema migration runner.
-Runs automatically on startup if brain schema < app expected schema.
-Each migration is a numbered function — never destructive, always additive.
-Trained data is NEVER deleted during migration.
+"""Normal, versioned migrations for persistent user data during app upgrades.
+
+This runner is distinct from core.runtime.legacy_migration, which imports
+mutable state from the deprecated old wheel-install layout exactly once.
+Schema migrations are selected by persisted-data schema version, not by the
+application version. Each step must be idempotent, additive, and non-destructive
+so it can be retried if a process stops before its schema marker is advanced.
 """
 import logging
 import sqlite3
+from contextlib import closing
 
-from core.brain_version import brain_version_manager
+from core.brain_version import CURRENT_SCHEMA_VERSION, brain_version_manager
 from core.runtime.paths import (
     DATA_DIR,
     IS_SOURCE_CHECKOUT,
@@ -22,33 +25,56 @@ DATA = DATA_DIR
 MODULES = MODULES_DIR
 
 
-def run_migrations():
-    """
-    Entry point — called from main.py before anything else starts.
-    Runs all pending migrations in order.
-    """
-    current = brain_version_manager.schema_version
-    pending = [m for m in _MIGRATIONS if m["version"] > current]
+def _validated_migrations():
+    """Return a complete, ordered registry for every supported schema step."""
+    migrations = sorted(_MIGRATIONS, key=lambda item: item["version"])
+    versions = [item["version"] for item in migrations]
+    expected = list(range(2, CURRENT_SCHEMA_VERSION + 1))
+    if versions != expected:
+        raise RuntimeError(
+            "Schema migration registry must contain each version exactly once "
+            f"from 2 through {CURRENT_SCHEMA_VERSION}; found {versions!r}"
+        )
+    return migrations
 
+
+def run_migrations():
+    """Run pending persistent-data migrations before runtime stores initialize."""
+    current = brain_version_manager.schema_version
+    if current < 1:
+        raise RuntimeError(f"Unsupported persisted data schema version: {current}")
+    if current > CURRENT_SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Persisted data schema v{current} is newer than this OCBrain build "
+            f"supports (v{CURRENT_SCHEMA_VERSION}); refusing downgrade access."
+        )
+
+    migrations = _validated_migrations()
+    pending = [item for item in migrations if item["version"] > current]
     if not pending:
-        log.info(f"[migrator] Schema v{current} — no migrations needed.")
+        log.info(f"[migrator] Data schema v{current} — no migrations needed.")
         return
 
-    log.info(f"[migrator] Running {len(pending)} migration(s) "
-             f"from schema v{current}...")
-
-    for migration in sorted(pending, key=lambda m: m["version"]):
-        v    = migration["version"]
+    log.info(
+        "[migrator] Applying %d persistent-data schema migration(s) from v%d to v%d",
+        len(pending), current, CURRENT_SCHEMA_VERSION,
+    )
+    for migration in pending:
+        version = migration["version"]
         name = migration["name"]
-        log.info(f"[migrator] → v{v}: {name}")
+        log.info("[migrator] → v%d: %s", version, name)
         try:
             migration["fn"]()
-            brain_version_manager.bump_schema(v)
-            log.info(f"[migrator] ✓ v{v} complete")
-        except Exception as e:
-            log.error(f"[migrator] ✗ v{v} FAILED: {e}")
-            log.error("[migrator] Stopping — fix migration before retrying.")
+            # Advance the durable marker only after the full migration succeeds.
+            brain_version_manager.bump_schema(version)
+        except Exception:
+            log.exception(
+                "[migrator] Schema v%d (%s) failed; marker remains at v%d. "
+                "Startup is stopping; make the step safe to retry before retrying.",
+                version, name, brain_version_manager.schema_version,
+            )
             raise
+        log.info("[migrator] ✓ data schema v%d complete", version)
 
 
 # ── Individual migrations ─────────────────────────────────────
@@ -75,19 +101,22 @@ def _migrate_v2():
     # 3. Add schema_version to context.sqlite if missing
     ctx_db = DATA / "context.sqlite"
     if ctx_db.exists():
-        try:
-            conn = sqlite3.connect(str(ctx_db))
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS schema_meta "
-                "(key TEXT PRIMARY KEY, value TEXT)"
-            )
-            conn.execute(
-                "INSERT OR IGNORE INTO schema_meta VALUES ('schema_version', '2')"
-            )
-            conn.commit()
-            conn.close()
-        except Exception as e:
-            log.warning(f"[migrator] context.sqlite schema update skipped: {e}")
+        # A failed persisted-data migration is a startup failure, not a warning.
+        # BEGIN IMMEDIATE prevents concurrent app instances from racing this DDL.
+        with closing(sqlite3.connect(str(ctx_db), timeout=30.0)) as conn:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS schema_meta "
+                    "(key TEXT PRIMARY KEY, value TEXT)"
+                )
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_meta VALUES ('schema_version', '2')"
+                )
+                conn.commit()
+            except sqlite3.Error:
+                conn.rollback()
+                raise
 
     # 4. Ensure all __init__.py exist (source checkout only; packaged
     #    resource trees are immutable and already complete).

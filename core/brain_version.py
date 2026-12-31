@@ -14,6 +14,7 @@ from pathlib import Path
 
 from core.runtime.paths import DATA_DIR, RESOURCE_ROOT
 
+CURRENT_SCHEMA_VERSION = 2
 BRAIN_STATE_PATH = DATA_DIR / "brain_state.json"
 APP_VERSION_PATH = RESOURCE_ROOT / "version.txt"
 
@@ -50,7 +51,7 @@ class BrainState:
     app_version: str = field(default_factory=current_app_version)
     created_at: str = ""
     last_updated: str = ""
-    schema_version: int = 2          # increments when migrations run
+    schema_version: int = CURRENT_SCHEMA_VERSION  # persisted-data schema; independent of app version
     modules: dict = field(default_factory=dict)
     total_queries_handled: int = 0
     distillation_runs: int = 0
@@ -77,8 +78,11 @@ class BrainVersionManager:
                     k: v for k, v in data.items()
                     if k in BrainState.__dataclass_fields__
                 })
-            except Exception:
-                pass
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Cannot read persisted brain-state/schema marker at {BRAIN_STATE_PATH}; "
+                    "refusing to replace it with a fresh default state."
+                ) from exc
         return BrainState()
 
     def _save(self):
@@ -141,7 +145,7 @@ class BrainVersionManager:
 
     def needs_migration(self) -> bool:
         """True if brain schema is behind current app's expected schema."""
-        return self._state.schema_version < 2   # update as schema evolves
+        return self._state.schema_version < CURRENT_SCHEMA_VERSION
 
 
 brain_version_manager = BrainVersionManager()

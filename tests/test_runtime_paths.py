@@ -308,7 +308,7 @@ def test_prepare_runtime_layout_migrates_before_defaults_and_module_sync(tmp_pat
     monkeypatch.setattr(paths, "MEMORY_DIR", runtime_root / ".data" / "memory")
 
     def migrate(**kwargs):
-        events.append("migration")
+        events.append("legacy-import")
         assert kwargs["legacy_root"] == legacy_root
         assert kwargs["runtime_root"] == runtime_root
         assert kwargs["enabled"] is True
@@ -322,5 +322,5 @@ def test_prepare_runtime_layout_migrates_before_defaults_and_module_sync(tmp_pat
 
     paths.prepare_runtime_layout()
 
-    assert events == ["migration", "config", "modules"]
+    assert events == ["legacy-import", "config", "modules"]
     assert data_dir.is_dir()

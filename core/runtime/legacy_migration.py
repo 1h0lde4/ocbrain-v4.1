@@ -1,10 +1,14 @@
-"""Non-destructive migration of mutable files from legacy wheel install paths.
+"""One-time importer for mutable files from the deprecated legacy wheel layout.
 
-The old wheel layout wrote configuration, module stores, and training data
-inside site-packages. The current layout stores them in a per-user application
-root. This module copies legacy files before runtime defaults or services are
-initialized, leaves the old installation untouched, and records conflicts in
-a durable recovery directory rather than overwriting either copy.
+The old wheel architecture wrote configuration, module stores, and training
+data inside site-packages. The current architecture stores them in a per-user
+application root. This module imports that obsolete layout once, before runtime
+initialization, leaves old files untouched, and records conflicts in a durable
+recovery directory rather than overwriting either copy.
+
+This is deliberately separate from ordinary application-update schema
+migrations, which are versioned and maintained in core.migrator. A routine
+release does not rerun this importer after its completion receipt exists.
 """
 from __future__ import annotations
 
@@ -686,7 +690,10 @@ def migrate_legacy_install_state(
     enabled: bool,
     token_file: Path | None = None,
 ) -> dict | None:
-    """Copy old wheel state before runtime initialization; never delete legacy files.
+    """Import the deprecated wheel layout once; never delete legacy files.
+
+    This is not the normal data-schema migration path for daily application
+    updates. That versioned path is implemented in core.migrator.
 
     Recognized historical locations:
       * <site-packages>/config   -> per-user config

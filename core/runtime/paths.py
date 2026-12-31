@@ -148,13 +148,18 @@ def _sync_module_sources() -> None:
 
 
 def prepare_runtime_layout() -> None:
-    """Migrate legacy state, then seed packaged defaults/source without deleting user data."""
+    """Import deprecated install-layout state, then seed packaged resources.
+
+    This one-time compatibility import is separate from the normal, versioned
+    data-schema migrations executed by core.migrator during application startup.
+    """
     if IS_SOURCE_CHECKOUT:
         return
     RUNTIME_ROOT.mkdir(parents=True, exist_ok=True)
 
-    # This must run before config defaults, module sources, StateStore,
-    # BrainVersionManager, or EventStream initialize their new locations.
+    # One-time bridge from the deprecated site-packages layout. Run it before
+    # defaults or mutable stores initialize. Ordinary update migrations are
+    # versioned separately in core.migrator and run during application startup.
     migrate_legacy_install_state(
         legacy_root=PROJECT_ROOT,
         runtime_root=RUNTIME_ROOT,
