@@ -65,9 +65,9 @@ for path in /usr/bin/ocbrain /usr/bin/ocbrain-start /usr/share/licenses/ocbrain/
     exit 1
   fi
 done
-test "$(pacman -Q --qf "%v-%r" ocbrain)" = "$OCBRAIN_VERSION-1"
+test "$(pacman -Q ocbrain | awk '{print $2}')" = "$OCBRAIN_VERSION-1"
 pacman -U --noconfirm "$upgrade_package"
-test "$(pacman -Q --qf "%v-%r" ocbrain)" = "$OCBRAIN_VERSION-2"
+test "$(pacman -Q ocbrain | awk '{print $2}')" = "$OCBRAIN_VERSION-2"
 test "$(cat /root/.local/share/ocbrain/.f08-package-lifecycle-sentinel)" = "preserve this user state"
 pacman -R --noconfirm ocbrain
 for path in /usr/bin/ocbrain /usr/bin/ocbrain-start /usr/share/licenses/ocbrain/LICENSE /usr/share/licenses/ocbrain/NOTICE /usr/share/licenses/ocbrain/third-party-licenses-linux.json; do test ! -e "$path"; done

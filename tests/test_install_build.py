@@ -549,6 +549,8 @@ def test_linux_native_package_lifecycle_verifiers_cover_install_upgrade_and_remo
     assert 'ocbrain-${OCBRAIN_VERSION}-2-*.pkg.tar.zst' in arch
     assert "pacman -U --noconfirm" in arch
     assert "pacman -R --noconfirm ocbrain" in arch
+    assert "pacman -Q ocbrain | awk '{print $2}'" in arch
+    assert "--qf" not in arch
     assert "docker run --rm -i --platform linux/amd64" in arch
     assert 'bsdtar -tvf "$release_package"' in arch
     assert 'stat -c \'type=%F mode=%a uid=%u gid=%g link=%N\' "$path"' in arch
