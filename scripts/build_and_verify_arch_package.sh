@@ -27,7 +27,7 @@ if ! grep -q "file:///workspace/sources/ocbrain-linux-amd64" "$ARCH_ROOT/release
 fi
 # Keep Docker options before the image reference and enable bash tracing so any
 # container-side failure is attributable to its exact command in the Actions log.
-docker run --rm --platform linux/amd64 \
+docker run --rm -i --platform linux/amd64 \
   --env "OCBRAIN_VERSION=$VERSION" \
   --volume "$ARCH_ROOT:/workspace" \
   --entrypoint /usr/bin/bash \
