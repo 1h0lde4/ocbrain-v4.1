@@ -341,8 +341,9 @@ def test_macos_pkg_stages_license_inventory_and_names_native_architecture(
 
     BUILDER.build_macos_pkg()
 
-    docs = dist / f"ocbrain-macos-{suffix}-root/usr/share/doc/ocbrain"
+    docs = dist / f"ocbrain-macos-{suffix}-root/Library/Application Support/OCBrain"
     assert (docs / "LICENSE").is_file()
+    assert not (dist / f"ocbrain-macos-{suffix}-root/usr/share/doc/ocbrain").exists()
     assert (docs / "NOTICE").is_file()
     inventory = json.loads((docs / "third-party-licenses-macos.json").read_text(encoding="utf-8"))
     assert inventory[0]["Name"] == "dependency-fixture"
@@ -402,8 +403,8 @@ def test_homebrew_cask_selects_both_native_packages_and_hashes(build_tree):
     assert '"/usr/local/bin/ocbrain"' in cask
     assert '"/usr/local/bin/ocbrain-start"' in cask
     assert '"/Library/LaunchAgents/io.ocbrain.plist"' in cask
-    assert '"/usr/share/doc/ocbrain"' in cask
-    assert "/Library/Application Support/OCBrain" not in cask
+    assert '"/Library/Application Support/OCBrain"' in cask
+    assert '"/usr/share/doc/ocbrain"' not in cask
     assert "depends_on arch: :intel" not in cask
     assert 'app "OCBrain.app"' not in cask
 
@@ -493,6 +494,8 @@ def test_macos_native_package_lifecycle_verifier_is_wired():
     script = (root / "scripts" / "verify_macos_package_lifecycle.sh").read_text(encoding="utf-8")
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert "installer -pkg" in script and "pkgutil --forget io.ocbrain" in script
+    assert 'docs_root="/Library/Application Support/OCBrain"' in script
+    assert "/usr/share/doc/ocbrain" not in script
     assert "Application Support/OCBrain" in script and ".f08-package-lifecycle-sentinel" in script
     assert "OCBRAIN_MACOS_ARCH" in script and "version: $VERSION.1" in script
     assert "verify_macos_package_lifecycle.sh" in workflow

@@ -684,7 +684,9 @@ def build_macos_pkg():
 </plist>
 """)
     print("[build] macOS LaunchAgent plist written.")
-    docs_dir = pkg_dir / "usr/share/doc/ocbrain"
+    # macOS reserves /usr (except /usr/local) for the sealed system volume.
+    # Keep package-owned legal documents on the writable Data volume instead.
+    docs_dir = pkg_dir / "Library" / "Application Support" / "OCBrain"
     copy_license_documents(docs_dir)
     copy_build_environment_license_report("macos", docs_dir)
 
@@ -756,7 +758,7 @@ def build_homebrew_cask():
               "/usr/local/bin/ocbrain",
               "/usr/local/bin/ocbrain-start",
               "/Library/LaunchAgents/io.ocbrain.plist",
-              "/usr/share/doc/ocbrain",
+              "/Library/Application Support/OCBrain",
             ]
 end
 """)
