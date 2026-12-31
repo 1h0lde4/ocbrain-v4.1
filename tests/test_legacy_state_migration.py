@@ -46,7 +46,7 @@ def test_legacy_site_packages_state_migrates_before_new_runtime_uses_it(tmp_path
     new_working_directory.mkdir()
     monkeypatch.chdir(new_working_directory)
 
-    legacy_config = legacy / "config" / "settings.toml
+    legacy_config = legacy / "config" / "settings.toml"
     legacy_config.parent.mkdir(parents=True)
     legacy_config.write_text("[global]\nollama_host = 'http://old-host:11434'\n", encoding="utf-8")
 
@@ -125,7 +125,7 @@ def test_legacy_migration_is_idempotent_and_preserves_conflicting_destination(tm
     new_working_directory = tmp_path / "new-working-directory"
     new_working_directory.mkdir()
     monkeypatch.chdir(new_working_directory)
-    source = legacy / "config" / "settings.toml
+    source = legacy / "config" / "settings.toml"
     source.parent.mkdir(parents=True)
     source.write_text("legacy-user-config = true\n", encoding="utf-8")
 
@@ -188,7 +188,7 @@ def test_legacy_migration_fails_closed_on_symlinks_and_does_not_write_receipt(tm
     new_working_directory = tmp_path / "new-working-directory"
     new_working_directory.mkdir()
     monkeypatch.chdir(new_working_directory)
-    outside = tmp_path / "outside
+    outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "module.py").write_text("OUTSIDE = True\n", encoding="utf-8")
     (legacy / "modules").mkdir(parents=True)
