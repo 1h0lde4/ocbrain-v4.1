@@ -99,6 +99,33 @@ def test_chroma_hnswlib_073_uses_its_exact_pinned_upstream_license(tmp_path):
     assert source["source"] == "https://github.com/chroma-core/hnswlib/blob/0.7.3/LICENSE"
     assert source["sourceCommit"] == "d52dd85106c5a1955a7dbd745a76ba2a8259451a"
 
+def test_tokenizers_0222_uses_its_exact_pinned_upstream_license(tmp_path):
+    report = _write_report(tmp_path, _record("0.22.2", "Apache Software License", "tokenizers"))
+
+    completed, fallbacks, changed = inventory.complete_report(report, search_paths=[])
+
+    result = json.loads(report.read_text(encoding="utf-8"))[0]
+    source = result["LicenseTextSources"][0]
+    assert completed == ["tokenizers 0.22.2"]
+    assert fallbacks == []
+    assert changed is True
+    assert result["License"] == "Apache Software License"
+    assert result["LicenseTexts"][0].startswith("                                 Apache License")
+    assert source["path"] == "licenses/third-party/tokenizers-0.22.2-LICENSE"
+    assert source["gitBlobSha1"] == "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64"
+    assert source["source"] == "https://github.com/huggingface/tokenizers/blob/v0.22.2/LICENSE"
+    assert source["sourceCommit"] == "f383101a26663708484cac0727792aad74f78234"
+
+
+def test_distribution_version_comparison_uses_pep440_normalization(monkeypatch):
+    class FakeDistribution:
+        version = "0.8.1.post1"
+        metadata = {"Name": "example-distribution"}
+    import importlib.metadata
+    monkeypatch.setattr(importlib.metadata, 'distributions', lambda **kwargs: [FakeDistribution()])
+    assert inventory._find_distribution("example-distribution", "0.8.1post1", None).version == "0.8.1.post1"
+
+
 def test_exact_version_override_updates_unknown_license_even_if_text_already_exists(tmp_path):
     record = _record()
     record["LicenseTexts"] = ["Existing verified text"]

@@ -29,6 +29,7 @@ import sys
 import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Iterable
+from packaging.version import InvalidVersion, Version
 
 SENTINELS = {"UNKNOWN", "NOASSERTION"}
 COMMON_LICENSE_FALLBACKS = {"Apache-2.0"}
@@ -61,6 +62,12 @@ VERIFIED_LICENSE_OVERRIDES = {
         "source_url": "https://github.com/chroma-core/hnswlib/blob/0.7.3/LICENSE",
         "source_commit": "d52dd85106c5a1955a7dbd745a76ba2a8259451a",
         "git_blob_sha1": "8dada3edaf50dbc082c9a125058f25def75e625a",
+    },    ("tokenizers", "0.22.2"): {
+        "license": "Apache Software License",
+        "path": "licenses/third-party/tokenizers-0.22.2-LICENSE",
+        "source_url": "https://github.com/huggingface/tokenizers/blob/v0.22.2/LICENSE",
+        "source_commit": "f383101a26663708484cac0727792aad74f78234",
+        "git_blob_sha1": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
     },
 }
 LICENSE_NAME_RE = re.compile(
@@ -71,6 +78,13 @@ LICENSE_NAME_RE = re.compile(
 
 def normalize_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
+
+def versions_equal(left: str, right: str) -> bool:
+    """Compare distribution versions using PEP 440 canonical semantics."""
+    try:
+        return Version(left) == Version(right)
+    except InvalidVersion:
+        return left == right
 
 
 def license_texts_are_missing(record: dict, label: str) -> bool:
@@ -120,7 +134,7 @@ def _find_distribution(
         metadata_name = dist.metadata.get("Name")
         if not metadata_name or normalize_name(metadata_name) != target:
             continue
-        if dist.version != version:
+        if not versions_equal(dist.version, version):
             continue
         matches.append(dist)
 
