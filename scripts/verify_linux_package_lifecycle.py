@@ -50,7 +50,7 @@ def _assert_sentinel_preserved(marker: Path) -> None:
         raise RuntimeError(f"pre-existing user state sentinel was modified: {marker}")
 
 
-def _ensure_uninstalled() -> None
+def _ensure_uninstalled() -> None:
     if _run(["dpkg-query", "-W", "ocbrain"], check=False).returncode == 0:
         raise RuntimeError("OCBrain Debian package is already installed on the CI runner")
     if _run(["rpm", "-q", "ocbrain"], check=False).returncode == 0:
