@@ -1224,7 +1224,7 @@ def test_macos_release_disables_hnswlib_native_cpu_flag():
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     macos_job = workflow.split("  build-macos:", 1)[1].split("\n  build-macos-cask:", 1)[0]
     install_step = macos_job.split("      - name: Install dependencies\n", 1)[1].split("\n      - name:", 1)[0]
-    assert 'HNSWLIB_NO_NATIVE: "1"' in install_step
+    assert "HNSWLIB_NO_NATIVE: ${{ matrix.architecture == 'x86_64' && '1' || '' }}" in install_step
 
 def test_release_workflow_uses_least_privilege_token_permissions():
     root = BUILDER_PATH.parents[1]

@@ -138,8 +138,11 @@ def _verify_rpm(dist: Path, repo_root: Path, marker: Path) -> None:
         _assert_present(rpm_files)
         _run(["sudo", "-n", "rpm", "-U", "--nodeps", str(upgrade_package)])
         installed_version = _run(["rpm", "-q", "--qf", "%{VERSION}-%{RELEASE}", "ocbrain"]).stdout.strip()
-        if not installed_version.startswith("1.0.0-2"):
-            raise RuntimeError(f"RPM upgrade did not select release 2: {installed_version}")
+        spec_text = (dist / "ocbrain.spec").read_text(encoding="utf-8")
+        version_match = re.search(r"(?m)^Version:\s*(\S+)\s*$", spec_text)
+        expected_upgrade = f"{version_match.group(1)}-2" if version_match else None
+        if expected_upgrade is None or not installed_version.startswith(expected_upgrade):
+            raise RuntimeError(f"RPM upgrade did not select {expected_upgrade}: {installed_version}")
         _assert_present(rpm_files)
         if not marker.is_file():
             raise RuntimeError("RPM install/upgrade modified or removed pre-existing user state")
