@@ -1,35 +1,12 @@
-name: Release
+name: Release Build
 
 on:
   workflow_dispatch:
-    inputs:
-      version:
-        description: 'Stable release version tag; publishing requires DEVELOPMENT_STAGE=Stable'
-        required: true
-        default: 'v1.0.0'
 
 permissions:
   contents: read
 
 jobs:
-  validate-release:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout exact dispatch commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-
-      - name: Require explicit stable-stage authorization
-        shell: bash
-        run: |
-          set -euo pipefail
-          stage="$(tr -d '\r\n' < DEVELOPMENT_STAGE)"
-          if [[ "$stage" != "Stable" ]]; then
-            echo "::error::Stable release blocked: DEVELOPMENT_STAGE is '$stage', expected 'Stable'."
-            exit 1
-          fi
-
   build-linux:
     runs-on: ubuntu-latest
     steps:
@@ -52,17 +29,6 @@ jobs:
             echo "::error::Linux release artifacts are named amd64 but this runner reports $arch"
             exit 1
           fi
-
-      - name: Write version file
-        env:
-          RELEASE_VERSION: ${{ github.event.inputs.version }}
-        run: |
-          if [[ ! "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Release version must be a v-prefixed semantic version"
-            exit 1
-          fi
-          printf '%s\n' "${RELEASE_VERSION#v}" > version.txt
-        shell: bash
 
       - name: Install dependencies
         run: |
@@ -163,17 +129,6 @@ jobs:
             echo "::error::Windows release artifacts are named amd64 but this runner reports $arch/$processor"
             exit 1
           fi
-
-      - name: Write version file
-        env:
-          RELEASE_VERSION: ${{ github.event.inputs.version }}
-        run: |
-          if [[ ! "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Release version must be a v-prefixed semantic version"
-            exit 1
-          fi
-          printf '%s\n' "${RELEASE_VERSION#v}" > version.txt
-        shell: bash
 
       - name: Install dependencies
         run: |
@@ -279,17 +234,6 @@ jobs:
             exit 1
           fi
 
-      - name: Write version file
-        env:
-          RELEASE_VERSION: ${{ github.event.inputs.version }}
-        run: |
-          if [[ ! "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Release version must be a v-prefixed semantic version"
-            exit 1
-          fi
-          printf '%s\n' "${RELEASE_VERSION#v}" > version.txt
-        shell: bash
-
       - name: Install dependencies
         run: |
           python -m pip install --upgrade "pip==26.3.1"
@@ -375,17 +319,6 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Write version file
-        env:
-          RELEASE_VERSION: ${{ github.event.inputs.version }}
-        run: |
-          if [[ ! "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Release version must be a v-prefixed semantic version"
-            exit 1
-          fi
-          printf '%s\n' "${RELEASE_VERSION#v}" > version.txt
-        shell: bash
-
       - name: Build Android package
         shell: bash
         run: |
@@ -420,192 +353,3 @@ jobs:
           path: |
             dist/android/ocbrain-android-termux.tar.gz
           if-no-files-found: error
-
-  release:
-    needs: [validate-release, build-linux, build-windows, build-macos, build-android]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout exact release source commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 1
-          persist-credentials: true
-
-      - name: Download Linux Artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: linux-artifacts
-          path: release-dist
-
-      - name: Download Windows Artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: windows-artifacts
-          path: release-dist
-
-      - name: Download macOS Artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: macos-artifacts
-          path: release-dist
-
-      - name: Download Android Artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: android-artifacts
-          path: release-dist
-
-      - name: Verify required release assets
-        shell: bash
-        run: |
-          set -euo pipefail
-          required_files=(
-            release-dist/ocbrain-linux-amd64
-            release-dist/ocbrain-start-linux-amd64
-            release-dist/ocbrain-windows-amd64.exe
-            release-dist/ocbrain-start-windows-amd64.exe
-            release-dist/ocbrain-macos-amd64
-            release-dist/ocbrain-start-macos-amd64
-            release-dist/ocbrain-android-termux.tar.gz
-            release-dist/LICENSE
-            release-dist/NOTICE
-            release-dist/PKGBUILD
-            release-dist/build-environment-linux.sbom.cdx.json
-            release-dist/build-environment-linux.freeze.txt
-            release-dist/third-party-licenses-linux.json
-            release-dist/build-environment-windows.sbom.cdx.json
-            release-dist/build-environment-windows.freeze.txt
-            release-dist/third-party-licenses-windows.json
-            release-dist/build-environment-macos.sbom.cdx.json
-            release-dist/build-environment-macos.freeze.txt
-            release-dist/third-party-licenses-macos.json
-          )
-          for file in "${required_files[@]}"; do
-            test -s "$file" || { echo "::error::Required release asset missing or empty: $file"; exit 1; }
-          done
-
-          shopt -s nullglob
-          deb_files=(release-dist/*.deb)
-          spec_files=(release-dist/*.spec)
-          setup_files=(release-dist/ocbrain-*-setup.exe)
-          pkg_files=(release-dist/*.pkg)
-          cask_files=(release-dist/*.rb)
-          check_release_group() {
-            local group="$1"
-            shift
-            if (( $# == 0 )); then
-              echo "::error::Required release asset group is empty: $group"
-              return 1
-            fi
-            local file
-            for file in "$@"; do
-              test -s "$file" || { echo "::error::Required release asset is empty: $file"; return 1; }
-            done
-          }
-          check_release_group "Debian package" "${deb_files[@]}"
-          check_release_group "RPM spec" "${spec_files[@]}"
-          check_release_group "Windows NSIS installer" "${setup_files[@]}"
-          check_release_group "macOS package" "${pkg_files[@]}"
-          check_release_group "Homebrew Cask" "${cask_files[@]}"
-
-          # Validate report shapes and the Android source archive, not just bytes.
-          python3 scripts/verify_release_assets.py release-dist
-
-      - name: Verify release source commit and tag
-        shell: bash
-        env:
-          RELEASE_REF: ${{ github.ref }}
-          RELEASE_SHA: ${{ github.sha }}
-          RELEASE_TAG: ${{ github.event.inputs.version }}
-          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}.git
-        run: |
-          set -euo pipefail
-
-          if [[ "$RELEASE_REF" != "refs/heads/main" ]]; then
-            echo "::error::Official releases must be built from refs/heads/main; got $RELEASE_REF"
-            exit 1
-          fi
-
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Release version must be a v-prefixed semantic version; got '$RELEASE_TAG'"
-            exit 1
-          fi
-
-          tag_ref="refs/tags/$RELEASE_TAG"
-          # Check an annotated tag's peeled commit first, then a lightweight tag.
-          peeled_ref="$(git ls-remote "$REPOSITORY_URL" "${tag_ref}^{}")"
-          existing_tag_commit="$(printf '%s\n' "$peeled_ref" | awk 'NR == 1 { print $1 }')"
-
-          if [[ -z "$existing_tag_commit" ]]; then
-            lightweight_ref="$(git ls-remote "$REPOSITORY_URL" "$tag_ref")"
-            existing_tag_commit="$(printf '%s\n' "$lightweight_ref" | awk 'NR == 1 { print $1 }')"
-          fi
-
-          if [[ -n "$existing_tag_commit" ]]; then
-            if [[ "$existing_tag_commit" != "$RELEASE_SHA" ]]; then
-              echo "::error::Release tag $RELEASE_TAG already points to $existing_tag_commit, not this build commit $RELEASE_SHA"
-              echo "::error::Refusing to publish artifacts built from a different source commit."
-              exit 1
-            fi
-            echo "Release tag $RELEASE_TAG already identifies build commit $RELEASE_SHA"
-          else
-            # Create the tag with a non-forced push of the exact build SHA.
-            # If another actor creates this ref after the read above, the push
-            # fails instead of silently publishing artifacts against that tag.
-            git push origin "$RELEASE_SHA:$tag_ref"
-          fi
-
-          # Verify the remote ref after creation or reuse. For annotated tags,
-          # the peeled ref is the commit; for lightweight tags, use the direct ref.
-          peeled_ref="$(git ls-remote "$REPOSITORY_URL" "${tag_ref}^{}")"
-          actual_tag_commit="$(printf '%s\n' "$peeled_ref" | awk 'NR == 1 { print $1 }')"
-          if [[ -z "$actual_tag_commit" ]]; then
-            direct_ref="$(git ls-remote "$REPOSITORY_URL" "$tag_ref")"
-            actual_tag_commit="$(printf '%s\n' "$direct_ref" | awk 'NR == 1 { print $1 }')"
-          fi
-          if [[ "$actual_tag_commit" != "$RELEASE_SHA" ]]; then
-            echo "::error::Release tag $RELEASE_TAG resolved to '$actual_tag_commit' after creation; expected '$RELEASE_SHA'"
-            exit 1
-          fi
-
-          echo "Release $RELEASE_TAG is verified against build commit $RELEASE_SHA"
-
-      - name: Create Release and Upload Assets
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
-        with:
-          tag_name: ${{ github.event.inputs.version }}
-          target_commitish: ${{ github.sha }}
-          name: Release ${{ github.event.inputs.version }}
-          files: |
-            release-dist/ocbrain-linux-amd64
-            release-dist/ocbrain-start-linux-amd64
-            release-dist/*.deb
-            release-dist/*.spec
-            release-dist/PKGBUILD
-            release-dist/ocbrain-windows-amd64.exe
-            release-dist/ocbrain-start-windows-amd64.exe
-            release-dist/ocbrain-*-setup.exe
-            release-dist/ocbrain-macos-amd64
-            release-dist/ocbrain-start-macos-amd64
-            release-dist/*.pkg
-            release-dist/*.rb
-            release-dist/ocbrain-android-termux.tar.gz
-            release-dist/LICENSE
-            release-dist/NOTICE
-            release-dist/build-environment-linux.sbom.cdx.json
-            release-dist/build-environment-linux.freeze.txt
-            release-dist/third-party-licenses-linux.json
-            release-dist/build-environment-windows.sbom.cdx.json
-            release-dist/build-environment-windows.freeze.txt
-            release-dist/third-party-licenses-windows.json
-            release-dist/build-environment-macos.sbom.cdx.json
-            release-dist/build-environment-macos.freeze.txt
-            release-dist/third-party-licenses-macos.json
-          draft: false
-          prerelease: false
-          fail_on_unmatched_files: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

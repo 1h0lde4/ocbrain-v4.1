@@ -534,7 +534,7 @@ def test_tray_helpers_import_without_a_gui_display():
 
 def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
     root = BUILDER_PATH.parents[1]
-    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    workflow = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
     release_job = workflow.split("  release:", 1)[1]
 
     assert "Verify required release assets" in release_job
@@ -642,7 +642,7 @@ def test_release_requires_primary_assets_and_allows_missing_apk(tmp_path):
 @pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="release guard fixture requires bash")
 def test_release_tag_guard_creates_and_verifies_exact_remote_commit(tmp_path):
     root = BUILDER_PATH.parents[1]
-    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    workflow = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
     step_start = workflow.index("      - name: Verify release source commit and tag")
     run_start = workflow.index("        run: |\n", step_start) + len("        run: |\n")
     run_end = workflow.index("\n      - name: Create Release and Upload Assets", run_start)
@@ -766,7 +766,7 @@ raise SystemExit(2)
 
 def test_release_tag_guard_uses_shell_newlines_for_remote_ref_parsing():
     root = BUILDER_PATH.parents[1]
-    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    workflow = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
     guard = workflow.split("      - name: Verify release source commit and tag", 1)[1]
     guard = guard.split("      - name: Create Release and Upload Assets", 1)[0]
 
@@ -847,82 +847,60 @@ def test_project_version_and_stage_are_formalized_as_pre_alpha():
     assert "Development Status :: 4 - Beta" not in project["project"]["classifiers"]
 
 
-def test_release_workflow_blocks_stable_publication_until_stable_stage():
+def test_release_build_and_publisher_have_separate_trust_boundaries():
     root = BUILDER_PATH.parents[1]
-    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    assert "  validate-release:" in workflow
-    assert "DEVELOPMENT_STAGE" in workflow
-    assert '[[ "$stage" != "Stable" ]]' in workflow
-    for job in ("build-linux", "build-windows", "build-macos", "build-android"):
-        section = workflow.split(f"  {job}:\n", 1)[1].split("\n  ", 1)[0]
-        assert "needs: validate-release" not in section
-    release = workflow.split("  release:\n", 1)[1]
-    assert "needs: [validate-release, build-linux, build-windows, build-macos, build-android]" in release
+    build = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    publisher = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
 
+    assert "name: Release Build" in build
+    assert "workflow_dispatch:" in build
+    assert "contents: read" in build
+    assert "contents: write" not in build
+    assert "Create Release and Upload Assets" not in build
+    assert "Write version file" not in build
+    assert "  release:" not in build
 
-def test_release_workflow_default_matches_project_version():
+    assert 'workflows: ["Release Build"]' in publisher
+    assert "types: [completed]" in publisher
+    assert "branches: [main]" in publisher
+    assert "github.event.workflow_run.event == 'workflow_dispatch'" in publisher
+    assert "github.event.workflow_run.head_branch == 'main'" in publisher
+    assert "github.event.workflow_run.head_repository.full_name == github.repository" in publisher
+    assert "DEVELOPMENT_STAGE" in publisher
+    assert '[[ "$stage" != "Stable" ]]' in publisher
+    assert "publish_allowed == 'true'" in publisher
+    assert "contents: write" in publisher
+    assert "fetch-depth: 0" in publisher
+
+def test_release_publisher_uses_canonical_version_file():
     root = BUILDER_PATH.parents[1]
     version = (root / "version.txt").read_text(encoding="utf-8").strip()
-    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    assert f"default: 'v{version}'" in workflow
+    build = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    publisher = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
 
+    assert "version:" not in build
+    assert "github.event.inputs.version" not in build
+    assert "github.event.inputs.version" not in publisher
+    assert "version.txt" in publisher
+    assert 'echo "release_tag=v$version" >> "$GITHUB_OUTPUT"' in publisher
+    assert "v1.0.0" not in publisher
+    assert version == "1.0.0"
 
-def test_release_version_input_is_validated_as_data_before_shell_execution(tmp_path):
+def test_release_version_is_read_from_checked_out_source_not_dispatch_input():
     root = BUILDER_PATH.parents[1]
-    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    version_steps = workflow.split("      - name: Write version file\n")[1:]
-    assert len(version_steps) == 4
+    build = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    publisher = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
 
-    scripts = []
-    for section in version_steps:
-        step = section.split("\n      - name:", 1)[0]
-        assert "RELEASE_VERSION: $" + "{{ github.event.inputs.version }}" in step
-        assert 'echo "$' + "{{ github.event.inputs.version }}" + '"' not in step
-        run_body = step.split("        run: |\n", 1)[1].split("        shell: bash", 1)[0]
-        script = "\n".join(
-            line[10:] if line.startswith("          ") else line
-            for line in run_body.splitlines()
-        ).strip()
-        assert r'[[ ! "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]' in script
-        expected_printf = r"printf '%s\n' " + '"' + "$" + "{RELEASE_VERSION#v}" + '" > version.txt'
-        assert expected_printf in script
-        scripts.append(script)
-
-    assert len(set(scripts)) == 1
-
-    marker = tmp_path / "shell-injection-marker"
-    malicious_version = f"v2.1.1$(touch {marker})"
-    for index, script in enumerate(scripts):
-        workdir = tmp_path / f"malicious-{index}"
-        workdir.mkdir()
-        result = subprocess.run(
-            ["bash", "-e", "-c", script],
-            cwd=workdir,
-            env={**os.environ, "RELEASE_VERSION": malicious_version},
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode != 0
-        assert not marker.exists()
-
-    valid_dir = tmp_path / "valid"
-    valid_dir.mkdir()
-    valid = subprocess.run(
-        ["bash", "-e", "-c", scripts[0]],
-        cwd=valid_dir,
-        env={**os.environ, "RELEASE_VERSION": "v2.1.1"},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert valid.returncode == 0, valid.stderr
-    assert (valid_dir / "version.txt").read_text(encoding="utf-8") == "2.1.1\n"
-
+    assert build.count("Checkout exact dispatch commit") == 4
+    assert "github.event.inputs.version" not in build
+    assert "github.event.inputs.version" not in publisher
+    assert publisher.count("ref: ${{ github.event.workflow_run.head_sha }}") == 2
+    assert r'[[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]' in publisher
+    assert 'version="$(sed -e' in publisher
 
 def test_all_release_build_jobs_checkout_the_dispatch_commit():
     root = BUILDER_PATH.parents[1]
-    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    workflow = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
     lines = workflow.splitlines()
 
     for job_name in ("build-linux", "build-windows", "build-macos", "build-android"):
@@ -945,88 +923,80 @@ def test_all_release_build_jobs_checkout_the_dispatch_commit():
 
 def test_release_workflow_uses_least_privilege_token_permissions():
     root = BUILDER_PATH.parents[1]
-    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    header = workflow.split("jobs:", 1)[0]
-    assert "permissions:\n  contents: read" in header
-    assert "contents: write" not in header
+    build = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    publisher = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
 
-    release_job = workflow.split("  release:\n", 1)[1]
-    assert "permissions:\n      contents: write" in release_job
+    build_header = build.split("jobs:", 1)[0]
+    publisher_header = publisher.split("jobs:", 1)[0]
+    assert "permissions:\n  contents: read" in build_header
+    assert "contents: write" not in build
+    assert "permissions:\n  contents: read" in publisher_header
+    assert "contents: write" not in publisher_header
 
+    validator = publisher.split("  validate-source:", 1)[1].split("\n  publish-release:", 1)[0]
+    publisher_job = publisher.split("  publish-release:", 1)[1]
+    assert "permissions:\n      contents: read" in validator
+    assert "permissions:\n      actions: read\n      contents: write" in publisher_job
+    assert "contents: write" not in validator
 
 def test_release_workflow_generates_and_publishes_platform_audit_reports():
     root = BUILDER_PATH.parents[1]
-    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    release_job = workflow.split("  release:", 1)[1]
-    release_assets = release_job.split("          files: |", 1)[1].split("\n          draft:", 1)[0]
+    build = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    publisher = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
+    publish_job = publisher.split("  publish-release:", 1)[1]
+    release_assets = publish_job.split("          files: |", 1)[1].split("\n          draft:", 1)[0]
 
-    assert workflow.count('"cyclonedx-bom==9.0.2" "pip-licenses==6.0.2"') == 3
-    assert workflow.count('TARGET_PYTHON="$(python -c \'import sys; print(sys.executable)\')"') == 3
-    assert workflow.count("--gather-license-texts") == 3
-    assert workflow.count("--with-license-files --with-notices --with-notice-files --with-urls --with-authors --without-paths") == 3
-
-    linux_job = workflow.split("  build-linux:", 1)[1].split("  build-windows:", 1)[0]
-    assert linux_job.index("Generate linux build-environment SBOM and license report") < linux_job.index(
-        "Build Debian Package"
-    )
+    assert build.count('"cyclonedx-bom==9.0.2" "pip-licenses==6.0.2"') == 3
+    assert build.count('TARGET_PYTHON="$(python -c \'import sys; print(sys.executable)\')"') == 3
+    assert build.count("--gather-license-texts") == 3
+    assert build.count("--with-license-files --with-notices --with-notice-files --with-urls --with-authors --without-paths") == 3
 
     for platform in ("linux", "windows", "macos"):
         sbom = f"build-environment-{platform}.sbom.cdx.json"
         freeze = f"build-environment-{platform}.freeze.txt"
         licenses = f"third-party-licenses-{platform}.json"
-
-        assert f"Generate {platform} build-environment SBOM and license report" in workflow
-        assert f"dist/{sbom}" in workflow
-        assert f"dist/{freeze}" in workflow
-        assert f"dist/{licenses}" in workflow
-
-        # Every report must be mandatory in release preflight and published.
-        assert f"release-dist/{sbom}" in release_job
-        assert f"release-dist/{freeze}" in release_job
-        assert f"release-dist/{licenses}" in release_job
+        assert f"Generate {platform} build-environment SBOM and license report" in build
+        assert f"dist/{sbom}" in build
+        assert f"dist/{freeze}" in build
+        assert f"dist/{licenses}" in build
+        assert f"release-dist/{sbom}" in publish_job
+        assert f"release-dist/{freeze}" in publish_job
+        assert f"release-dist/{licenses}" in publish_job
         assert f"release-dist/{sbom}" in release_assets
         assert f"release-dist/{freeze}" in release_assets
         assert f"release-dist/{licenses}" in release_assets
 
-    linux_job = workflow.split("  build-linux:", 1)[1].split("  build-windows:", 1)[0]
-    windows_job = workflow.split("  build-windows:", 1)[1].split("  build-macos:", 1)[0]
-    macos_job = workflow.split("  build-macos:", 1)[1].split("  build-android:", 1)[0]
-    assert linux_job.index("Generate linux build-environment SBOM and license report") < linux_job.index(
-        "Build RPM Spec & PKGBUILD"
-    )
-    assert linux_job.index("Generate linux build-environment SBOM and license report") < linux_job.index(
-        "Build Debian Package"
-    )
-    assert windows_job.index("Generate windows build-environment SBOM and license report") < windows_job.index(
-        "Build Windows Installer"
-    )
-    assert macos_job.index("Generate macos build-environment SBOM and license report") < macos_job.index(
-        "Build macOS PKG"
-    )
-
+    linux = build.split("  build-linux:", 1)[1].split("  build-windows:", 1)[0]
+    windows = build.split("  build-windows:", 1)[1].split("  build-macos:", 1)[0]
+    macos = build.split("  build-macos:", 1)[1].split("  build-android:", 1)[0]
+    assert linux.index("Generate linux build-environment SBOM and license report") < linux.index("Build RPM Spec & PKGBUILD")
+    assert linux.index("Generate linux build-environment SBOM and license report") < linux.index("Build Debian Package")
+    assert windows.index("Generate windows build-environment SBOM and license report") < windows.index("Build Windows Installer")
+    assert macos.index("Generate macos build-environment SBOM and license report") < macos.index("Build macOS PKG")
 
 def test_release_tag_is_bound_to_the_exact_main_build_commit():
     root = BUILDER_PATH.parents[1]
-    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    release_job = workflow.split("  release:", 1)[1]
-    release_action = release_job.split("      - name: Create Release and Upload Assets", 1)[1]
+    publisher = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
+    publish_job = publisher.split("  publish-release:", 1)[1]
+    release_action = publish_job.split("      - name: Create Release and Upload Assets", 1)[1]
 
-    checkout = release_job.split("      - name: Checkout exact release source commit", 1)[1].split(
+    checkout = publish_job.split("      - name: Checkout exact release source commit", 1)[1].split(
         "      - name: Download Linux Artifacts", 1
     )[0]
     assert "actions/checkout@" in checkout
-    assert "ref: ${{ github.sha }}" in checkout
+    assert "ref: ${{ github.event.workflow_run.head_sha }}" in checkout
     assert "persist-credentials: true" in checkout
-    assert "Verify release source commit and tag" in release_job
-    assert 'RELEASE_REF: ${{ github.ref }}' in release_job
-    assert 'RELEASE_SHA: ${{ github.sha }}' in release_job
-    assert 'if [[ "$RELEASE_REF" != "refs/heads/main" ]]' in release_job
-    assert 'if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]' in release_job
-    assert 'git ls-remote "$REPOSITORY_URL" "${tag_ref}^{}"' in release_job
-    assert 'existing_tag_commit" != "$RELEASE_SHA"' in release_job
-    assert 'git push origin "$RELEASE_SHA:$tag_ref"' in release_job
-    assert 'actual_tag_commit" != "$RELEASE_SHA"' in release_job
-    assert 'git push origin "$RELEASE_SHA:$tag_ref"' in release_job
-    assert 'actual_tag_commit" != "$RELEASE_SHA"' in release_job
-    assert 'target_commitish: ${{ github.sha }}' in release_action
+    assert "fetch-depth: 0" in checkout
+    assert "Verify release source commit and tag" in publish_job
+    assert 'RELEASE_REF: refs/heads/${{ github.event.workflow_run.head_branch }}' in publish_job
+    assert 'RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}' in publish_job
+    assert 'RELEASE_TAG: ${{ needs.validate-source.outputs.release_tag }}' in publish_job
+    assert 'if [[ "$RELEASE_REF" != "refs/heads/main" ]]' in publish_job
+    assert 'if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]' in publish_job
+    assert 'git ls-remote "$REPOSITORY_URL" "${tag_ref}^{}"' in publish_job
+    assert 'existing_tag_commit" != "$RELEASE_SHA"' in publish_job
+    assert 'git push origin "$RELEASE_SHA:$tag_ref"' in publish_job
+    assert 'actual_tag_commit" != "$RELEASE_SHA"' in publish_job
+    assert 'target_commitish: ${{ github.event.workflow_run.head_sha }}' in release_action
+    assert 'tag_name: ${{ needs.validate-source.outputs.release_tag }}' in release_action
 
