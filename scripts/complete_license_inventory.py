@@ -233,7 +233,7 @@ def _load_verified_license_override(
     except OSError as exc:
         raise ValueError(f"{package_label}: cannot read vendored upstream license: {exc}") from exc
 
-    git_object = b"blob " + str(len(data)).encode("ascii") + b"\\0" + data
+    git_object = b"blob " + str(len(data)).encode("ascii") + b"\0" + data
     git_blob_sha1 = hashlib.sha1(git_object).hexdigest()
     if git_blob_sha1 != override["git_blob_sha1"]:
         raise ValueError(
