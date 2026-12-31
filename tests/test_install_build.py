@@ -364,7 +364,7 @@ def test_homebrew_cask_targets_pkg_and_hashes_the_built_package(build_tree):
     assert 'pkg "ocbrain-macos.pkg"' in cask
     assert 'desc "Intel-only local AI assistant; Apple Silicon is unsupported"' in cask
     assert cask.index('homepage "') < cask.index("depends_on arch: :intel") < cask.index('pkg "')
-    assert "Apple Silicon (arm64) is unsupported" in cask
+    assert "does not support Apple Silicon (arm64)" in cask
     assert 'uninstall launchctl: "io.ocbrain", pkgutil: "io.ocbrain"' in cask
     assert 'app "OCBrain.app"' not in cask
 
