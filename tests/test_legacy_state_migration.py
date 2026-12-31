@@ -11,7 +11,7 @@ from core.runtime.legacy_migration import (
 )
 
 
-def _migrate(legacy_root: Path, runtime_root: Path):
+def _migrate(legacy_root: Path | None, runtime_root: Path):
     return migrate_legacy_install_state(
         legacy_root=legacy_root,
         runtime_root=runtime_root,
@@ -240,6 +240,29 @@ def test_unmarked_working_directory_data_is_not_migrated(tmp_path, monkeypatch):
     assert manifest["status"] == "complete"
     assert not (runtime / ".data" / "private" / "notes.txt").exists()
     assert (old_cwd / ".data" / "private" / "notes.txt").is_file()
+
+
+def test_frozen_first_start_imports_marked_cwd_and_later_imports_explicit_wheel_root(tmp_path, monkeypatch):
+    runtime = tmp_path / 'user-data'
+    old_cwd = tmp_path / 'old-working-directory'
+    vault = old_cwd / '.data' / 'memory' / 'vault.json'
+    vault.parent.mkdir(parents=True)
+    vault.write_text('[{"id":"frozen-cwd-memory"}]', encoding="utf-8")
+    monkeypatch.chdir(old_cwd)
+
+    first = _migrate(None, runtime)
+    assert first["legacy_root"] is None
+    assert json.loads((runtime / ".data" / "memory" / "vault.json").read_text(encoding="utf-8"))[0]["id"] == "frozen-cwd-memory"
+
+    legacy = tmp_path / 'old-venv' / 'site-packages' / 'ocbrain'
+    old_config = legacy / 'config' / 'settings.toml'
+    old_config.parent.mkdir(parents=True)
+    old_config.write_text("[legacy]\nwheel = true\n", encoding="utf-8")
+
+    second = _migrate(legacy, runtime)
+    assert second["legacy_root"] == str(legacy)
+    assert (runtime / "config" / "settings.toml").read_text(encoding="utf-8") == old_config.read_text(encoding="utf-8")
+    assert vault.is_file() and old_config.is_file()
 
 
 def test_legacy_api_token_is_migrated_from_previous_working_directory(tmp_path, monkeypatch):

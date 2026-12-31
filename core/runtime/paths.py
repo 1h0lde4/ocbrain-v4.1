@@ -40,6 +40,27 @@ def _absolute_env(var: str) -> Optional[Path]:
     return candidate
 
 
+def _legacy_wheel_root() -> Optional[Path]:
+    """Use the running wheel root or one explicitly supplied to a frozen build."""
+    if not IS_FROZEN:
+        return PROJECT_ROOT
+    configured = _absolute_env("OCBRAIN_LEGACY_ROOT")
+    if configured is None:
+        return None
+    if configured.is_symlink():
+        raise ValueError("OCBRAIN_LEGACY_ROOT must not be a symlink")
+    try:
+        root = configured.resolve(strict=True)
+    except OSError as exc:
+        raise ValueError(f"OCBRAIN_LEGACY_ROOT does not exist: {configured}") from exc
+    marker = root / "core" / "runtime" / "paths.py"
+    if (root / "core").is_symlink() or (root / "core" / "runtime").is_symlink() or marker.is_symlink():
+        raise ValueError("OCBRAIN_LEGACY_ROOT contains symlinked package markers")
+    if not root.is_dir() or not marker.is_file():
+        raise ValueError("OCBRAIN_LEGACY_ROOT must point to an OCBrain wheel package root containing core/runtime/paths.py")
+    return root
+
+
 def _user_data_root(platform: Optional[str] = None) -> Path:
     home = Path.home()
     platform = platform or sys.platform
@@ -51,6 +72,8 @@ def _user_data_root(platform: Optional[str] = None) -> Path:
     base = _absolute_env("XDG_DATA_HOME") or home / ".local" / "share"
     return base / "ocbrain"
 
+
+LEGACY_WHEEL_ROOT = _legacy_wheel_root()
 
 RUNTIME_ROOT = PROJECT_ROOT if IS_SOURCE_CHECKOUT else _user_data_root(sys.platform)
 
@@ -161,14 +184,14 @@ def prepare_runtime_layout() -> None:
     # defaults or mutable stores initialize. Ordinary update migrations are
     # versioned separately in core.migrator and run during application startup.
     migrate_legacy_install_state(
-        legacy_root=PROJECT_ROOT,
+        legacy_root=LEGACY_WHEEL_ROOT,
         runtime_root=RUNTIME_ROOT,
         config_dir=CONFIG_DIR,
         modules_dir=MODULES_DIR,
         data_dir=DATA_DIR,
         state_dir=STATE_DIR,
         memory_dir=MEMORY_DIR,
-        enabled=not IS_FROZEN,
+        enabled=True,
         token_file=RUNTIME_ROOT / "api_token",
     )
 

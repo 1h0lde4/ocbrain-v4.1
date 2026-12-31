@@ -524,7 +524,7 @@ def _write_manifest(path: Path, manifest: dict) -> None:
 
 def _perform_migration(
     *,
-    legacy_root: Path,
+    legacy_root: Path | None,
     runtime_root: Path,
     config_dir: Path,
     modules_dir: Path,
@@ -534,28 +534,30 @@ def _perform_migration(
     token_file: Path | None,
     manifest_path: Path,
 ) -> dict:
-    mappings: list[tuple[str, Path, Path, tuple[str, ...]]] = [
-        ("site-packages-hidden-state", legacy_root / ".data", state_dir, ()),
-        (
-            "site-packages-data-memory",
-            legacy_root / "data" / "memory",
-            memory_dir,
-            (),
-        ),
-        (
-            "site-packages-data",
-            legacy_root / "data",
-            data_dir,
-            ("memory", "api_token", "api_token.revoked"),
-        ),
-        ("site-packages-config", legacy_root / "config", config_dir, ()),
-        ("site-packages-modules", legacy_root / "modules", modules_dir, ()),
-    ]
+    mappings: list[tuple[str, Path, Path, tuple[str, ...]]] = []
+    if legacy_root is not None:
+        mappings.extend([
+            ("site-packages-hidden-state", legacy_root / ".data", state_dir, ()),
+            (
+                "site-packages-data-memory",
+                legacy_root / "data" / "memory",
+                memory_dir,
+                (),
+            ),
+            (
+                "site-packages-data",
+                legacy_root / "data",
+                data_dir,
+                ("memory", "api_token", "api_token.revoked"),
+            ),
+            ("site-packages-config", legacy_root / "config", config_dir, ()),
+            ("site-packages-modules", legacy_root / "modules", modules_dir, ()),
+        ])
 
     cwd = Path.cwd()
     cwd_hidden_state = cwd / ".data"
     if (
-        cwd_hidden_state != legacy_root / ".data"
+        (legacy_root is None or cwd_hidden_state != legacy_root / ".data")
         and _has_cwd_state_marker(cwd_hidden_state)
     ):
         mappings.insert(
@@ -563,7 +565,7 @@ def _perform_migration(
         )
     cwd_data_memory = cwd / "data" / "memory"
     if (
-        cwd_data_memory != legacy_root / "data" / "memory"
+        (legacy_root is None or cwd_data_memory != legacy_root / "data" / "memory")
         and _has_vault_marker(cwd_data_memory)
     ):
         mappings.insert(
@@ -596,36 +598,32 @@ def _perform_migration(
         )
 
     if token_file is not None:
-        package_data = legacy_root / "data"
+        package_data = legacy_root / "data" if legacy_root is not None else None
+        package_token = package_data / "api_token" if package_data is not None else None
+        package_ledger = package_data / "api_token.revoked" if package_data is not None else None
         cwd_data = cwd / "data"
-        package_token = package_data / "api_token"
         cwd_token = cwd_data / "api_token"
-        package_ledger = package_data / "api_token.revoked"
         cwd_ledger = cwd_data / "api_token.revoked"
 
-        def candidate_exists(path: Path) -> bool:
-            return path.exists() or path.is_symlink()
+        def candidate_exists(path: Path | None) -> bool:
+            return path is not None and (path.exists() or path.is_symlink())
 
         legacy_token = (
             package_token
-            if candidate_exists(package_token) or not candidate_exists(cwd_token)
+            if package_token is not None and (
+                candidate_exists(package_token) or not candidate_exists(cwd_token)
+            )
             else cwd_token
         )
-        token_label = (
-            "site-packages-token"
-            if legacy_token == package_token
-            else "working-directory-token"
-        )
+        token_label = "site-packages-token" if legacy_token == package_token else "working-directory-token"
         legacy_ledger = (
             package_ledger
-            if candidate_exists(package_ledger) or not candidate_exists(cwd_ledger)
+            if package_ledger is not None and (
+                candidate_exists(package_ledger) or not candidate_exists(cwd_ledger)
+            )
             else cwd_ledger
         )
-        ledger_label = (
-            "site-packages-token-ledger"
-            if legacy_ledger == package_ledger
-            else "working-directory-token-ledger"
-        )
+        ledger_label = "site-packages-token-ledger" if legacy_ledger == package_ledger else "working-directory-token-ledger"
         results.append(
             _copy_single_file(
                 legacy_token,
@@ -652,7 +650,7 @@ def _perform_migration(
         "migration_id": MIGRATION_ID,
         "status": "complete_with_conflicts" if conflicts else "complete",
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "legacy_root": str(legacy_root),
+        "legacy_root": str(legacy_root) if legacy_root is not None else None,
         "runtime_root": str(runtime_root),
         "mappings": results,
         "conflict_count": len(conflicts),
@@ -680,7 +678,7 @@ def _perform_migration(
 
 def migrate_legacy_install_state(
     *,
-    legacy_root: Path,
+    legacy_root: Path | None,
     runtime_root: Path,
     config_dir: Path,
     modules_dir: Path,
@@ -696,6 +694,7 @@ def migrate_legacy_install_state(
     updates. That versioned path is implemented in core.migrator.
 
     Recognized historical locations:
+      * an explicitly supplied old wheel package root (frozen installs never search Python environments)
       * <site-packages>/config   -> per-user config
       * <site-packages>/modules  -> per-user modules and module knowledge/weights
       * <site-packages>/data     -> per-user data (except legacy memory/token)
@@ -719,6 +718,10 @@ def migrate_legacy_install_state(
     runtime_root = Path(runtime_root)
     state_dir = Path(state_dir)
     manifest_path = runtime_root / ".ocbrain-migrations" / f"{MIGRATION_ID}.json"
+    if legacy_root is not None and Path(legacy_root).is_symlink():
+        raise LegacyStateMigrationError(
+            f"refusing to migrate through a symlinked legacy root: {legacy_root}"
+        )
     if runtime_root.is_symlink():
         raise LegacyStateMigrationError(
             f"refusing to migrate through runtime-root symlink: {runtime_root}"
@@ -738,9 +741,13 @@ def migrate_legacy_install_state(
             lock.execute("BEGIN IMMEDIATE")
             try:
                 completed = _load_completed_manifest(manifest_path)
-                if completed is not None:
+                if completed is not None and (
+                    legacy_root is None or completed.get("legacy_root") is not None
+                ):
                     lock.execute("COMMIT")
                     return completed
+                # If an earlier frozen start imported only marked CWD state, a
+                # later explicit wheel root can add the old package tree safely.
                 manifest = _perform_migration(
                     legacy_root=legacy_root,
                     runtime_root=runtime_root,

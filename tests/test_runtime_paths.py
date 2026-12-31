@@ -96,6 +96,25 @@ def test_memory_vault_defaults_to_shared_persistent_memory_root(tmp_path, monkey
     assert expected.is_dir()
 
 
+def test_frozen_legacy_wheel_root_requires_absolute_known_package_root(monkeypatch, tmp_path):
+    package = tmp_path / 'venv' / 'lib' / 'site-packages' / 'ocbrain'
+    marker = package / 'core' / 'runtime' / 'paths.py'
+    marker.parent.mkdir(parents=True)
+    marker.write_text("# legacy OCBrain paths marker\\n", encoding="utf-8")
+    monkeypatch.setattr(paths, 'IS_FROZEN', True)
+    monkeypatch.setenv('OCBRAIN_LEGACY_ROOT', str(package))
+    assert paths._legacy_wheel_root() == package.resolve()
+
+
+def test_frozen_legacy_wheel_root_rejects_relative_and_unmarked_paths(monkeypatch, tmp_path):
+    monkeypatch.setattr(paths, 'IS_FROZEN', True)
+    monkeypatch.setenv('OCBRAIN_LEGACY_ROOT', 'relative/site-packages/ocbrain')
+    with pytest.raises(ValueError, match='must be an absolute path'):
+        paths._legacy_wheel_root()
+    monkeypatch.setenv('OCBRAIN_LEGACY_ROOT', str(tmp_path / 'not-ocbrain'))
+    with pytest.raises(ValueError, match='must point to an OCBrain wheel package root'):
+        paths._legacy_wheel_root()
+
 def test_runtime_state_root_accepts_an_absolute_override(monkeypatch, tmp_path):
     override = tmp_path / "isolated-state"
     monkeypatch.setenv("OCBRAIN_STATE_DIR", str(override))
@@ -291,6 +310,33 @@ def test_user_data_root_uses_absolute_xdg_data_home(monkeypatch, tmp_path):
     assert paths._user_data_root(platform="linux") == expected
 
 
+def test_frozen_runtime_runs_marker_bounded_import_without_guessing_wheel_root(tmp_path, monkeypatch):
+    events = []
+    runtime_root = tmp_path / 'user-data'
+    monkeypatch.setattr(paths, 'IS_SOURCE_CHECKOUT', False)
+    monkeypatch.setattr(paths, 'IS_FROZEN', True)
+    monkeypatch.setattr(paths, 'LEGACY_WHEEL_ROOT', None)
+    monkeypatch.setattr(paths, 'RUNTIME_ROOT', runtime_root)
+    monkeypatch.setattr(paths, 'CONFIG_DIR', runtime_root / 'config')
+    monkeypatch.setattr(paths, 'MODULES_DIR', runtime_root / 'modules')
+    monkeypatch.setattr(paths, 'DATA_DIR', runtime_root / 'data')
+    monkeypatch.setattr(paths, 'STATE_DIR', runtime_root / '.data')
+    monkeypatch.setattr(paths, 'MEMORY_DIR', runtime_root / '.data' / 'memory')
+
+    def migrate(**kwargs):
+        events.append('legacy-import')
+        assert kwargs['legacy_root'] is None
+        assert kwargs['enabled'] is True
+
+    monkeypatch.setattr(paths, 'migrate_legacy_install_state', migrate)
+    monkeypatch.setattr(paths, '_copy_default_config', lambda: events.append('config'))
+    monkeypatch.setattr(paths, '_sync_module_sources', lambda: events.append('modules'))
+
+    paths.prepare_runtime_layout()
+
+    assert events == ['legacy-import', 'config', 'modules']
+    assert (runtime_root / 'data').is_dir()
+
 def test_prepare_runtime_layout_migrates_before_defaults_and_module_sync(tmp_path, monkeypatch):
     events = []
     runtime_root = tmp_path / "user-data"
@@ -300,6 +346,7 @@ def test_prepare_runtime_layout_migrates_before_defaults_and_module_sync(tmp_pat
     monkeypatch.setattr(paths, "IS_SOURCE_CHECKOUT", False)
     monkeypatch.setattr(paths, "IS_FROZEN", False)
     monkeypatch.setattr(paths, "PROJECT_ROOT", legacy_root)
+    monkeypatch.setattr(paths, "LEGACY_WHEEL_ROOT", legacy_root)
     monkeypatch.setattr(paths, "RUNTIME_ROOT", runtime_root)
     monkeypatch.setattr(paths, "CONFIG_DIR", runtime_root / "config")
     monkeypatch.setattr(paths, "MODULES_DIR", runtime_root / "modules")
