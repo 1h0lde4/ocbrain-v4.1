@@ -6,15 +6,20 @@ Trained data is NEVER deleted during migration.
 """
 import logging
 import sqlite3
-from pathlib import Path
 
 from core.brain_version import brain_version_manager
+from core.runtime.paths import (
+    DATA_DIR,
+    IS_SOURCE_CHECKOUT,
+    MODULES_DIR,
+    PROJECT_ROOT,
+)
 
 log = logging.getLogger(__name__)
 
-ROOT    = Path(__file__).parent.parent
-DATA    = ROOT / "data"
-MODULES = ROOT / "modules"
+ROOT = PROJECT_ROOT
+DATA = DATA_DIR
+MODULES = MODULES_DIR
 
 
 def run_migrations():
@@ -58,13 +63,14 @@ def _migrate_v2():
     (DATA / "evals").mkdir(parents=True, exist_ok=True)
 
     # 2. Ensure all module weight dirs exist
-    for mod_dir in MODULES.iterdir():
-        if not mod_dir.is_dir() or mod_dir.name.startswith("_"):
-            continue
-        if mod_dir.name in {"__pycache__"}:
-            continue
-        for sub in ["weights/active", "weights/previous", "weights/pending"]:
-            (mod_dir / sub).mkdir(parents=True, exist_ok=True)
+    if MODULES.exists():
+        for mod_dir in MODULES.iterdir():
+            if not mod_dir.is_dir() or mod_dir.name.startswith("_"):
+                continue
+            if mod_dir.name in {"__pycache__"}:
+                continue
+            for sub in ["weights/active", "weights/previous", "weights/pending"]:
+                (mod_dir / sub).mkdir(parents=True, exist_ok=True)
 
     # 3. Add schema_version to context.sqlite if missing
     ctx_db = DATA / "context.sqlite"
@@ -83,11 +89,13 @@ def _migrate_v2():
         except Exception as e:
             log.warning(f"[migrator] context.sqlite schema update skipped: {e}")
 
-    # 4. Ensure all __init__.py exist
-    for pkg in [ROOT/"core", ROOT/"modules", ROOT/"learning", ROOT/"interface"]:
-        init = pkg / "__init__.py"
-        if not init.exists():
-            init.touch()
+    # 4. Ensure all __init__.py exist (source checkout only; packaged
+    #    resource trees are immutable and already complete).
+    if IS_SOURCE_CHECKOUT:
+        for pkg in [ROOT/"core", ROOT/"modules", ROOT/"learning", ROOT/"interface"]:
+            init = pkg / "__init__.py"
+            if not init.exists():
+                init.touch()
 
 
 _MIGRATIONS = [

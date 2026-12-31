@@ -11,11 +11,12 @@ from pathlib import Path
 
 from core.event_bus import bus
 from core.module_paths import module_child
+from core.runtime.paths import DATA_DIR
 
 log = logging.getLogger(__name__)
 
-DATA_RAW  = Path(__file__).parent.parent / "data" / "raw"
-DATA_GAPS = Path(__file__).parent.parent / "data" / "gaps"
+DATA_RAW  = DATA_DIR / "raw"
+DATA_GAPS = DATA_DIR / "gaps"
 
 # Confidence below this in a module = a gap
 GAP_CONFIDENCE_THRESHOLD = 0.55

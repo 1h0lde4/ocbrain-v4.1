@@ -21,7 +21,7 @@ from core.module_paths import module_child
 
 log = logging.getLogger(__name__)
 
-from core.runtime.paths import MODULES_DIR
+from core.runtime.paths import DATA_DIR, MODULES_DIR
 
 # Registry-selected root, scoped to construction only. Subclasses may keep
 # calling super().__init__() without forwarding modules_dir explicitly.
@@ -218,7 +218,7 @@ class BaseModule(ABC):
         if not privacy.can_save_training():
             return
         import uuid as _uuid
-        out = Path(__file__).parent.parent / "data" / "raw" / self.name
+        out = DATA_DIR / "raw" / self.name
         out.mkdir(parents=True, exist_ok=True)
         pair  = {"query": query, "answer": answer, "timestamp": time.time()}
         fname = out / f"{_uuid.uuid4()}.json"

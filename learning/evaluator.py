@@ -5,8 +5,9 @@ Uses a fixed eval set + cosine similarity vs external model.
 import json
 from pathlib import Path
 from core.module_paths import module_child
+from core.runtime.paths import DATA_DIR
 
-EVAL_DIR = Path(__file__).parent.parent / "data" / "evals"
+EVAL_DIR = DATA_DIR / "evals"
 PASS_FLOOR     = 0.60    # absolute floor
 TOLERANCE      = 0.02    # new weights can be this much worse than old
 EVAL_SET_SIZE  = 20

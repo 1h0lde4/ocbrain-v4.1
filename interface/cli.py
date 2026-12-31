@@ -183,9 +183,16 @@ def update():
             console.print(f"[green]Update available: v{current} → v{latest}[/green]")
             if info.get("changelog"):
                 console.print(f"[dim]{info['changelog']}[/dim]")
+            if info.get("self_update_supported") is False:
+                message = info.get("self_update_message") or "In-app updates are not available for this installation."
+                console.print(f"[yellow]{message}[/yellow]")
+                return
             if click.confirm("Install now?"):
                 console.print("[yellow]Installing... this runs git pull + pip install.[/yellow]")
                 result = _post("/update/install")
+                if result.get("status") == "unsupported":
+                    console.print(f"[yellow]{result.get('message', 'In-app updates are not available.')}[/yellow]")
+                    return
                 console.print(f"[green]{result.get('message', 'Done.')}[/green]")
                 if result.get("status") == "installing":
                     console.print("[yellow]Restart OCBrain when update completes:[/yellow]")

@@ -11,17 +11,21 @@ import sys
 import uuid
 from importlib.metadata import PackageNotFoundError, version as distribution_version
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Optional
 
 import requests
 
+from core.runtime.paths import IS_FROZEN, IS_SOURCE_CHECKOUT, PROJECT_ROOT, RESOURCE_ROOT
+
 log = logging.getLogger("ocbrain")
 
 GITHUB_REPO   = "1h0lde4/ocbrain-v4.1"
-PROJECT_ROOT  = Path(__file__).parent.parent
-VERSION_FILE  = PROJECT_ROOT / "version.txt"
+VERSION_FILE  = RESOURCE_ROOT / "version.txt"
 ROLLBACK_FILE = PROJECT_ROOT / ".rollback_commit"
+FROZEN_UPDATE_MESSAGE = (
+    "In-app updates are not available for packaged OCBrain executables. Download the "
+    f"latest release from https://github.com/{GITHUB_REPO}/releases and reinstall."
+)
 
 
 # ── Version helpers ───────────────────────────────────────────────────────────
@@ -41,6 +45,8 @@ def current_version() -> str:
 
 
 def current_git_commit() -> Optional[str]:
+    if not is_git_repo():
+        return None
     try:
         r = subprocess.run(
             ["git", "rev-parse", "HEAD"],
@@ -52,7 +58,12 @@ def current_git_commit() -> Optional[str]:
 
 
 def is_git_repo() -> bool:
-    return (PROJECT_ROOT / ".git").exists()
+    return IS_SOURCE_CHECKOUT and (PROJECT_ROOT / ".git").exists()
+
+
+def self_update_supported() -> bool:
+    """Whether this installation can apply an in-app update/restart."""
+    return not IS_FROZEN
 
 
 def _version_gt(a: str, b: str) -> bool:
@@ -68,15 +79,12 @@ def _version_gt(a: str, b: str) -> bool:
 def _pip() -> list[str]:
     """
     Return pip command as a list safe for subprocess.run().
-    Prefers the venv pip; falls back to 'python -m pip'.
     NEVER returns a space-joined string — that breaks subprocess list args.
+    Frozen executables have no Python interpreter behind sys.executable, so
+    invoking them as ``-m pip`` would launch OCBrain instead of pip.
     """
-    venv_pip = PROJECT_ROOT / ".venv" / "bin" / "pip"
-    if venv_pip.exists():
-        return [str(venv_pip)]
-    bin_pip = Path(sys.executable).parent / "pip"
-    if bin_pip.exists():
-        return [str(bin_pip)]
+    if IS_FROZEN:
+        raise RuntimeError("pip is unavailable in a frozen OCBrain executable")
     return [sys.executable, "-m", "pip"]
 
 
@@ -155,6 +163,8 @@ def check() -> UpdateResult:
 
 def _check_via_commits(cv: str) -> UpdateResult:
     """Fallback: compare local vs remote main when no GitHub releases exist."""
+    if not is_git_repo():
+        return UpdateResult(available=False, current=cv)
     try:
         subprocess.run(
             ["git", "fetch", "origin", "main"],
@@ -179,7 +189,13 @@ def _check_via_commits(cv: str) -> UpdateResult:
 
 # ── Install ───────────────────────────────────────────────────────────────────
 
+def _unsupported_install() -> InstallResult:
+    return InstallResult(False, FROZEN_UPDATE_MESSAGE)
+
+
 def install(version: str) -> InstallResult:
+    if IS_FROZEN:
+        return _unsupported_install()
     if not is_git_repo():
         return _install_via_pip(version)
     return _install_via_git(version)
@@ -228,6 +244,8 @@ def _install_via_git(version: str) -> InstallResult:
 
 
 def _install_via_pip(version: str) -> InstallResult:
+    if IS_FROZEN:
+        return _unsupported_install()
     if version and version != "latest":
         url = f"git+https://github.com/{GITHUB_REPO}.git@v{version}"
     else:
@@ -293,7 +311,18 @@ def rollback() -> InstallResult:
 
 # ── Restart ───────────────────────────────────────────────────────────────────
 
+def _restart_command() -> list[str]:
+    """Build a relaunch command for source, wheel, and frozen installations."""
+    if IS_FROZEN:
+        return [sys.executable, *sys.argv[1:]]
+    main_script = PROJECT_ROOT / "main.py"
+    if main_script.is_file():
+        return [sys.executable, str(main_script)]
+    return [sys.executable, "-m", "main"]
+
+
 def restart():
     """Re-exec the current process in-place — applies updated code immediately."""
     log.info("[updater] Restarting...")
-    os.execv(sys.executable, [sys.executable] + sys.argv)
+    command = _restart_command()
+    os.execv(command[0], command)

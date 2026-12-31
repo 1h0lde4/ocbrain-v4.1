@@ -75,6 +75,11 @@ def verify_wheel(path: Path) -> None:
                 "core/defaults/config/settings.yaml",
                 "core/defaults/config/sources.toml",
                 "core/defaults/config/user_prefs.yaml",
+                "interface/web/index.html",
+                "interface/web/auth.js",
+                "interface/web/index.js",
+                "interface/web/settings.html",
+                "interface/web/settings.js",
             }
             missing_runtime_files = required_runtime_files - set(names)
             if missing_runtime_files:

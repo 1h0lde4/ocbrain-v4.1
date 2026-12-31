@@ -14,8 +14,9 @@ import trafilatura
 from core.config import config
 from core.privacy import privacy
 from core.module_paths import module_child
+from core.runtime.paths import DATA_DIR
 
-DATA_RAW = Path(__file__).parent.parent / "data" / "raw"
+DATA_RAW = DATA_DIR / "raw"
 _LAST_FETCH: dict[str, float] = {}   # url → last fetch timestamp
 
 

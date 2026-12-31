@@ -1,4 +1,7 @@
+import json
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -146,3 +149,103 @@ def test_unified_memory_factory_defaults_to_shared_memory_root(tmp_path, monkeyp
     assert Path(memory._storage.db_path) == expected / "unified.db"
     assert Path(memory._archive.db_path) == expected / "archive.db"
     assert (expected / "unified.db").is_file()
+
+
+def test_learning_pipeline_data_constants_use_persistent_data_root():
+    from learning import cleaner, distiller, evaluator, finetuner, gap_detector, trainer
+
+    assert trainer.DATA_RAW == paths.DATA_DIR / "raw"
+    assert trainer.DATA_CHUNKS == paths.DATA_DIR / "chunks"
+    assert cleaner.DATA_RAW == paths.DATA_DIR / "raw"
+    assert cleaner.DATA_CHUNKS == paths.DATA_DIR / "chunks"
+    assert distiller.DATA_RAW == paths.DATA_DIR / "raw"
+    assert gap_detector.DATA_RAW == paths.DATA_DIR / "raw"
+    assert gap_detector.DATA_GAPS == paths.DATA_DIR / "gaps"
+    assert evaluator.EVAL_DIR == paths.DATA_DIR / "evals"
+    assert finetuner.MODULES_DIR == paths.MODULES_DIR
+
+    pytest.importorskip("trafilatura")
+    from learning import crawler
+
+    assert crawler.DATA_RAW == paths.DATA_DIR / "raw"
+
+
+def test_base_module_training_pairs_use_persistent_data_root(tmp_path, monkeypatch):
+    pytest.importorskip("chromadb")
+    from core import privacy as privacy_module
+    from modules import base
+
+    monkeypatch.setattr(base, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(privacy_module.privacy, "can_save_training", lambda: True)
+
+    base.BaseModule.save_training_pair(SimpleNamespace(name="coding"), "question", "answer")
+
+    files = list((tmp_path / "raw" / "coding").glob("*.json"))
+    assert len(files) == 1
+    pair = json.loads(files[0].read_text(encoding="utf-8"))
+    assert pair["query"] == "question"
+    assert pair["answer"] == "answer"
+
+
+def test_privacy_wipes_data_from_shared_runtime_data_root(tmp_path, monkeypatch):
+    from core import privacy as privacy_module
+
+    monkeypatch.setattr(privacy_module, "DATA_DIR", tmp_path)
+    raw = tmp_path / "raw" / "coding"
+    chunks = tmp_path / "chunks" / "coding"
+    raw.mkdir(parents=True)
+    chunks.mkdir(parents=True)
+    (raw / "pair.json").write_text("{}", encoding="utf-8")
+    (chunks / "chunk.json").write_text("{}", encoding="utf-8")
+
+    privacy_module.PrivacyGuard().wipe_module_data("coding")
+
+    assert not raw.exists()
+    assert not chunks.exists()
+
+
+def test_migrator_uses_runtime_paths_and_skips_package_tree_in_packaged_install(
+    tmp_path, monkeypatch
+):
+    from core import migrator
+
+    data_dir = tmp_path / "data"
+    modules_dir = tmp_path / "modules"
+    (modules_dir / "coding").mkdir(parents=True)
+    site_packages = tmp_path / "site-packages"
+    monkeypatch.setattr(migrator, "DATA", data_dir)
+    monkeypatch.setattr(migrator, "MODULES", modules_dir)
+    monkeypatch.setattr(migrator, "ROOT", site_packages)
+    monkeypatch.setattr(migrator, "IS_SOURCE_CHECKOUT", False)
+
+    migrator._migrate_v2()
+
+    assert (data_dir / "evals").is_dir()
+    assert (modules_dir / "coding" / "weights" / "active").is_dir()
+    assert not site_packages.exists()
+
+
+def test_wheel_install_token_path_uses_per_user_directory(monkeypatch, tmp_path):
+    from interface import auth
+
+    monkeypatch.setattr(auth, "IS_SOURCE_CHECKOUT", False)
+    platform = sys.platform
+    if platform.startswith("win"):
+        env = {"LOCALAPPDATA": str(tmp_path)}
+        expected = tmp_path / "OCBrain" / "api_token"
+    elif platform == "darwin":
+        env = {}
+        expected = (
+            tmp_path / "Library" / "Application Support" / "OCBrain" / "api_token"
+        )
+    else:
+        env = {"XDG_DATA_HOME": str(tmp_path)}
+        expected = tmp_path / "ocbrain" / "api_token"
+
+    path = auth.default_token_path(
+        frozen=False,
+        platform=platform,
+        env=env,
+        home=str(tmp_path),
+    )
+    assert path == expected

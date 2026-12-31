@@ -6,8 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from core.config import config
 from core.module_paths import module_child
-
-MODULES_DIR = Path(__file__).parent.parent / "modules"
+from core.runtime.paths import MODULES_DIR
 
 
 def train(module_name: str, data_path: Path) -> Path | None:
