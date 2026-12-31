@@ -496,6 +496,9 @@ def test_macos_native_package_lifecycle_verifier_is_wired():
     assert "installer -pkg" in script and "pkgutil --forget io.ocbrain" in script
     assert 'docs_root="/Library/Application Support/OCBrain"' in script
     assert "/usr/share/doc/ocbrain" not in script
+    assert "verify_package_documents()" in script
+    assert 'cmp -s "$ROOT/LICENSE" "$docs_root/LICENSE"' in script
+    assert 'cmp -s "$ROOT/NOTICE" "$docs_root/NOTICE"' in script
     assert "Application Support/OCBrain" in script and ".f08-package-lifecycle-sentinel" in script
     assert "OCBRAIN_MACOS_ARCH" in script and "version: $VERSION.1" in script
     assert "verify_macos_package_lifecycle.sh" in workflow

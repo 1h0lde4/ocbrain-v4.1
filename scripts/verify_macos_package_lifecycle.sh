@@ -30,6 +30,16 @@ mkdir -p "$state_root"
 if [[ -e "$marker" ]]; then echo "::error::Refusing to overwrite pre-existing user-state marker"; exit 1; fi
 printf "preserve this user state\n" > "$marker"
 
+verify_package_documents() {
+  local inventory="$ROOT/dist/third-party-licenses-macos.json"
+  test -s "$docs_root/LICENSE"
+  test -s "$docs_root/NOTICE"
+  test -s "$docs_root/third-party-licenses-macos.json"
+  cmp -s "$ROOT/LICENSE" "$docs_root/LICENSE"
+  cmp -s "$ROOT/NOTICE" "$docs_root/NOTICE"
+  cmp -s "$inventory" "$docs_root/third-party-licenses-macos.json"
+}
+
 cleanup() {
   sudo launchctl bootout "gui/$(id -u)" /Library/LaunchAgents/io.ocbrain.plist >/dev/null 2>&1 || true
   sudo pkgutil --forget io.ocbrain >/dev/null 2>&1 || true
@@ -47,15 +57,17 @@ test -s "$package"
 test -d "$package_root"
 pkgbuild --identifier io.ocbrain --version "$VERSION.1" --root "$package_root" "$upgrade_package"
 sudo installer -pkg "$package" -target /
-for path in /usr/local/bin/ocbrain /usr/local/bin/ocbrain-start /Library/LaunchAgents/io.ocbrain.plist "$docs_root/LICENSE" "$docs_root/NOTICE" "$docs_root/third-party-licenses-macos.json"; do
+for path in /usr/local/bin/ocbrain /usr/local/bin/ocbrain-start /Library/LaunchAgents/io.ocbrain.plist; do
   test -f "$path"
 done
+verify_package_documents
 pkgutil --pkg-info io.ocbrain | grep -F "version: $VERSION"
 sudo installer -pkg "$upgrade_package" -target /
 pkgutil --pkg-info io.ocbrain | grep -F "version: $VERSION.1"
-for path in /usr/local/bin/ocbrain /usr/local/bin/ocbrain-start /Library/LaunchAgents/io.ocbrain.plist "$docs_root/LICENSE" "$docs_root/NOTICE" "$docs_root/third-party-licenses-macos.json"; do
+for path in /usr/local/bin/ocbrain /usr/local/bin/ocbrain-start /Library/LaunchAgents/io.ocbrain.plist; do
   test -f "$path"
 done
+verify_package_documents
 test "$(cat "$marker")" = "preserve this user state"
 
 # Exercise the package cleanup operations emitted in the Homebrew Cask.
