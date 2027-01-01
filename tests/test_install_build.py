@@ -393,7 +393,7 @@ def test_arch_recipe_uses_spdx_and_hashes_exact_source_bytes(build_tree):
     assert 'install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/ocbrain/LICENSE"' in recipe
     assert 'install -Dm644 "$srcdir/NOTICE" "$pkgdir/usr/share/licenses/ocbrain/NOTICE"' in recipe
     assert 'install -Dm644 "$srcdir/third-party-licenses-linux.json" "$pkgdir/usr/share/licenses/ocbrain/third-party-licenses-linux.json"' in recipe
-    assert 'install -Dm644 "$srcdir/NOTICE.thirdparty" "$pkgdir/usr/share/doc/ocbrain/NOTICE.thirdparty"' in recipe
+    assert 'install -Dm644 "$srcdir/NOTICE.thirdparty" "$pkgdir/usr/share/licenses/ocbrain/NOTICE.thirdparty"' in recipe
 
 
 def test_arch_recipe_fails_closed_when_a_required_source_is_missing(build_tree):
@@ -701,7 +701,7 @@ def test_linux_native_package_lifecycle_verifiers_cover_install_upgrade_and_remo
     assert "pacman-conf NoExtract" in arch
     assert "/usr/share/licenses/ocbrain/third-party-licenses-linux.json" in arch
     assert "/usr/share/doc/ocbrain/third-party-licenses-linux.json" not in arch
-    assert "/usr/share/doc/ocbrain/NOTICE.thirdparty" in arch
+    assert "/usr/share/licenses/ocbrain/NOTICE.thirdparty" in arch
     assert "/usr/share/doc/ocbrain/NOTICE.thirdparty" in deb_rpm
     assert "--entrypoint /usr/bin/bash" in arch
     assert "Refusing to alter pre-existing Arch user state" in arch
