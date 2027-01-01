@@ -12,6 +12,7 @@ if (Test-Path -LiteralPath $installDir) { throw "Refusing to reuse existing test
 $runtimeHome = Join-Path $env:RUNNER_TEMP ("ocbrain-f08-appdata-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
 $stateRoot = Join-Path $runtimeHome 'OCBrain'
 $marker = Join-Path $stateRoot '.f08-package-lifecycle-sentinel'
+$runtimeHomeCreated = $false
 
 $desktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'OCBrain.lnk'
 if (Test-Path -LiteralPath $desktopShortcut) { throw 'Refusing to overwrite a pre-existing OCBrain desktop shortcut' }
@@ -44,6 +45,7 @@ function Invoke-Installer([string]$Path) {
 try {
     if (Test-Path -LiteralPath $runtimeHome) { throw "Refusing to reuse isolated runtime root: $runtimeHome" }
     New-Item -ItemType Directory -Force -Path $stateRoot | Out-Null
+    $runtimeHomeCreated = $true
     if (Test-Path -LiteralPath $marker) { throw 'Refusing to overwrite pre-existing user state marker' }
     Set-Content -LiteralPath $marker -Value 'preserve this user state' -NoNewline
 
@@ -132,5 +134,7 @@ finally {
         Remove-Item -LiteralPath $upgradeInstaller -Force -ErrorAction SilentlyContinue
     }
     Remove-Item -LiteralPath $upgradeNsiPath -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $runtimeHome -Recurse -Force -ErrorAction SilentlyContinue
+    if ($runtimeHomeCreated -and (Test-Path -LiteralPath $runtimeHome)) {
+        Remove-Item -LiteralPath $runtimeHome -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
