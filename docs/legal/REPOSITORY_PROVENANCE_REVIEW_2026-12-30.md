@@ -379,3 +379,15 @@ The platform workflows generate `dist/NOTICE.thirdparty` from the current runner
 The generated report is still a build-environment-derived dependency attribution artifact, not a license compatibility decision or complete file-level inventory of all native/PyInstaller components. Unknown or incompatible license records and non-Python/native payload provenance remain subject to independent review.
 
 **Disposition:** source corrections and regression coverage are present on this branch. Current-head CI and native package outputs must complete and be inspected before these implementation changes are marked verified.
+
+
+### 15.3 Third-party NOTICE coverage in Linux native packages
+
+A follow-up package-content comparison found that the generated `NOTICE.thirdparty` was staged in Debian and macOS packages and embedded by the Windows NSIS installer, but the RPM and Arch package recipes included only the JSON license inventory. The current branch now closes that file-level packaging mismatch:
+
+- The RPM spec declares the generated report as `Source5`, installs it at `/usr/share/doc/ocbrain/NOTICE.thirdparty`, and lists it in `%files`. The RPM builder and upgrade-fixture builder stage the exact generated file.
+- The Arch PKGBUILD includes the generated file as a SHA-256-verified source and installs it at `/usr/share/doc/ocbrain/NOTICE.thirdparty`.
+- The Arch lifecycle script stages the notice fixture and checks it is present after install and absent after removal. The Debian/RPM lifecycle verifier checks the same install/removal behavior.
+- The Linux artifact workflow uploads `NOTICE.thirdparty`; the protected publisher requires it during preflight and includes it as a release asset. Regression tests cover its required-asset handling and RPM/Arch recipe contents.
+
+The report still describes the resolved Python build environment; it is not a complete file-level native-component inventory or license-compatibility determination. These new source and test changes are not yet validated by the current-head CI or native package build. The previous successful platform checks predate these commits and do not verify this correction.
