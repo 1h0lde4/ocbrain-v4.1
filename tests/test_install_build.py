@@ -34,6 +34,7 @@ def build_tree(tmp_path, monkeypatch):
     dist = root / "dist"
     root.mkdir()
     dist.mkdir()
+    (dist / "NOTICE.thirdparty").write_text("Linux third-party notice fixture\n", encoding="utf-8")
     (root / "LICENSE").write_bytes(b"Apache License 2.0 test fixture\n")
     (root / "NOTICE").write_bytes(b"OCBrain notice test fixture\n")
     license_record = {
@@ -372,7 +373,10 @@ def test_arch_recipe_uses_spdx_and_hashes_exact_source_bytes(build_tree):
     license_report = dist / "third-party-licenses-linux.json"
     expected_hashes = [
         hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in (binary, dist / "ocbrain-start", root / "LICENSE", root / "NOTICE", license_report)
+        for path in (
+            binary, dist / "ocbrain-start", root / "LICENSE", root / "NOTICE",
+            license_report, dist / "NOTICE.thirdparty",
+        )
     ]
 
     BUILDER.build_pkgbuild()
@@ -381,8 +385,9 @@ def test_arch_recipe_uses_spdx_and_hashes_exact_source_bytes(build_tree):
     assert "license=('Apache-2.0')" in recipe
     assert "https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/ocbrain-linux-amd64" in recipe
     assert "third-party-licenses-linux.json::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/third-party-licenses-linux.json" in recipe
+    assert "NOTICE.thirdparty::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/NOTICE.thirdparty" in recipe
     assert "ocbrain-start-linux-amd64" in recipe
-    assert f"sha256sums=('{expected_hashes[0]}' '{expected_hashes[1]}' '{expected_hashes[2]}' '{expected_hashes[3]}' '{expected_hashes[4]}')" in recipe
+    assert f"sha256sums=('{expected_hashes[0]}' '{expected_hashes[1]}' '{expected_hashes[2]}' '{expected_hashes[3]}' '{expected_hashes[4]}' '{expected_hashes[5]}')" in recipe
     assert "SKIP" not in recipe
     assert 'install -Dm755 "$srcdir/ocbrain-linux-amd64" "$pkgdir/usr/bin/ocbrain"' in recipe
     assert 'install -Dm755 "$srcdir/ocbrain-start-linux-amd64" "$pkgdir/usr/bin/ocbrain-start"' in recipe
@@ -390,6 +395,7 @@ def test_arch_recipe_uses_spdx_and_hashes_exact_source_bytes(build_tree):
     assert 'install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/ocbrain/LICENSE"' in recipe
     assert 'install -Dm644 "$srcdir/NOTICE" "$pkgdir/usr/share/licenses/ocbrain/NOTICE"' in recipe
     assert 'install -Dm644 "$srcdir/third-party-licenses-linux.json" "$pkgdir/usr/share/licenses/ocbrain/third-party-licenses-linux.json"' in recipe
+    assert 'install -Dm644 "$srcdir/NOTICE.thirdparty" "$pkgdir/usr/share/doc/ocbrain/NOTICE.thirdparty"' in recipe
 
 
 def test_arch_recipe_fails_closed_when_a_required_source_is_missing(build_tree):
@@ -558,8 +564,9 @@ def test_rpm_builder_stages_release_sources_and_emits_an_installable_package(bui
 
     assert set(observed["staged"]) == {
         "ocbrain-linux-amd64", "ocbrain-start-linux-amd64", "LICENSE", "NOTICE",
-        "third-party-licenses-linux.json",
+        "third-party-licenses-linux.json", "NOTICE.thirdparty",
     }
+    assert observed["staged"]["NOTICE.thirdparty"] == b"Linux third-party notice fixture\n"
     assert observed["staged"]["ocbrain-linux-amd64"] == b"fixture-linux-cli"
     assert observed["staged"]["ocbrain-start-linux-amd64"] == b"fixture-linux-service"
     assert (dist / "ocbrain-9.8.7-1.x86_64.rpm").read_bytes() == b"rpm-fixture"
@@ -588,12 +595,15 @@ def test_rpm_spec_declares_and_installs_its_binary_and_legal_sources(build_tree)
     assert "Source2: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v9.8.7/LICENSE" in spec
     assert "Source3: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v9.8.7/NOTICE" in spec
     assert "Source4: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/third-party-licenses-linux.json" in spec
+    assert "Source5: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v9.8.7/NOTICE.thirdparty" in spec
     assert "install -D -m 755 %{SOURCE0} %{buildroot}%{_bindir}/ocbrain" in spec
     assert "install -D -m 755 %{SOURCE1} %{buildroot}%{_bindir}/ocbrain-start" in spec
     assert "install -D -m 644 %{SOURCE2} %{buildroot}/usr/share/licenses/ocbrain/LICENSE" in spec
     assert "install -D -m 644 %{SOURCE3} %{buildroot}/usr/share/licenses/ocbrain/NOTICE" in spec
     assert "install -D -m 644 %{SOURCE4} %{buildroot}/usr/share/doc/ocbrain/third-party-licenses-linux.json" in spec
+    assert "install -D -m 644 %{SOURCE5} %{buildroot}/usr/share/doc/ocbrain/NOTICE.thirdparty" in spec
     assert "/usr/share/doc/ocbrain/third-party-licenses-linux.json" in spec
+    assert "/usr/share/doc/ocbrain/NOTICE.thirdparty" in spec
     assert "%files\n%{_bindir}/ocbrain\n%{_bindir}/ocbrain-start" in spec
     assert "/usr/local/" not in spec
     assert "$(date" not in spec
@@ -979,6 +989,7 @@ def test_release_requires_desktop_assets_without_android_deliverables(tmp_path):
         "release-dist/ocbrain-macos-arm64.pkg",
         "release-dist/LICENSE",
         "release-dist/NOTICE",
+        "release-dist/NOTICE.thirdparty",
         "release-dist/PKGBUILD",
         "release-dist/*.deb",
         "release-dist/*.spec",
@@ -1042,6 +1053,7 @@ def test_release_requires_desktop_assets_without_android_deliverables(tmp_path):
             "ocbrain-macos-arm64.pkg",
             "LICENSE",
             "NOTICE",
+            "NOTICE.thirdparty",
             "PKGBUILD",
             "ocbrain_1.0.0_amd64.deb",
             "ocbrain-1.0.0-1.x86_64.rpm",
