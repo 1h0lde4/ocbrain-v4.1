@@ -530,6 +530,11 @@ def build_rpm_spec():
     """Generate .spec file for RPM build (Fedora/RHEL/COPR)."""
     print("[build] Generating .spec for RPM...")
     require_build_environment_license_report("linux")
+    third_party_notice = DIST / "NOTICE.thirdparty"
+    if not third_party_notice.is_file() or third_party_notice.stat().st_size == 0:
+        raise FileNotFoundError(
+            f"Required generated Linux third-party NOTICE is missing or empty: {third_party_notice}"
+        )
     spec = DIST / "ocbrain.spec"
     today = date.today()
     weekdays = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -547,6 +552,7 @@ Source1: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/oc
 Source2: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/LICENSE
 Source3: https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/NOTICE
 Source4: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/third-party-licenses-linux.json
+Source5: https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/NOTICE.thirdparty
 
 %description
 OCBrain is a local self-learning AI assistant.
@@ -557,6 +563,7 @@ install -D -m 755 %{{SOURCE1}} %{{buildroot}}%{{_bindir}}/ocbrain-start
 install -D -m 644 %{{SOURCE2}} %{{buildroot}}/usr/share/licenses/ocbrain/LICENSE
 install -D -m 644 %{{SOURCE3}} %{{buildroot}}/usr/share/licenses/ocbrain/NOTICE
 install -D -m 644 %{{SOURCE4}} %{{buildroot}}/usr/share/doc/ocbrain/third-party-licenses-linux.json
+install -D -m 644 %{{SOURCE5}} %{{buildroot}}/usr/share/doc/ocbrain/NOTICE.thirdparty
 
 %files
 %{{_bindir}}/ocbrain
@@ -564,6 +571,7 @@ install -D -m 644 %{{SOURCE4}} %{{buildroot}}/usr/share/doc/ocbrain/third-party-
 %license /usr/share/licenses/ocbrain/LICENSE
 %license /usr/share/licenses/ocbrain/NOTICE
 /usr/share/doc/ocbrain/third-party-licenses-linux.json
+/usr/share/doc/ocbrain/NOTICE.thirdparty
 
 %changelog
 * {changelog_date} Moncif <hello@ocbrain.io> - {VERSION}-1
@@ -586,6 +594,7 @@ def build_rpm_package():
         "LICENSE": ROOT / "LICENSE",
         "NOTICE": ROOT / "NOTICE",
         "third-party-licenses-linux.json": require_build_environment_license_report("linux"),
+        "NOTICE.thirdparty": DIST / "NOTICE.thirdparty",
     }
     for name, source in sources.items():
         if not source.is_file():
@@ -623,7 +632,11 @@ def build_pkgbuild():
     license_path = ROOT / "LICENSE"
     notice_path = ROOT / "NOTICE"
     license_report_path = require_build_environment_license_report("linux")
-    for source_path in (binary_path, service_binary_path, license_path, notice_path, license_report_path):
+    third_party_notice_path = DIST / "NOTICE.thirdparty"
+    for source_path in (
+        binary_path, service_binary_path, license_path, notice_path,
+        license_report_path, third_party_notice_path,
+    ):
         if not source_path.is_file():
             raise FileNotFoundError(
                 f"Cannot generate verified PKGBUILD; required source is missing: {source_path}"
@@ -634,6 +647,7 @@ def build_pkgbuild():
     license_sha256 = hashlib.sha256(license_path.read_bytes()).hexdigest()
     notice_sha256 = hashlib.sha256(notice_path.read_bytes()).hexdigest()
     license_report_sha256 = hashlib.sha256(license_report_path.read_bytes()).hexdigest()
+    third_party_notice_sha256 = hashlib.sha256(third_party_notice_path.read_bytes()).hexdigest()
 
     pb.write_text(f"""# Maintainer: Moncif <hello@ocbrain.io>
 pkgname=ocbrain
@@ -649,8 +663,9 @@ source=(
   "LICENSE::https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/LICENSE"
   "NOTICE::https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v{VERSION}/NOTICE"
   "third-party-licenses-linux.json::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/third-party-licenses-linux.json"
+  "NOTICE.thirdparty::https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v{VERSION}/NOTICE.thirdparty"
 )
-sha256sums=('{binary_sha256}' '{service_binary_sha256}' '{license_sha256}' '{notice_sha256}' '{license_report_sha256}')
+sha256sums=('{binary_sha256}' '{service_binary_sha256}' '{license_sha256}' '{notice_sha256}' '{license_report_sha256}' '{third_party_notice_sha256}')
 
 package() {{
   install -Dm755 "$srcdir/ocbrain-linux-amd64" "$pkgdir/usr/bin/ocbrain"
@@ -658,6 +673,7 @@ package() {{
   install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/ocbrain/LICENSE"
   install -Dm644 "$srcdir/NOTICE" "$pkgdir/usr/share/licenses/ocbrain/NOTICE"
   install -Dm644 "$srcdir/third-party-licenses-linux.json" "$pkgdir/usr/share/licenses/ocbrain/third-party-licenses-linux.json"
+  install -Dm644 "$srcdir/NOTICE.thirdparty" "$pkgdir/usr/share/doc/ocbrain/NOTICE.thirdparty"
 }}
 """)
     print(f"[build] PKGBUILD written: {pb}")
