@@ -50,9 +50,11 @@ The archive study's added links are repository-level navigation references only.
 A keyword search of the default-branch snapshot (`main` at `82530971680b66d2d7387c264de2dae5c797d056`) returned seven paths containing `OpenClaw`: `core/brain_api.py`, `core/event_bus.py`, `install/build.py`, `config/settings.yaml`, `tests/test_system_ctrl.py`, `docs/Research/ocbrain-repo-restudy-2026-09-08.md`, and `docs/archive/research/OCBRAIN_EXTERNAL_REPO_STUDY.md`. Each of those seven paths was then fetched directly at PR head `9fe7c3f2c2f2dd310beb2aa86337f96f5271e46b`; none contained an `OpenClaw` string in that snapshot. The remaining references in the PR snapshot are in legal/history materials, where they describe the former `OpenClaw Brain` project identity, the intended separate-project API-integration objective, and the owner's declaration regarding the mistaken copyright line.
 
 This is keyword/provenance triage, not a source-code similarity or originality analysis. The historic integration objective, naming references, and research about external implementations do not by themselves establish copied or adapted code. The keyword search cannot establish the absence of code-level similarities either.
-### Externally hosted visual asset
+### Visual asset provenance: historical baseline and current branch
 
-`README.md` links an image with alt text `OCBrain` from `https://github.com/user-attachments/assets/2830440e-a250-45ee-95f6-095530b7ddd1`. The Git tree does not contain that image binary. The repository record does not identify its creator, source, or license. Its provenance remains OPEN; the link alone does not establish third-party ownership or project ownership.
+At the examined `main` baseline, `README.md` linked an externally hosted image from `https://github.com/user-attachments/assets/2830440e-a250-45ee-95f6-095530b7ddd1`. That remote image was not present in the Git tree, and its creator/source/license could not be established from the baseline. This is a historical finding about the examined `main` snapshot, not the current PR branch.
+
+The current PR branch replaces that remote link with the tracked local asset `assets/ocbrain-banner.png`. The branch's root `NOTICE` declares that this banner was generated using AI image-generation tools. This is the project's current provenance declaration; the review has not independently authenticated the generation session, provider terms, or the rights basis for all generated output. The old remote asset is no longer referenced by the current README.
 
 ## 3. Runtime model references
 
@@ -169,7 +171,7 @@ The repository Rulesets API returned an empty list during this pass. The main-br
 ## 8. Open proof obligations before release
 
 1. Identify exact model revisions/manifests and SHA-256 digests; retain model cards, license texts, acceptable-use terms, and any required notices for the models actually selected or downloaded.
-2. Establish the source/creator/license of the README-linked OCBrain image.
+2. Preserve the distinction between the historical external README image at the examined main baseline and the current tracked AI-generated banner. The current NOTICE records the project's generation declaration; retain the supporting generation/provider-terms evidence if available.
 3. Have the owner inspect or explicitly disposition the contents and retention of `data/context.sqlite`, the three ChromaDB stores/index metadata, and the evidence ZIP. Do not infer their rights or privacy status from filenames.
 4. Review the actual desktop SBOM/license reports and establish a fail-closed handling policy for unknown or incompatible dependency licenses. Android/Termux/APK artifacts are excluded from the OCBrain core release; any future OCBrain Companion artifact requires its own separately scoped target SBOM and third-party notice review.
 5. Build and inspect the actual native package set before publication; the Python wheel/sdist check is not a substitute.
