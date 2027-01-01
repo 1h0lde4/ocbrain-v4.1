@@ -539,3 +539,10 @@ No file was silently normalized in this pass. The precise copyright-name spellin
 A complete static sweep of the active CI, Release Build, Protected Release Publisher, installation entry points, native package builders, third-party notice generators, release-asset validators, and native package lifecycle verifiers found no Android, Termux, APK, python-for-android/p4a, or F-Droid build/publication references. An unrelated occurrence of the word `android` in a live-check vocabulary fixture is not a build or release path.
 
 The new `tests/test_core_release_scope.py` makes that boundary executable: it scans the named core workflows and package/release scripts and fails if those Android-specific release terms reappear. It intentionally does not scan historical research/debt records, where superseded findings are retained with dated Companion addenda, or constrain a future separate Companion repository/workstream.
+
+
+### 15.20 Hugging Face model-license references are revision-pinned
+
+The model manifest's four Hugging Face repository entries (MiniLM, MPNet, Unsloth Mistral 7B 4-bit, and Mistral 7B v0.1) already recorded immutable 40-character repository revisions, but their `license_url` fields pointed to each repository's mutable `main` branch. Those links now use the same exact commit SHA recorded in the corresponding `revision` field. A regression test asserts that each license URL is `https://huggingface.co/{repo_id}/blob/{revision}/LICENSE`.
+
+This improves the reproducibility of the declared license-source reference; it does not independently certify the licensor's authority, completeness of the license file, model training-data rights, or the file-level hashes of the downloaded weights. The Ollama runtime tags remain separately documented as mutable.
