@@ -171,3 +171,17 @@ These are general release-assurance and historical-rights review items. The tran
 - Current README: https://github.com/1h0lde4/ocbrain-v4.1/blob/main/README.md
 - Current package metadata: https://github.com/1h0lde4/ocbrain-v4.1/blob/main/pyproject.toml
 - Current package generator: https://github.com/1h0lde4/ocbrain-v4.1/blob/main/install/build.py
+
+
+### 3.3 Post-tag PR branch work and final tag-alignment gate — 1 January 2027
+
+The owner-designated active `v1.0.0` tag remains the lightweight Apache Pre-Alpha source tag at `9cbf9986032fccb0a0255f07188fdddbced5ae4f`. This is consistent with the owner's version/tag disposition in §3.2; it is not the former August AGPL target, and it is not a GitHub Release.
+
+The PR #163 branch has continued to receive source, packaging, provenance, and legal-documentation corrections since that tagged snapshot. At this update, the branch head is `5133ce9705bb5143cc96ae4b4e39d0761651e127`. Therefore:
+
+- `v1.0.0` accurately identifies the owner-designated Apache Pre-Alpha source snapshot at `9cbf998`, but does not identify the complete current PR #163 tree.
+- The protected publisher validates that an existing release tag identifies the exact commit being published; it will reject a pre-existing `v1.0.0` ref that points elsewhere.
+- Do not retarget the existing tag during this draft-PR work. After source review, legal proof obligations, and owner approval are complete, the owner must choose the final release version/tag disposition and align the signed tag with the exact approved commit before any Stable publication.
+- No Stable release is authorized by this record. `DEVELOPMENT_STAGE` remains `Pre-Alpha`, and the repository had no GitHub Release record at the latest checked state.
+
+This addendum distinguishes an intentional historical/source tag from a future exact-commit release tag; it does not change or mutate either ref.
