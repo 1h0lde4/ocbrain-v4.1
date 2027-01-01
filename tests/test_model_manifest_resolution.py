@@ -9,6 +9,7 @@ import pytest
 
 from core import model_manifest
 from core.learning import similarity
+from core.memory.backends import memory_vector
 from modules import embedding_fn
 
 
@@ -200,4 +201,71 @@ def test_similarity_loader_does_not_load_model_without_a_pin(monkeypatch):
     monkeypatch.setattr(similarity, "_model_load_attempted", False)
 
     assert similarity.get_model() is None
+    assert calls == []
+
+
+def test_memory_vector_backend_uses_manifest_revision(monkeypatch):
+    calls = []
+
+    class FakeSentenceTransformer:
+        def __init__(self, model_name, **kwargs):
+            calls.append((model_name, kwargs))
+
+    fake_module = types.ModuleType("sentence_transformers")
+    fake_module.SentenceTransformer = FakeSentenceTransformer
+    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_module)
+    monkeypatch.setattr(
+        memory_vector,
+        "resolve_model_reference",
+        lambda section, key: ("sentence-transformers/all-MiniLM-L6-v2", "d" * 40),
+    )
+
+    backend = memory_vector.InMemoryVectorBackend()
+    assert backend._try_load_model() is True
+    assert calls == [(
+        "sentence-transformers/all-MiniLM-L6-v2",
+        {"revision": "d" * 40},
+    )]
+
+
+def test_memory_vector_backend_stays_bm25_only_without_a_pin(monkeypatch):
+    calls = []
+
+    class FakeSentenceTransformer:
+        def __init__(self, *args, **kwargs):
+            calls.append((args, kwargs))
+
+    fake_module = types.ModuleType("sentence_transformers")
+    fake_module.SentenceTransformer = FakeSentenceTransformer
+    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_module)
+    monkeypatch.setattr(
+        memory_vector,
+        "resolve_model_reference",
+        lambda section, key: None,
+    )
+
+    backend = memory_vector.InMemoryVectorBackend()
+    assert backend._try_load_model() is False
+    assert backend._model is None
+    assert calls == []
+
+
+def test_memory_vector_backend_refuses_unmanifested_custom_model(monkeypatch):
+    calls = []
+
+    class FakeSentenceTransformer:
+        def __init__(self, *args, **kwargs):
+            calls.append((args, kwargs))
+
+    fake_module = types.ModuleType("sentence_transformers")
+    fake_module.SentenceTransformer = FakeSentenceTransformer
+    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_module)
+    monkeypatch.setattr(
+        memory_vector,
+        "resolve_model_reference",
+        lambda section, key: ("sentence-transformers/all-MiniLM-L6-v2", "e" * 40),
+    )
+
+    backend = memory_vector.InMemoryVectorBackend("untracked/custom-model")
+    assert backend._try_load_model() is False
     assert calls == []
