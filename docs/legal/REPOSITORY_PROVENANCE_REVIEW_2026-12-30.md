@@ -460,3 +460,15 @@ The optional voice path previously called `whisper.load_model("base")` directly,
 The current branch records the exact model name, asset URL, and SHA-256 in `config/models_manifest.toml`. `core/model_manifest.py::resolve_model_asset` validates the digest format, confirms that the URL path encodes that digest, and requires the installed package's `_MODELS["base"]` mapping to match the manifest URL exactly. `interface/voice.py` performs this check before invoking `whisper.load_model`; a missing or changed package mapping raises into the existing optional-voice failure path rather than loading a different checkpoint.
 
 Regression tests cover valid URL/digest resolution, mismatched package mapping, malformed digest location, and the voice-loader fail-closed behavior. This closes the mutable model-name mapping for the currently declared Whisper `base` checkpoint, subject to the pinned/observed upstream package loader continuing to enforce its URL-derived checksum. The installed Whisper package version remains a version range, and actual user deployment cache contents were not inspected in this review.
+
+
+### 15.10 Generated third-party notice lifecycle coverage across desktop installers
+
+The per-platform generated `NOTICE.thirdparty` is now verified in the desktop package paths, not merely staged at source level:
+
+- **Debian/RPM/Arch:** package recipes include the Linux-generated notice. The Linux lifecycle verifiers check installation and removal; RPM and Arch upgrade fixtures carry the exact generated sidecar.
+- **Windows NSIS:** the installer embeds and removes `NOTICE.thirdparty`. The Windows lifecycle verifier requires it after install and after in-place upgrade, and compares its SHA-256 with the generated Windows build report at both stages.
+- **macOS PKG/Homebrew Cask:** the PKG staging copies the generated macOS notice into the application-support docs directory. The macOS lifecycle verifier requires a nonempty file and compares its bytes by SHA-256 with the exact generated report after install and upgrade; the Cask cleanup removes the containing docs directory on uninstall.
+- **Release asset:** the Linux-generated sidecar is required by protected-publisher preflight and included as a core release asset.
+
+Regression tests were extended for macOS staging and the live Windows lifecycle script. The native lifecycle checks remain CI-run proof obligations; the current head's Release Build is queued, so this update does not claim that all platform scripts passed on the final head.
