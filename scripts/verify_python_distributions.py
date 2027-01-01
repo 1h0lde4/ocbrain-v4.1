@@ -17,7 +17,7 @@ from pathlib import Path, PurePosixPath
 
 
 BANNED_SUFFIXES = {
-    ".pyc", ".pyo", ".sqlite", ".sqlite3", ".db",
+    ".pyc", ".pyo", ".sqlite", ".sqlite3", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal", ".db",
     ".bin", ".pickle", ".pkl", ".onnx", ".safetensors",
     ".pt", ".pth", ".gguf", ".zip",
 }
