@@ -138,6 +138,7 @@ jobs:
             dist/ocbrain-start-linux-amd64
             dist/LICENSE
             dist/NOTICE
+            dist/NOTICE.thirdparty
             dist/*.deb
             dist/*.rpm
             dist/*.spec
