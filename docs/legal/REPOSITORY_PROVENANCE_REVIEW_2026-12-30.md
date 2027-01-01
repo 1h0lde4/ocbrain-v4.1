@@ -484,3 +484,10 @@ The root `NOTICE` now describes `assets/ocbrain-banner.png` as an AI-generated p
 The generated `NOTICE.thirdparty` is now a fail-closed input to every native package builder: Debian, RPM, Arch PKGBUILD, Windows NSIS, and macOS PKG. A shared `require_generated_third_party_notice(platform)` helper rejects a missing or empty report before package generation. The current platform's report is copied from `dist/` into each package; no tracked root snapshot is used. Regression coverage verifies that the helper rejects both missing and empty files.
 
 This protects local/manual invocations as well as the official release workflow: package generation cannot silently succeed with an omitted third-party attribution sidecar. Actual per-platform report contents and license compatibility remain subject to the existing inventory/provenance review; presence is not a legal clearance.
+
+
+### 15.13 Removal of unreferenced root license-report snapshot
+
+The tracked root `license-report.json` was a 41-record snapshot of one Python environment (blob `459631cb63645cdd25a675ff8a303219801e961f`). It had no platform/build metadata, included test-environment packages, and was not consumed by the release workflows or referenced by application code. It has been removed so it cannot be mistaken for an authoritative release inventory or complete native SBOM.
+
+The release workflow continues to generate per-platform CycloneDX SBOMs, `pip-licenses` JSON inventories, and `pip freeze` evidence from each actual build environment and requires those reports as release artifacts. Those reports remain bounded to their respective build environments; they are not proof of complete file-level native payload coverage or license compatibility.
