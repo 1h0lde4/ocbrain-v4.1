@@ -509,3 +509,19 @@ The first native Linux Release Build completed Debian and RPM install/upgrade/re
 The current branch moves the Arch-generated notice to `/usr/share/licenses/ocbrain/NOTICE.thirdparty`, alongside the package's LICENSE, project NOTICE, and machine-readable inventory. The Arch lifecycle verifier now checks that path after install and in-place upgrade and verifies it is absent after removal. This avoids modifying the runner's global pacman policy and keeps the notice in the license directory. Debian/RPM continue to use their documentation directory paths, and Windows/macOS keep their platform-specific staging locations.
 
 The exact failure was observed in Release Build run `53191915902` at head `d40263875290c7fa31f513c6ec60795d934d6d08`: Debian and RPM lifecycle passed; the Arch verifier failed only because the host's documented `NoExtract` rule skipped `/usr/share/doc`. The package archive listing showed the notice present before pacman installation. The relocation and assertions are source-level corrections; a new exact-head native Release Build must still prove the corrected Arch install/upgrade/removal sequence.
+
+
+### 15.17 Legacy context database is retained for migration but excluded from source/distribution archives
+
+The tracked `data/context.sqlite` is a legacy runtime-state file, not a curated test fixture. The active application now resolves its context database under `DATA_DIR`, and the legacy migration code recognizes the old `data/context.sqlite` location when importing state from an earlier source-checkout layout. The file's contents were not inspected or altered during this review.
+
+A non-destructive archive boundary is now enforced:
+
+- `.gitattributes` marks `data/context.sqlite` and its SQLite WAL, SHM, and journal sidecars as `export-ignore`, keeping them out of Git-generated source archives while preserving the tracked file in repository history for migration.
+- `scripts/verify_python_distributions.py` rejects `.sqlite-wal`, `.sqlite-shm`, and `.sqlite-journal` alongside its existing database/runtime artifact exclusions.
+- `tests/test_source_archive_hygiene.py` checks Git's effective `export-ignore` attribute, confirms the source archive omits the legacy database path, and verifies all four database/sidecar names are rejected by the Python distribution archive validator.
+- `.gitignore` also ignores the SQLite journal sidecar so a local runtime does not accidentally introduce it as a new tracked file.
+
+The tracked Chroma `knowledge.db` trees in `modules/mock`, `modules/empty_test`, and `modules/system_ctrl` are preserved as established test fixtures; historical project records document tests relying on those fixtures. The owner-supplied evidence ZIP under `docs/studies/evidence/` is also left unchanged pending any separate owner decision about its retention/redistribution. No database or evidence archive contents were opened or deleted here.
+
+This closes the source/distribution packaging path for the legacy context DB without making a destructive repository-history or user-state decision. The new Git-archive and sidecar checks still require current-head CI validation.
