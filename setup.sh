@@ -523,25 +523,19 @@ step_project() {
 
 # ── spaCy model ───────────────────────────────────────────────────────────────
 step_spacy_model() {
-    if "$PYTHON" -c "import en_core_web_sm" &>/dev/null 2>&1; then
-        ok "spaCy model already installed"
+    if "$PYTHON" -c "import en_core_web_sm, sys; sys.exit(0 if en_core_web_sm.__version__ == '3.7.1' else 1)" &>/dev/null 2>&1; then
+        ok "spaCy model 3.7.1 already installed"
         return 0
     fi
 
-    info "Downloading spaCy model en_core_web_sm..."
-
-    if "$PYTHON" -m spacy download en_core_web_sm --quiet 2>/tmp/ocbrain_spacy.err; then
-        ok "spaCy model ✓"
-    else
-        warn "spacy download command failed — trying direct pip URL..."
-        SPACY_WHL="https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl"
-        pip_install "en_core_web_sm (direct)" "$SPACY_WHL" --quiet \
-            && ok "spaCy model ✓ (direct URL)" \
-            || {
-                warn "spaCy model install failed — classifier will use keyword-only mode"
-                warn "Fix manually: source .venv/bin/activate && python -m spacy download en_core_web_sm"
-            }
-    fi
+    info "Installing the pinned spaCy model en_core_web_sm 3.7.1..."
+    SPACY_WHL="https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl#sha256=86cc141f63942d4b2c5fcee06630fd6f904788d2f0ab005cce45aadb8fb73889"
+    pip_install "en_core_web_sm 3.7.1 (SHA-256 pinned)" "$SPACY_WHL" --quiet \
+        && ok "spaCy model 3.7.1 ✓" \
+        || {
+            warn "Pinned spaCy model install failed — classifier will use keyword-only mode"
+            warn "Review the wheel URL and SHA-256 in config/models_manifest.toml before retrying"
+        }
 }
 
 # ── Optional: training deps ───────────────────────────────────────────────────
