@@ -544,7 +544,11 @@ except (TypeError, ValueError):
 
 archive_info = direct_url.get("archive_info", {})
 hashes = archive_info.get("hashes", {})
-if hashes.get("sha256") != "86cc141f63942d4b2c5fcee06630fd6f904788d2f0ab005cce45aadb8fb73889":
+installed_sha256 = hashes.get("sha256")
+legacy_hash = archive_info.get("hash", "")
+if installed_sha256 is None and isinstance(legacy_hash, str) and legacy_hash.startswith("sha256="):
+    installed_sha256 = legacy_hash.split("=", 1)[1]
+if installed_sha256 != "86cc141f63942d4b2c5fcee06630fd6f904788d2f0ab005cce45aadb8fb73889":
     raise SystemExit(1)
 PY
     then
