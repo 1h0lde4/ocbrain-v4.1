@@ -24,10 +24,12 @@ def test_setup_uses_the_manifest_pinned_spacy_wheel_and_digest():
     assert f'SPACY_WHL="{pinned_url}"' in step
     assert "pip_install " in step
     assert "python -m spacy download en_core_web_sm" not in step
-    assert '__version__ == "3.7.1"' not in step  # the installer validates installed distribution metadata instead
+    assert 'if package.version != "3.7.1":' in step
     assert 'read_text("direct_url.json")' in step
     assert 'archive_info = direct_url.get("archive_info", {})' in step
     assert 'hashes.get("sha256")' in step
+    assert 'legacy_hash = archive_info.get("hash", "")' in step
+    assert 'legacy_hash.startswith("sha256=")' in step
     assert model["sha256"] in step
 
     # The wheel's metadata requires spaCy >=3.7.2,<3.8.0; every project
@@ -36,6 +38,4 @@ def test_setup_uses_the_manifest_pinned_spacy_wheel_and_digest():
     requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8")
     assert '"spacy>=3.7.2,<3.8.0"' in pyproject
     assert "spacy>=3.7.2,<3.8.0" in requirements
-    assert '"spacy>=3.7.2,<3.8.0"' in step or '"spacy>=3.7.2,<3.8.0"' in (
-        ROOT / "setup.sh"
-    ).read_text(encoding="utf-8")
+    assert '"spacy>=3.7.2,<3.8.0"' in setup
