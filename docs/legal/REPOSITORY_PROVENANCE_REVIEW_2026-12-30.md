@@ -532,3 +532,10 @@ This closes the source/distribution packaging path for the legacy context DB wit
 The current root `NOTICE` uses the copyright name `Mounsif`; `pyproject.toml` package author metadata, `CONTRIBUTING.md`, the IP/provenance policy, and its copyright attribution example use `Moncif` (with the same `N4Z / 1h0lde4` identifiers). The repository evidence is internally inconsistent on the spelling of the personal name.
 
 No file was silently normalized in this pass. The precise copyright-name spelling in the root notice requires confirmation by the rights-holder before the final legal attribution is frozen or a stable release is authorized. The GitHub account and email identifiers provide attribution context but do not independently establish the preferred legal spelling.
+
+
+### 15.19 Android / Companion separation is guarded by a core-release regression test
+
+A complete static sweep of the active CI, Release Build, Protected Release Publisher, installation entry points, native package builders, third-party notice generators, release-asset validators, and native package lifecycle verifiers found no Android, Termux, APK, python-for-android/p4a, or F-Droid build/publication references. An unrelated occurrence of the word `android` in a live-check vocabulary fixture is not a build or release path.
+
+The new `tests/test_core_release_scope.py` makes that boundary executable: it scans the named core workflows and package/release scripts and fails if those Android-specific release terms reappear. It intentionally does not scan historical research/debt records, where superseded findings are retained with dated Companion addenda, or constrain a future separate Companion repository/workstream.
