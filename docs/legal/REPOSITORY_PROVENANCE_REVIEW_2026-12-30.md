@@ -324,3 +324,44 @@ The current Git tree contains no bundled GGUF, Safetensors, PyTorch checkpoint, 
 The upstream license declarations above improve the reference register but do not close model provenance. The code does not pin immutable Hugging Face revisions for the two Sentence Transformers repositories; it does not pin the Ollama manifest selected by the unqualified `mistral` or fallback `llama3` tags; the Unsloth `mistral:7b` value has no resolved repository/path; and the Whisper `base` checkpoint is not recorded in an OCBrain manifest. No CI or native artifact report currently supplies the exact downloaded model files, SHA-256 digests, model cards/terms for the resolved revisions, or evidence of whether the model was user-provisioned versus bundled.
 
 **Updated model-provenance disposition:** PARTIAL / OPEN. The configured model identifiers and several upstream license labels are now documented. The required release proof still needs a deployment/model manifest that records, for each model actually used: provider/loader, canonical source repository or registry, exact tag/revision, immutable manifest or file digest, license text and applicable terms/notices, resolved local artifact identity, and whether the artifact is user-provisioned or distributed with OCBrain. Until that evidence exists, no current model artifact is declared cleared by this review.
+
+
+## 14. Fine-tuning model resolver and optional dependency audit — 1 January 2027
+
+This section records a configuration and dependency discrepancy found while separating Ollama runtime model identifiers from the fine-tuning loader path. It is an evidence update, not an authorization to change the model, install a new dependency, or redistribute model weights.
+
+### 14.1 Checked-in model identifier is not a Hugging Face repository ID
+
+At reviewed OCBrain head `112068c98d6e48dd10c27dcd389d2c89d90fcd67`:
+
+- Both `config/models.toml` and `core/defaults/config/models.toml` set `base_model = "mistral:7b"` for the four configured modules.
+- `learning/finetuner.py` reads the configured `base_model` value (defaulting to `mistral:7b`) and passes it unchanged to `FastLanguageModel.from_pretrained(model_name=...)`.
+- This is the Unsloth fine-tuning loader path, not the Ollama HTTP provider path used for `bootstrap_model`. The shared text `mistral` does not establish a shared artifact, resolver, revision, or license.
+- Unsloth's published usage examples pass a Hugging Face repository-style identifier such as `unsloth/mistral-7b-bnb-4bit` to `FastLanguageModel.from_pretrained` ([Hugging Face Unsloth integration example](https://huggingface.co/blog/unsloth-trl)).
+- Hugging Face Hub documents repository IDs as either `repo_name` or `namespace/repo_name`, with letters, numbers, hyphens, underscores, and periods as the permitted characters. A colon is not permitted ([repository ID validation rules](https://huggingface.co/docs/huggingface_hub/en/package_reference/utilities#repo_id)).
+- The OCBrain repository does not establish a local checkpoint directory named `mistral:7b`, nor a mapping from this value to a canonical Hub repository or another local path.
+
+**Finding:** `mistral:7b` is not a valid Hugging Face Hub repository ID. Unless a deployment separately provisions a local path that the loader can resolve, the checked-in default does not identify a valid Hub checkpoint. The actual fine-tuning artifact, revision, digest, license, and source therefore remain unresolved. This is a configuration defect as well as a model-provenance gap; it is not evidence that the artifact is the Ollama Mistral 7B model.
+
+### 14.2 Unsloth is used by the fine-tuner but is not declared by the project install paths
+
+The same reviewed OCBrain head shows:
+
+- `learning/finetuner.py` imports `FastLanguageModel` from `unsloth`. If the import fails, it logs that Unsloth is not installed and returns `None`.
+- `pyproject.toml`'s optional `training` extra lists Torch, TRL, Transformers, Datasets, PEFT, and BitsAndBytes, but not Unsloth.
+- `requirements.txt` does not declare Unsloth.
+- `setup.sh::step_training` installs TRL, Transformers, PEFT, Datasets, and BitsAndBytes, but not Unsloth.
+
+**Finding:** Following either checked-in training installation path does not install the package that the fine-tuner imports. The optional training workflow is therefore not established as installable or executable from the repository's declared setup. This finding does not establish whether a user has separately installed Unsloth.
+
+The upstream Unsloth repository's default branch at the time of this review was commit `68a1147af019ffbd648fede17abcb25ae03a5d87` (1 January 2027). Its `LICENSE` file and `pyproject.toml` at that revision identify Apache-2.0 (license blob `e1600b0c03fcac2af12eff408fc5436d8d1b8c30`; project metadata blob `a1023c759e286598937c0ad0344bfb1b1b7e1bae`). This is a point-in-time upstream repository observation only. OCBrain does not declare or pin an Unsloth package version, so it does not prove the license text or source of any separately installed Unsloth distribution.
+
+### 14.3 Required resolution before claiming the fine-tuner is ready
+
+1. Select and document a canonical base-model repository or an explicitly provisioned local checkpoint path; do not infer it from the Ollama tag.
+2. Pin the selected model revision and record resolved weight/file digests, model-card and license text, applicable terms/notices, and whether it is user-provisioned or distributed.
+3. Declare a supported Unsloth version in the appropriate platform-scoped optional dependency path, with its version and license inventory captured in build evidence; keep unsupported platforms from being promised the same training capability.
+4. Add regression coverage for the model identifier contract, installation dependency, and a controlled loader/import smoke test.
+5. Record the source and rights basis for training data independently of the base-model license.
+
+**Disposition:** PARTIAL / OPEN. No model identifier, model weights, or Unsloth version was changed or installed by this review. No model artifact is declared cleared, and the optional fine-tuning feature must not be described as verified by the existing release-build CI runs.
