@@ -36,6 +36,7 @@ data/api_token
 data/context.sqlite
 data/context.sqlite-shm
 data/context.sqlite-wal
+data/context.sqlite-journal
 data/brain_state.json
 
 # Per-module trained artifacts
