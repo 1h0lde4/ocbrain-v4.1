@@ -349,7 +349,7 @@ step_core_b() {
 
     # 3. spacy — resolver now has numpy and typer already locked
     pip_install "spacy" \
-        "spacy>=3.7.0,<3.8" \
+        "spacy>=3.7.2,<3.8.0" \
         --quiet \
         && ok "spacy ✓" \
         || warn "spacy failed — classifier will use keyword-only mode"
