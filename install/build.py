@@ -388,8 +388,14 @@ def build_binary():
                 "--distpath", str(DIST),
                 "--workpath", str(temp_root / f"work-{name}"),
                 "--specpath", str(temp_root / f"spec-{name}"),
+                "--paths", str(ROOT),
                 *shared_data,
             ]
+            # Core imports are reached through production entrypoints' runtime
+            # functions (not only module-level imports). Collect the package
+            # explicitly so frozen executables contain the migration, config,
+            # state, governance and orchestration modules they import at startup.
+            command.extend(["--collect-submodules", "core"])
             if collect_modules:
                 command.extend(["--collect-submodules", "modules"])
             command.append(str(ROOT / entrypoint))
