@@ -68,9 +68,10 @@ note = "Installed from the versioned wheel with pip SHA-256 verification"
 
 # Whisper speech recognition
 [whisper.base]
-repo_id = "openai/whisper"
-revision = "main"  # OpenAI Whisper repo
+model_name = "base"
+asset_url = "https://openaipublic.azureedge.net/main/whisper/models/ed3a0b6b1c0edf879ad9b11b1af5a0e6ab5db9205f891f668f8b0e6c6326e34e/base.pt"
+sha256 = "ed3a0b6b1c0edf879ad9b11b1af5a0e6ab5db9205f891f668f8b0e6c6326e34e"
 license = "MIT"
 license_url = "https://github.com/openai/whisper/blob/main/LICENSE"
-description = "Whisper base checkpoint for speech recognition"
-note = "Loaded via whisper.load_model('base') at runtime"
+description = "OpenAI Whisper base checkpoint for speech recognition"
+note = "Official Whisper loader verifies the checkpoint SHA-256 from its fixed model URL; OCBrain checks the package mapping against this manifest before loading"
