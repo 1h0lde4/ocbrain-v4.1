@@ -469,7 +469,7 @@ def test_macos_pkg_stages_license_inventory_and_names_native_architecture(
     assert (docs / "LICENSE").is_file()
     assert not (dist / f"ocbrain-macos-{suffix}-root/usr/share/doc/ocbrain").exists()
     assert (docs / "NOTICE").is_file()
-    assert (docs / "NOTICE.thirdparty").read_text(encoding="utf-8") == "Linux third-party notice fixture\\n"
+    assert (docs / "NOTICE.thirdparty").read_text(encoding="utf-8") == "Linux third-party notice fixture\n"
     inventory = json.loads((docs / "third-party-licenses-macos.json").read_text(encoding="utf-8"))
     assert inventory[0]["Name"] == "dependency-fixture"
     if os.name != "nt":
