@@ -546,3 +546,8 @@ The new `tests/test_core_release_scope.py` makes that boundary executable: it sc
 The model manifest's four Hugging Face repository entries (MiniLM, MPNet, Unsloth Mistral 7B 4-bit, and Mistral 7B v0.1) already recorded immutable 40-character repository revisions, but their `license_url` fields pointed to each repository's mutable `main` branch. Those links now use the same exact commit SHA recorded in the corresponding `revision` field. A regression test asserts that each license URL is `https://huggingface.co/{repo_id}/blob/{revision}/LICENSE`.
 
 This improves the reproducibility of the declared license-source reference; it does not independently certify the licensor's authority, completeness of the license file, model training-data rights, or the file-level hashes of the downloaded weights. The Ollama runtime tags remain separately documented as mutable.
+
+
+### 15.21 Model-manifest regression count and local-evidence boundary
+
+The earlier isolated local harness result of 12/12 applied to an earlier version of `tests/test_model_manifest_resolution.py`. Subsequent source changes added three Whisper checkpoint-mapping tests and one pinned-license-URL test. The current file therefore contains 16 tests. No 16/16 isolated local run is claimed; the exact-head GitHub CI matrix is the authoritative validation for the current 16-test file. The historical 12/12 result remains accurately scoped to the earlier test set and must not be represented as coverage of the current file.
