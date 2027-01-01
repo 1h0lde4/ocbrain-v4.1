@@ -491,3 +491,12 @@ This protects local/manual invocations as well as the official release workflow:
 The tracked root `license-report.json` was a 41-record snapshot of one Python environment (blob `459631cb63645cdd25a675ff8a303219801e961f`). It had no platform/build metadata, included test-environment packages, and was not consumed by the release workflows or referenced by application code. It has been removed so it cannot be mistaken for an authoritative release inventory or complete native SBOM.
 
 The release workflow continues to generate per-platform CycloneDX SBOMs, `pip-licenses` JSON inventories, and `pip freeze` evidence from each actual build environment and requires those reports as release artifacts. Those reports remain bounded to their respective build environments; they are not proof of complete file-level native payload coverage or license compatibility.
+
+
+### 15.14 Narrowed AI-assisted compilation rights wording
+
+The root `NOTICE` now states that the project owner claims rights only in protectable original human-authored contributions and any protectable selection or arrangement of the compilation. It expressly avoids claiming exclusive copyright in all AI-assisted or generated output. This is a rights-scope qualification, not an independent determination of copyrightability or ownership; provider terms and the provenance of particular generated material remain relevant.
+
+### 15.15 Android / OCBrain Companion scope reconciliation in the IP policy
+
+The IP/provenance policy now has a dated addendum explicitly superseding its older Android/Termux inventory paragraphs for current OCBrain core-release scope. Android-facing functionality belongs to OCBrain Companion, a separate deliverable with its own implementation, target dependency graph, SBOM/license review, and release lifecycle. The addendum preserves earlier statements as historical evidence and does not claim Companion has been implemented or released.
