@@ -14,6 +14,23 @@ from interface import voice
 from modules import embedding_fn
 
 
+def test_huggingface_model_license_urls_are_pinned_to_the_model_revision():
+    manifest = model_manifest.load_model_manifest()
+    pinned_entries = (
+        ("embeddings", "minilm_l6_v2"),
+        ("embeddings", "mpnet_base_v2"),
+        ("finetuning", "mistral_7b_bnb_4bit"),
+        ("finetuning", "mistral_7b_v0_1"),
+    )
+
+    for section, key in pinned_entries:
+        entry = manifest[section][key]
+        revision = entry["revision"]
+        repo_id = entry["repo_id"]
+        expected = f"https://huggingface.co/{repo_id}/blob/{revision}/LICENSE"
+        assert entry["license_url"] == expected, f"{section}.{key}"
+
+
 def test_model_reference_requires_a_full_immutable_commit(tmp_path):
     manifest = tmp_path / "models_manifest.toml"
     manifest.write_text(
