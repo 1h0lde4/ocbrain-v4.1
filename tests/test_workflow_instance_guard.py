@@ -959,10 +959,12 @@ class TestGuardHostScope:
 
     async def test_heartbeat_keeps_the_lease_alive_beyond_its_ttl(self, tmp_path):
         db = str(tmp_path / "c.db")
-        guard = InstanceGuard(SqliteClaimStore(db), ttl_s=0.6, renew_interval_s=0.15)
+        # Leave ample scheduling/SQLite writer-reservation margin on Windows CI.
+        # The separate deterministic-clock tests cover the exact expiry boundary.
+        guard = InstanceGuard(SqliteClaimStore(db), ttl_s=5.0, renew_interval_s=0.5)
         probe = SqliteClaimStore(db)
         async with guard.claim("inst-1", operation="resume"):
-            await asyncio.sleep(1.3)  # > 2x ttl: only renewals can explain a live lease
+            await asyncio.sleep(10.5)  # > 2x ttl: only repeated renewals can explain a live lease
             assert (await probe.acquire("inst-1", holder_id="p", operation="p", ttl_s=5)).holder is not None
         assert (await probe.acquire("inst-1", holder_id="p", operation="p", ttl_s=5)).holder is None
 
