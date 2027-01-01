@@ -477,3 +477,10 @@ Regression tests were extended for macOS staging and the live Windows lifecycle 
 ### 15.11 AI-generated banner notice qualification
 
 The root `NOTICE` now describes `assets/ocbrain-banner.png` as an AI-generated project asset without asserting that the image is independently copyrightable or that provider/third-party rights are displaced. This reconciles the banner-specific attribution with the general AI-assisted-content limitation in the same notice and the IP/provenance policy. The owner's statement about the generation method remains a declarant statement; the exact generation session and provider terms are not independently authenticated by this review.
+
+
+### 15.12 Generated third-party NOTICE is mandatory at package-build entry points
+
+The generated `NOTICE.thirdparty` is now a fail-closed input to every native package builder: Debian, RPM, Arch PKGBUILD, Windows NSIS, and macOS PKG. A shared `require_generated_third_party_notice(platform)` helper rejects a missing or empty report before package generation. The current platform's report is copied from `dist/` into each package; no tracked root snapshot is used. Regression coverage verifies that the helper rejects both missing and empty files.
+
+This protects local/manual invocations as well as the official release workflow: package generation cannot silently succeed with an omitted third-party attribution sidecar. Actual per-platform report contents and license compatibility remain subject to the existing inventory/provenance review; presence is not a legal clearance.
