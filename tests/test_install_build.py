@@ -1178,7 +1178,7 @@ def test_release_tag_guard_creates_and_verifies_exact_remote_commit(tmp_path):
     workflow = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
     step_start = workflow.index("      - name: Verify release source commit and tag")
     run_start = workflow.index("        run: |\n", step_start) + len("        run: |\n")
-    run_end = workflow.index("\n      - name: Create Release and Upload Assets", run_start)
+    run_end = workflow.index("\n      - name:", run_start)
     raw_lines = workflow[run_start:run_end].splitlines()
     shell_script = "\n".join(
         line[10:] if line.startswith("          ") else line
@@ -1301,7 +1301,7 @@ def test_release_tag_guard_uses_shell_newlines_for_remote_ref_parsing():
     root = BUILDER_PATH.parents[1]
     workflow = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
     guard = workflow.split("      - name: Verify release source commit and tag", 1)[1]
-    guard = guard.split("      - name: Create Release and Upload Assets", 1)[0]
+    guard = guard.split("\n      - name:", 1)[0]
 
     # A literal backslash-n in printf output would become part of the commit SHA
     # and make the exact-ref comparison fail for every existing or newly-created tag.
