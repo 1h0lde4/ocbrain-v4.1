@@ -15,6 +15,7 @@ test_home="$RUNNER_TEMP/ocbrain-f08-home-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 state_root="$test_home/Library/Application Support/OCBrain"
 marker="$state_root/.f08-package-lifecycle-sentinel"
 docs_root="/Library/Application Support/OCBrain"
+test_home_created=false
 
 if pkgutil --pkg-info io.ocbrain >/dev/null 2>&1; then
   echo "::error::OCBrain package receipt already exists on this runner"
@@ -69,7 +70,7 @@ cleanup() {
   sudo rm -f /usr/local/bin/ocbrain /usr/local/bin/ocbrain-start /Library/LaunchAgents/io.ocbrain.plist
   sudo rm -rf "$docs_root"
   rm -f "$upgrade_package"
-  rm -rf "$test_home"
+  if [[ "$test_home_created" == true ]]; then rm -rf "$test_home"; fi
 }
 trap cleanup EXIT
 
@@ -78,6 +79,7 @@ if [[ -e "$test_home" ]]; then
   exit 1
 fi
 mkdir -p "$state_root"
+test_home_created=true
 if [[ -e "$marker" ]]; then
   echo "::error::Refusing to overwrite pre-existing user state marker"
   exit 1
