@@ -139,3 +139,45 @@ Batched together as related, moderate findings rather than one row each, per the
 - **No wheel/sdist packaging exists at all** — `install/build.py` only produces PyInstaller binaries plus platform installers (deb/rpm/PKGBUILD/NSIS/macOS pkg/Homebrew formula). OCBrain isn't distributed via PyPI; there's no wheel/sdist content to check against repo source because none is produced.
 - **`|| true` is unique to the Android job** — confirmed by grep across the whole file: the other three platform jobs (Linux/Windows/macOS) have no tolerant-failure pattern, so `F-4` is precisely scoped to Android and does not generalize to the other three.
 - **`.gitignore` correctly excludes `dist/`, `build/`, `__pycache__/`**, and every build job starts from a fresh `actions/checkout` — no path for stale local artifacts to leak into a CI-built release.
+
+---
+
+## Current-state reconciliation — 1 January 2027
+
+This is a dated update to the September 2026 working notes, not a rewrite of the historical findings. It records the state observed on PR #163 at commit `bcc84712711af523aa229aa718f23721937c342a`. Where this section says a historical finding is superseded, that statement applies to the current repository state only.
+
+### Current verification evidence
+
+The exact-head workflows completed successfully:
+
+- CI: [run 53059503755](https://github.com/1h0lde4/ocbrain-v4.1/actions/runs/53059503755) — PASS.
+- Native Release Build: [run 53059503746](https://github.com/1h0lde4/ocbrain-v4.1/actions/runs/53059503746) — PASS.
+- CodeQL: [run 53059499727](https://github.com/1h0lde4/ocbrain-v4.1/actions/runs/53059499727) — PASS.
+
+The Python 3.11 suite reported 4,104 passed, 17 skipped, 1 xfailed and 8 warnings. Python 3.12 reported 4,105 passed, 16 skipped, 1 xfailed and 8 warnings. The separate Windows instance-claim job reported 119 passed. Protected runtime-state checks passed in both Python matrix legs.
+
+The native Release Build passed Linux Debian/RPM/Arch build and lifecycle verification, Windows NSIS build and lifecycle verification, macOS Intel and Apple Silicon PKG build and lifecycle verification, and dual-architecture Homebrew Cask assembly.
+
+The uploaded artifacts for this exact commit were inspected, not just listed. Debian, RPM and Arch packages identify OCBrain 1.0.0; Windows contains the two x86-64 executables and NSIS installer; both macOS PKGs contain their architecture-specific Mach-O executables, LaunchAgent and legal documents. The macOS installed LICENSE, NOTICE and architecture-specific third-party inventory files were extracted and matched byte-for-byte to their build inputs. The Linux Debian/Arch legal files matched their source artifacts; RPM header digests matched its LICENSE, NOTICE and third-party inventory. The Cask's Intel and ARM64 SHA-256 values match the two actual PKG files.
+
+### Historical findings reconciled
+
+- **F-1 / F-2 — chromadb dependency mismatch:** superseded for the current manifests. Both `requirements.txt` and `pyproject.toml` now specify `chromadb==0.5.3`, matching the release workflow's explicit pin. The five old chromadb fixture failures did not recur in the current Python 3.11/3.12 runs.
+- **Remaining dependency reproducibility drift:** not fully resolved. `requirements.txt` and `pyproject.toml` still allow `scipy>=1.11.0`, while the native release workflow explicitly installs `scipy==1.13.1`. There is no committed dependency lock or constraints file; the release build emits per-platform freeze snapshots and CycloneDX SBOMs. This is a reproducibility/CI-versus-release parity debt, not a failure of the current F-08 package matrix.
+- **F-4 — Android APK/Termux release:** superseded. The current tracked tree has no Android, Termux, APK or F-Droid source/package paths. The active workflow set is CI, Release Build and Protected Release Publisher; those workflows no longer define an Android build, artifact or publication step. Android-facing functionality belongs to the separate OCBrain Companion deliverable. Absence of an APK or Termux archive is not a core OCBrain release blocker.
+- **Mutable GitHub Action references:** superseded for the active workflows. Every current `uses:` reference in CI, Release Build and Protected Release Publisher is pinned to an immutable commit SHA, with its version retained as a comment.
+- **Missing-package publication failure semantics:** superseded. The current publisher requires non-empty Debian, RPM, RPM spec, Arch, Windows NSIS, macOS PKG and Homebrew Cask artifact groups. It validates SBOM/freeze/license-report structure and sets `fail_on_unmatched_files: true` for release uploads.
+- **No Python distribution output:** superseded. Current CI builds and verifies Python distributions and uploads the resulting distribution artifacts.
+
+### Current Stable-publication blockers and assurance limitations
+
+1. **Stage and version/tag history.** `DEVELOPMENT_STAGE` is `Pre-Alpha`; `version.txt` is `1.0.0`. The protected publisher requires a successful manual Release Build from `main`, the exact build SHA, and stage `Stable`. The existing lightweight tag `v1.0.0` points to `0efa222d8b2acffb7bdc80b261e7fbc602b926f8`, not this PR head. The publisher correctly refuses to retarget a tag to a different commit. Version/tag history must be explicitly resolved before Stable publication; the tag must not be force-moved.
+2. **Code signing and notarization.** The inspected Intel and ARM64 PKGs have no XAR signature element; their Mach-O CodeDirectories are ad-hoc signed (flag `0x2`). The inspected Windows NSIS installer has no Authenticode certificate table. The current release workflow contains no Developer ID signing/notarization or Authenticode signing step. These unsigned installers are not certified for public Stable distribution; signing identities, secrets, notarization and verification gates must be designed before the stage advances to Stable.
+3. **Release approval boundary.** The publisher checks the source branch, event, repository, source SHA and Stable stage, but its job does not reference a protected GitHub Environment. Any required human approval or deployment protection should be configured explicitly rather than inferred from the workflow's stage check.
+4. **Vulnerability scanning.** CI runs CodeQL and the release build emits CycloneDX SBOMs, but the active workflow definitions do not include a dedicated dependency vulnerability scan such as pip-audit, OSV-Scanner, Grype or Trivy. SBOM generation is inventory, not a vulnerability verdict.
+5. **Bounded NOTICE discovery.** The license inventory verifies conventional NOTICE filenames only when they appear in an installed Python distribution's RECORD. Its own implementation explicitly does not claim discovery of every native-library, model, data or other non-Python attribution obligation. That boundary remains documented and should be supplemented by review of bundled non-Python assets before Stable.
+6. **PyObjC 13.1 artifact provenance.** The MIT license text is pinned to an upstream PyObjC Git blob and the vendored text identity is checked. PyPI's 13.1 distribution has no provenance attestation, so the upstream source-license pin does not prove the published wheel was built from that commit.
+
+### Disposition
+
+F-08 native package verification is **PASS on `bcc84712711af523aa229aa718f23721937c342a`**. This is not authorization to merge or publish. PR #163 remains open and draft; no release dispatch, tag creation, merge or publication was performed. Stable-publication blockers above remain open and are separate from the completed native package lifecycle gate.
