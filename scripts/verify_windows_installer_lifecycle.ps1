@@ -9,12 +9,9 @@ if (-not $installer) { throw 'NSIS installer artifact is missing' }
 $installDir = Join-Path $env:RUNNER_TEMP ("ocbrain-f08-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
 if (Test-Path -LiteralPath $installDir) { throw "Refusing to reuse existing test installation path: $installDir" }
 
-$stateRoot = Join-Path $env:LOCALAPPDATA 'OCBrain'
+$runtimeHome = Join-Path $env:RUNNER_TEMP ("ocbrain-f08-appdata-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
+$stateRoot = Join-Path $runtimeHome 'OCBrain'
 $marker = Join-Path $stateRoot '.f08-package-lifecycle-sentinel'
-$stateRootExisted = Test-Path -LiteralPath $stateRoot
-New-Item -ItemType Directory -Force -Path $stateRoot | Out-Null
-if (Test-Path -LiteralPath $marker) { throw 'Refusing to overwrite pre-existing user state marker' }
-Set-Content -LiteralPath $marker -Value 'preserve this user state' -NoNewline
 
 $desktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'OCBrain.lnk'
 if (Test-Path -LiteralPath $desktopShortcut) { throw 'Refusing to overwrite a pre-existing OCBrain desktop shortcut' }
@@ -45,6 +42,11 @@ function Invoke-Installer([string]$Path) {
 }
 
 try {
+    if (Test-Path -LiteralPath $runtimeHome) { throw "Refusing to reuse isolated runtime root: $runtimeHome" }
+    New-Item -ItemType Directory -Force -Path $stateRoot | Out-Null
+    if (Test-Path -LiteralPath $marker) { throw 'Refusing to overwrite pre-existing user state marker' }
+    Set-Content -LiteralPath $marker -Value 'preserve this user state' -NoNewline
+
     Invoke-Installer $installer.FullName
     $required = @('ocbrain.exe', 'ocbrain-start.exe', 'LICENSE', 'NOTICE', 'third-party-licenses-windows.json', 'uninstall.exe')
     foreach ($name in $required) {
@@ -54,6 +56,24 @@ try {
     if (-not (Test-Path -LiteralPath $desktopShortcut -PathType Leaf)) { throw 'Desktop shortcut was not created' }
     $startup = Get-OcBrainStartupValue
     if ($startup -ne (Join-Path $installDir 'ocbrain-start.exe')) { throw 'Startup registry value does not match installed service executable' }
+
+    if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+        if ([string]::IsNullOrWhiteSpace($env:OCBRAIN_LEGACY_BASE_SHA)) {
+            throw 'Pull-request migration proof has no exact base commit SHA'
+        }
+        $legacySource = Join-Path $repoRoot 'legacy-source'
+        if (-not (Test-Path -LiteralPath (Join-Path $legacySource 'pyproject.toml') -PathType Leaf)) {
+            throw 'Pre-PR legacy-source checkout is missing'
+        }
+        $migrationVerifier = Join-Path $repoRoot 'scripts\verify_legacy_wheel_migration.py'
+        & python $migrationVerifier --legacy-source $legacySource --expected-base-sha $env:OCBRAIN_LEGACY_BASE_SHA --service-binary (Join-Path $installDir 'ocbrain-start.exe') --runtime-root $stateRoot
+        if ($LASTEXITCODE -ne 0) {
+            throw "Pre-PR wheel to native Windows migration proof failed with exit code $LASTEXITCODE"
+        }
+    }
+    else {
+        Write-Host '[legacy-wheel-migration] SKIP: exact PR base checkout is available only on pull_request runs'
+    }
 
     # Compile a second installer with a higher version to test a real in-place upgrade.
     $version = (Get-Content -LiteralPath (Join-Path $repoRoot 'version.txt') -Raw).Trim()
@@ -112,9 +132,5 @@ finally {
         Remove-Item -LiteralPath $upgradeInstaller -Force -ErrorAction SilentlyContinue
     }
     Remove-Item -LiteralPath $upgradeNsiPath -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
-    if (-not $stateRootExisted -and (Test-Path -LiteralPath $stateRoot)) {
-        $remaining = Get-ChildItem -LiteralPath $stateRoot -Force -ErrorAction SilentlyContinue
-        if (-not $remaining) { Remove-Item -LiteralPath $stateRoot -Force }
-    }
+    Remove-Item -LiteralPath $runtimeHome -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -23,6 +23,7 @@ on:
       - "scripts/build_and_verify_arch_package.sh"
       - "scripts/verify_windows_installer_lifecycle.ps1"
       - "scripts/verify_macos_package_lifecycle.sh"
+      - "scripts/verify_legacy_wheel_migration.py"
       - "tests/test_install_build.py"
       - "tests/test_scripts.py"
       - "README.md"
@@ -151,6 +152,14 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
+      - name: Checkout exact PR base for the legacy wheel fixture
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: legacy-source
+          persist-credentials: false
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -173,7 +182,7 @@ jobs:
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
           python -m pip install chromadb==0.5.3 numpy==1.26.4 scipy==1.13.1
           python -m pip install -r requirements.txt
-          python -m pip install "pyinstaller==6.22.3"
+          python -m pip install "pyinstaller==6.22.3" "build==1.6.1" "setuptools==84.2.1" "wheel==0.45.1"
           python scripts/verify_cpu_release_build.py
 
       - name: Install NSIS
@@ -230,6 +239,8 @@ jobs:
         shell: cmd
       - name: Verify Windows installer install, in-place update, and uninstall
         shell: pwsh
+        env:
+          OCBRAIN_LEGACY_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: ./scripts/verify_windows_installer_lifecycle.ps1
 
       - name: Rename binary for release
@@ -273,6 +284,14 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
+      - name: Checkout exact PR base for the legacy wheel fixture
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: legacy-source
+          persist-credentials: false
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -306,7 +325,7 @@ jobs:
           python -m pip install torch
           python -m pip install chromadb==0.5.3 numpy==1.26.4 scipy==1.13.1
           python -m pip install -r requirements.txt
-          python -m pip install "pyinstaller==6.22.3"
+          python -m pip install "pyinstaller==6.22.3" "build==1.6.1" "setuptools==84.2.1" "wheel==0.45.1"
           python scripts/verify_cpu_release_build.py
 
       - name: Generate macOS build-environment SBOM and license report
@@ -356,6 +375,8 @@ jobs:
       - name: Build native macOS package
         run: python install/build.py macos
       - name: Verify native macOS package install, upgrade, and removal
+        env:
+          OCBRAIN_LEGACY_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: bash scripts/verify_macos_package_lifecycle.sh
 
       - name: Name architecture-specific release assets

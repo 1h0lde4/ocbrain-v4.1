@@ -11,11 +11,10 @@ esac
 package="$ROOT/dist/ocbrain-macos-$suffix.pkg"
 package_root="$ROOT/dist/ocbrain-macos-$suffix-root"
 upgrade_package="$RUNNER_TEMP/ocbrain-macos-$suffix-upgrade.pkg"
-state_root="$HOME/Library/Application Support/OCBrain"
+test_home="$RUNNER_TEMP/ocbrain-f08-home-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+state_root="$test_home/Library/Application Support/OCBrain"
 marker="$state_root/.f08-package-lifecycle-sentinel"
 docs_root="/Library/Application Support/OCBrain"
-state_root_existed=false
-if [[ -d "$state_root" ]]; then state_root_existed=true; fi
 
 if pkgutil --pkg-info io.ocbrain >/dev/null 2>&1; then
   echo "::error::OCBrain package receipt already exists on this runner"
@@ -74,17 +73,44 @@ cleanup() {
   sudo rm -f /usr/local/bin/ocbrain /usr/local/bin/ocbrain-start /Library/LaunchAgents/io.ocbrain.plist
   sudo rm -rf "$docs_root"
   rm -f "$upgrade_package"
-  rm -f "$marker"
-  if [[ "$state_root_existed" == false ]]; then
-    rmdir "$state_root" "$HOME/Library/Application Support" 2>/dev/null || true
-  fi
+  rm -rf "$test_home"
 }
 trap cleanup EXIT
+
+if [[ -e "$test_home" ]]; then
+  echo "::error::Refusing to reuse isolated runtime root: $test_home"
+  exit 1
+fi
+mkdir -p "$state_root"
+if [[ -e "$marker" ]]; then
+  echo "::error::Refusing to overwrite pre-existing user state marker"
+  exit 1
+fi
+printf "preserve this user state\n" > "$marker"
 
 test -s "$package"
 test -d "$package_root"
 pkgbuild --identifier io.ocbrain --version "$VERSION.1" --root "$package_root" "$upgrade_package"
 sudo installer -pkg "$package" -target /
+
+if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+  if [[ -z "$OCBRAIN_LEGACY_BASE_SHA" ]]; then
+    echo "::error::Pull-request migration proof has no exact base commit SHA"
+    exit 1
+  fi
+  if [[ ! -f "$ROOT/legacy-source/pyproject.toml" ]]; then
+    echo "::error::Pre-PR legacy-source checkout is missing"
+    exit 1
+  fi
+  python3 "$ROOT/scripts/verify_legacy_wheel_migration.py" \
+    --legacy-source "$ROOT/legacy-source" \
+    --expected-base-sha "$OCBRAIN_LEGACY_BASE_SHA" \
+    --service-binary /usr/local/bin/ocbrain-start \
+    --runtime-root "$state_root"
+else
+  echo "[legacy-wheel-migration] SKIP: exact PR base checkout is available only on pull_request runs"
+fi
+
 for path in /usr/local/bin/ocbrain /usr/local/bin/ocbrain-start /Library/LaunchAgents/io.ocbrain.plist; do
   test -f "$path"
 done
