@@ -1,0 +1,183 @@
+"""Tests for fail-closed model reference resolution and loading."""
+
+from __future__ import annotations
+
+import sys
+import types
+
+import pytest
+
+from core import model_manifest
+from core.learning import similarity
+from modules import embedding_fn
+
+
+def test_model_reference_requires_a_full_immutable_commit(tmp_path):
+    manifest = tmp_path / "models_manifest.toml"
+    manifest.write_text(
+        '[embeddings.minilm_l6_v2]\n'
+        'repo_id = "sentence-transformers/all-MiniLM-L6-v2"\n'
+        'revision = "0123456789abcdef0123456789abcdef01234567"\n',
+        encoding="utf-8",
+    )
+
+    assert model_manifest.resolve_model_reference(
+        "embeddings", "minilm_l6_v2", manifest
+    ) == (
+        "sentence-transformers/all-MiniLM-L6-v2",
+        "0123456789abcdef0123456789abcdef01234567",
+    )
+
+    manifest.write_text(
+        '[embeddings.minilm_l6_v2]\n'
+        'repo_id = "sentence-transformers/all-MiniLM-L6-v2"\n'
+        'revision = "main"\n',
+        encoding="utf-8",
+    )
+    assert model_manifest.resolve_model_reference(
+        "embeddings", "minilm_l6_v2", manifest
+    ) is None
+
+
+def test_model_reference_missing_or_malformed_manifest_fails_closed(tmp_path):
+    missing = tmp_path / "missing.toml"
+    malformed = tmp_path / "malformed.toml"
+    malformed.write_text("[embeddings\n", encoding="utf-8")
+
+    assert model_manifest.resolve_model_reference(
+        "embeddings", "minilm_l6_v2", missing
+    ) is None
+    assert model_manifest.resolve_model_reference(
+        "embeddings", "minilm_l6_v2", malformed
+    ) is None
+
+
+def _install_fake_chromadb(monkeypatch, embedding_function):
+    chromadb = types.ModuleType("chromadb")
+    chromadb.__path__ = []
+    utils = types.ModuleType("chromadb.utils")
+    utils.__path__ = []
+    embedding_functions = types.ModuleType("chromadb.utils.embedding_functions")
+    embedding_functions.SentenceTransformerEmbeddingFunction = embedding_function
+    utils.embedding_functions = embedding_functions
+    chromadb.utils = utils
+    monkeypatch.setitem(sys.modules, "chromadb", chromadb)
+    monkeypatch.setitem(sys.modules, "chromadb.utils", utils)
+    monkeypatch.setitem(
+        sys.modules, "chromadb.utils.embedding_functions", embedding_functions
+    )
+
+
+def test_chroma_embedding_loader_passes_the_manifest_revision(monkeypatch):
+    calls = []
+
+    class FakeEmbeddingFunction:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+
+    _install_fake_chromadb(monkeypatch, FakeEmbeddingFunction)
+    monkeypatch.setattr(
+        embedding_fn,
+        "resolve_model_reference",
+        lambda section, key: ("sentence-transformers/all-MiniLM-L6-v2", "a" * 40),
+    )
+    embedding_fn._cache.clear()
+
+    result = embedding_fn.get_embedding_function("coding")
+
+    assert isinstance(result, FakeEmbeddingFunction)
+    assert calls == [{
+        "model_name": "sentence-transformers/all-MiniLM-L6-v2",
+        "revision": "a" * 40,
+    }]
+
+
+def test_chroma_embedding_loader_does_not_retry_without_revision(monkeypatch):
+    calls = []
+
+    class FailingEmbeddingFunction:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+            raise TypeError("revision argument rejected")
+
+    _install_fake_chromadb(monkeypatch, FailingEmbeddingFunction)
+    monkeypatch.setattr(
+        embedding_fn,
+        "resolve_model_reference",
+        lambda section, key: ("sentence-transformers/all-MiniLM-L6-v2", "b" * 40),
+    )
+    embedding_fn._cache.clear()
+
+    result = embedding_fn.get_embedding_function("coding")
+
+    assert isinstance(result, embedding_fn.HashEmbeddingFunction)
+    assert calls == [{
+        "model_name": "sentence-transformers/all-MiniLM-L6-v2",
+        "revision": "b" * 40,
+    }]
+
+
+def test_chroma_embedding_loader_uses_hash_when_pin_is_missing(monkeypatch):
+    calls = []
+
+    class FakeEmbeddingFunction:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+
+    _install_fake_chromadb(monkeypatch, FakeEmbeddingFunction)
+    monkeypatch.setattr(
+        embedding_fn, "resolve_model_reference", lambda section, key: None
+    )
+    embedding_fn._cache.clear()
+
+    result = embedding_fn.get_embedding_function("coding")
+
+    assert isinstance(result, embedding_fn.HashEmbeddingFunction)
+    assert calls == []
+
+
+def test_similarity_loader_passes_the_manifest_revision(monkeypatch):
+    calls = []
+
+    class FakeSentenceTransformer:
+        def __init__(self, model_name, **kwargs):
+            calls.append((model_name, kwargs))
+
+    fake_module = types.ModuleType("sentence_transformers")
+    fake_module.SentenceTransformer = FakeSentenceTransformer
+    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_module)
+    monkeypatch.setattr(
+        similarity,
+        "resolve_model_reference",
+        lambda section, key: ("sentence-transformers/all-MiniLM-L6-v2", "c" * 40),
+    )
+    monkeypatch.setattr(similarity, "_model", None)
+    monkeypatch.setattr(similarity, "_model_load_attempted", False)
+
+    result = similarity.get_model()
+
+    assert isinstance(result, FakeSentenceTransformer)
+    assert calls == [(
+        "sentence-transformers/all-MiniLM-L6-v2",
+        {"revision": "c" * 40},
+    )]
+
+
+def test_similarity_loader_does_not_load_model_without_a_pin(monkeypatch):
+    calls = []
+
+    class FakeSentenceTransformer:
+        def __init__(self, *args, **kwargs):
+            calls.append((args, kwargs))
+
+    fake_module = types.ModuleType("sentence_transformers")
+    fake_module.SentenceTransformer = FakeSentenceTransformer
+    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_module)
+    monkeypatch.setattr(
+        similarity, "resolve_model_reference", lambda section, key: None
+    )
+    monkeypatch.setattr(similarity, "_model", None)
+    monkeypatch.setattr(similarity, "_model_load_attempted", False)
+
+    assert similarity.get_model() is None
+    assert calls == []
