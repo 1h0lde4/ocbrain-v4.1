@@ -127,15 +127,13 @@ def test_debian_package_uses_usr_bin_and_usr_lib_for_managed_files(build_tree, m
     (dist / "ocbrain-start").write_bytes(b"fixture-linux-service")
     license_report = dist / "third-party-licenses-linux.json"
     license_report.write_text(
-        """[
-  {
-    "Name": "dependency-fixture",
-    "Version": "1.2.3",
-    "License": "MIT",
-    "LicenseTexts": ["MIT verbatim license fixture text.\nSecond line."],
-    "NoticeText": ["Third-party notice fixture."]
-  }
-]""",
+        json.dumps([{
+            "Name": "dependency-fixture",
+            "Version": "1.2.3",
+            "License": "MIT",
+            "LicenseTexts": ["MIT verbatim license fixture text.\\nSecond line."],
+            "NoticeText": ["Third-party notice fixture."],
+        }]),
         encoding="utf-8",
     )
 
@@ -707,7 +705,7 @@ def test_linux_native_package_lifecycle_verifiers_cover_install_upgrade_and_remo
     assert "/usr/share/doc/ocbrain/NOTICE.thirdparty" in deb_rpm
     assert "--entrypoint /usr/bin/bash" in arch
     assert "Refusing to alter pre-existing Arch user state" in arch
-    assert "printf '%s\n' 'preserve this user state'" in arch
+    assert "printf '%s\\n' 'preserve this user state'" in arch
     assert ".f08-package-lifecycle-sentinel" in deb_rpm and ".f08-package-lifecycle-sentinel" in arch
 
 @pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="Debian installer fixture requires bash")
@@ -1200,7 +1198,7 @@ state = pathlib.Path(os.environ["FAKE_TAG_STATE"])
 mode = os.environ.get("FAKE_TAG_MODE", "none")
 log = pathlib.Path(os.environ["FAKE_GIT_LOG"])
 with log.open("a", encoding="utf-8") as stream:
-    stream.write(" ".join(sys.argv[1:]) + "\n")
+    stream.write(" ".join(sys.argv[1:]) + "\\n")
 
 if sys.argv[1] == "ls-remote":
     ref = sys.argv[-1]
@@ -1216,14 +1214,14 @@ if sys.argv[1] == "ls-remote":
 if sys.argv[1] == "push":
     source_sha = sys.argv[-1].split(":", 1)[0]
     if mode == "race":
-        state.write_text("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nrace\n", encoding="utf-8")
+        state.write_text("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\\nrace\\n", encoding="utf-8")
         raise SystemExit(1)
     if mode == "wrong-after-push":
-        state.write_text("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nlightweight\n", encoding="utf-8")
+        state.write_text("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\\nlightweight\\n", encoding="utf-8")
         raise SystemExit(0)
     if state.exists():
         raise SystemExit(1)
-    state.write_text(source_sha + "\nlightweight\n", encoding="utf-8")
+    state.write_text(source_sha + "\\nlightweight\\n", encoding="utf-8")
     raise SystemExit(0)
 
 raise SystemExit(2)
@@ -1307,8 +1305,8 @@ def test_release_tag_guard_uses_shell_newlines_for_remote_ref_parsing():
 
     # A literal backslash-n in printf output would become part of the commit SHA
     # and make the exact-ref comparison fail for every existing or newly-created tag.
-    assert "printf '%s\\\n'" not in guard
-    assert guard.count("printf '%s\n'") == 4
+    assert "printf '%s\\\\n'" not in guard
+    assert guard.count("printf '%s\\n'") == 4
 
 
 def test_builder_requires_a_nonempty_canonical_version_file(tmp_path):
