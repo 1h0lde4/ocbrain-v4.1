@@ -687,6 +687,8 @@ def test_linux_native_package_lifecycle_verifiers_cover_install_upgrade_and_remo
     assert "pacman-conf NoExtract" in arch
     assert "/usr/share/licenses/ocbrain/third-party-licenses-linux.json" in arch
     assert "/usr/share/doc/ocbrain/third-party-licenses-linux.json" not in arch
+    assert "/usr/share/doc/ocbrain/NOTICE.thirdparty" in arch
+    assert "/usr/share/doc/ocbrain/NOTICE.thirdparty" in deb_rpm
     assert "--entrypoint /usr/bin/bash" in arch
     assert "Refusing to alter pre-existing Arch user state" in arch
     assert "printf '%s\n' 'preserve this user state'" in arch
@@ -1022,6 +1024,7 @@ def test_release_requires_desktop_assets_without_android_deliverables(tmp_path):
     assert "working_directory: ${{ runner.temp }}/release-dist" in release_job
     assert "ocbrain-windows-amd64.exe" in upload_files
     assert "ocbrain-*-setup.exe" in upload_files
+    assert "NOTICE.thirdparty" in upload_files
     assert "release-dist/*.exe" not in upload_files
 
     step_start = release_job.index("      - name: Verify required release assets")
@@ -1518,6 +1521,9 @@ def test_release_workflow_generates_and_publishes_platform_audit_reports():
         assert sbom in release_assets
         assert freeze in release_assets
         assert licenses in release_assets
+
+    assert "release-dist/NOTICE.thirdparty" in publish_job
+    assert "NOTICE.thirdparty" in release_assets
 
     macos_reports = [
         "build-environment-macos-amd64.sbom.cdx.json",
