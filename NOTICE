@@ -40,8 +40,10 @@ from Anthropic, OpenAI, and others accessed via API or local inference).
 This disclosure does not assert that every AI-assisted or AI-generated portion
 is independently copyrightable or that provider/third-party rights are
 displaced. Applicable provider terms and the provenance of particular
-materials remain relevant. The project owner retains copyright in the
-resulting work as a compilation and in original human-authored contributions.
+materials remain relevant. The project owner claims rights only in protectable original human-authored
+contributions and any protectable selection or arrangement of the compilation.
+This is not a claim of exclusive copyright in all AI-assisted or generated
+output.
 
 Source-code similarity and provenance
 No automated source-code similarity audit has been performed against public
