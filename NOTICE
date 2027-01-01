@@ -52,7 +52,9 @@ architecture/ and docs/ directories. The project's Git history (available at
 https://github.com/1h0lde4/ocbrain-v4.1) records all contributions.
 
 The project banner image (assets/ocbrain-banner.png) was generated using AI
-image generation tools and is included under the project's copyright.
+image-generation tools and is included as a project asset. This statement does
+not assert that the generated image is independently copyrightable or displace
+any applicable provider terms or third-party rights.
 
 Trademarks
 The names OCBrain and OverClocked Brain, project logos, and other brand
