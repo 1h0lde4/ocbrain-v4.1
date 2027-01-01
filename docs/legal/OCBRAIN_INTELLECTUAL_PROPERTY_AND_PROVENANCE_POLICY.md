@@ -144,3 +144,15 @@ Any future change to the public-core license, trademark policy, contributor term
 - distribution and release effects.
 
 No change is retroactive merely because a later policy or license file says so.
+
+
+## 12. Addendum — Android / OCBrain Companion release boundary (1 January 2027)
+
+The Android/Termux statements in §§5–6 and the earlier inventory snapshots describe the historical repository state and build artifacts examined when this draft was prepared. They are superseded for the current OCBrain core release by the owner's later product-scope direction:
+
+- Android-facing functionality is assigned to **OCBrain Companion**, a separate product/deliverable with its own implementation, dependency graph, provenance review, validation, and release lifecycle.
+- The current OCBrain core CI, Release Build, and Protected Release Publisher workflows contain no Android, Termux, APK, or python-for-android build or publication path.
+- The absence of an Android APK or Termux archive is not a blocker for an OCBrain core release.
+- Any future Companion distribution requires its own target-specific SBOM, license/NOTICE inventory, native-component review, and release controls.
+
+This addendum does not claim that OCBrain Companion is implemented or released, and does not close any third-party rights or security review that may apply to a future Companion artifact. Historical references above remain as evidence of what was examined at the earlier snapshot; they must not be read as current core-release requirements.
