@@ -75,7 +75,7 @@ def test_train_updates_existing_module_state_after_success(monkeypatch, tmp_path
     )
 
     monkeypatch.setattr(finetuner.config, "get", lambda key, default=None: True)
-    monkeypatch.setattr(finetuner, "_load_finetuning_model_id", lambda: "test/model")
+    monkeypatch.setattr(finetuner, "_load_finetuning_model", lambda: ("test/model", "a" * 40))
     monkeypatch.setattr(
         finetuner,
         "module_child",
@@ -103,6 +103,7 @@ def test_train_updates_existing_module_state_after_success(monkeypatch, tmp_path
     assert expected_pending.is_dir()
     assert calls["trained"] is True
     assert calls["model_load_kwargs"]["model_name"] == "test/model"
+    assert calls["model_load_kwargs"]["revision"] == "a" * 40
     assert calls["model_saved_to"] == expected_pending
     assert calls["tokenizer_saved_to"] == expected_pending
     assert ("coding", "train_pairs", 10) in state_updates
@@ -122,3 +123,36 @@ def test_train_returns_without_importing_training_stack_when_disabled(monkeypatc
 
     assert finetuner.train("coding", tmp_path / "missing.jsonl") is None
     assert not (tmp_path / "coding").exists()
+
+
+
+def test_load_finetuning_model_requires_immutable_commit_revision(monkeypatch, tmp_path):
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    (config_dir / "models_manifest.toml").write_text(
+        '[finetuning.mistral_7b_bnb_4bit]\n'
+        'repo_id = "test/model"\n'
+        'revision = "main"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(finetuner, "PROJECT_ROOT", tmp_path)
+
+    import pytest
+
+    with pytest.raises(ValueError, match="full 40-character lowercase commit SHA"):
+        finetuner._load_finetuning_model()
+
+
+def test_load_finetuning_model_reads_repository_and_revision(monkeypatch, tmp_path):
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    revision = "0123456789abcdef0123456789abcdef01234567"
+    (config_dir / "models_manifest.toml").write_text(
+        '[finetuning.mistral_7b_bnb_4bit]\n'
+        'repo_id = "test/model"\n'
+        f'revision = "{revision}"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(finetuner, "PROJECT_ROOT", tmp_path)
+
+    assert finetuner._load_finetuning_model() == ("test/model", revision)
