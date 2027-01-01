@@ -472,3 +472,8 @@ The per-platform generated `NOTICE.thirdparty` is now verified in the desktop pa
 - **Release asset:** the Linux-generated sidecar is required by protected-publisher preflight and included as a core release asset.
 
 Regression tests were extended for macOS staging and the live Windows lifecycle script. The native lifecycle checks remain CI-run proof obligations; the current head's Release Build is queued, so this update does not claim that all platform scripts passed on the final head.
+
+
+### 15.11 AI-generated banner notice qualification
+
+The root `NOTICE` now describes `assets/ocbrain-banner.png` as an AI-generated project asset without asserting that the image is independently copyrightable or that provider/third-party rights are displaced. This reconciles the banner-specific attribution with the general AI-assisted-content limitation in the same notice and the IP/provenance policy. The owner's statement about the generation method remains a declarant statement; the exact generation session and provider terms are not independently authenticated by this review.
