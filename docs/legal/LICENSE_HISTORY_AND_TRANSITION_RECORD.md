@@ -94,6 +94,25 @@ At both tagged trees, the license declarations were inconsistent in the same way
 The initial `Copyright (c) 2025 OpenClaw` line is absent from both tagged `LICENSE` snapshots. The tag snapshots therefore document the later AGPL root-license / MIT metadata mismatch; they do not carry that initial erroneous copyright line. Tagger metadata is recorded as Git metadata only and is not evidence of human authorship, copyright ownership, or governance authority.
 
 The absence of GitHub Release records remains distinct from the existence of these tags. Whether source or binary artifacts were separately distributed from either tag, or through another channel, remains unresolved.
+### 3.2 Owner-confirmed version and tag disposition — 1 January 2027
+
+The owner has expressly directed that product version **1.0.0** identify the current Pre-Alpha Apache-2.0 licensing transition in PR #163. This supersedes any suggestion that the active `v1.0.0` name should be restored to its August 2026 target. The version/stage metadata at the PR head is aligned: `version.txt` contains `1.0.0`, `DEVELOPMENT_STAGE` contains `Pre-Alpha`, and `pyproject.toml` declares `Apache-2.0`.
+
+The Git tag refs were retrieved on 1 January 2027. The repository exposed exactly these two active tag refs:
+
+| Active tag | Ref type and current target | License and intended interpretation |
+|---|---|---|
+| `v1.0.0` | Lightweight tag; commit `9cbf9986032fccb0a0255f07188fdddbced5ae4f` (1 January 2027). | The tagged root `LICENSE` is Apache-2.0 (blob `11069edd79019f7dafbe3138841cf289209270dd`); `pyproject.toml` declares Apache-2.0; `version.txt` is `1.0.0`; stage is Pre-Alpha. This is the owner-designated Apache product-version line. |
+| `v4.2.0-k4.2-cognitive-frontend` | Annotated tag object `2ae7f07aa286ae89428783a6b3ba254840efe44c`, targeting commit `242931c8f66daff248335a5916386766a7112709`. | Historical K4.2 architecture milestone, not the current product-semver tag. Its tagged root `LICENSE` remains AGPL-3.0. GitHub reports the annotated tag unsigned/unverified. Do not relabel or retarget this historical milestone as the Apache 1.0.0 product release. |
+
+**Important target boundary:** the active `v1.0.0` ref currently identifies commit `9cbf9986032fccb0a0255f07188fdddbced5ae4f`, not the later PR head `7e7ca6344f659ee6e0bc1e0315b79b24e1b48f90`. The later PR head includes additional work, including the local banner asset and README correction. Therefore, the current tag does identify an Apache-2.0 / 1.0.0 source snapshot, but it is not yet an exact pointer to the complete later PR-head tree. The final release/source tag should be verified against the final approved PR commit once that commit is fixed; do not silently claim the tag already includes subsequent changes.
+
+The former August 2026 `v1.0.0` target is commit `0efa222d8b2acffb7bdc80b261e7fbc602b926f8` (13 August 2026). That commit remains addressable in Git history and GitHub reports its commit signature as valid. Its tree had an AGPL-3.0 root `LICENSE` and MIT package metadata. It is no longer the active `v1.0.0` ref. The tag-name reassignment does not rewrite that commit, erase its historical license notices, or alter permissions that may have applied to copies previously received. Refer to that historical tree by its immutable commit SHA, not by the now-reassigned `v1.0.0` name.
+
+The GitHub Releases API returned no release records on this check. Accordingly, `v1.0.0` is presently a source tag, not evidence that an official binary release was published. The protected publisher also requires `DEVELOPMENT_STAGE=Stable`; the current stage remains Pre-Alpha. No Stable publication is authorized by this version/tag disposition.
+
+This owner decision supersedes the earlier recommendation to restore the active `v1.0.0` ref to its August target. The August commit is preserved by SHA; the K4.2 architecture tag remains historical; and the product's current Pre-Alpha 1.0.0 line is the Apache-2.0 line in PR #163.
+
 ## 4. Owner-declared project history and identity
 
 The declarant has stated that:
