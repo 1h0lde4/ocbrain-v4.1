@@ -84,6 +84,7 @@ def _verify_deb(dist: Path, marker: Path) -> None:
             Path("/usr/share/doc/ocbrain/LICENSE"), Path("/usr/share/doc/ocbrain/NOTICE"),
             Path("/usr/share/doc/ocbrain/copyright"),
             Path("/usr/share/doc/ocbrain/third-party-licenses-linux.json"),
+            Path("/usr/share/doc/ocbrain/NOTICE.thirdparty"),
         ]
         _assert_present(deb_files)
         _run(["sudo", "-n", "dpkg", "-i", str(upgrade_package)])
@@ -122,6 +123,7 @@ def _build_rpm_upgrade(spec_path: Path, dist: Path, repo_root: Path, temporary: 
         "LICENSE": repo_root / "LICENSE",
         "NOTICE": repo_root / "NOTICE",
         "third-party-licenses-linux.json": dist / "third-party-licenses-linux.json",
+        "NOTICE.thirdparty": dist / "NOTICE.thirdparty",
     }
     for name, source in sources.items():
         if not source.is_file():
@@ -148,6 +150,7 @@ def _verify_rpm(dist: Path, repo_root: Path, marker: Path) -> None:
             Path("/usr/share/licenses/ocbrain/LICENSE"),
             Path("/usr/share/licenses/ocbrain/NOTICE"),
             Path("/usr/share/doc/ocbrain/third-party-licenses-linux.json"),
+            Path("/usr/share/doc/ocbrain/NOTICE.thirdparty"),
         ]
         _assert_present(rpm_files)
         _run(["sudo", "-n", "rpm", "-U", "--nodeps", str(upgrade_package)])
