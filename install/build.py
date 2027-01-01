@@ -680,7 +680,7 @@ package() {{
   install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/ocbrain/LICENSE"
   install -Dm644 "$srcdir/NOTICE" "$pkgdir/usr/share/licenses/ocbrain/NOTICE"
   install -Dm644 "$srcdir/third-party-licenses-linux.json" "$pkgdir/usr/share/licenses/ocbrain/third-party-licenses-linux.json"
-  install -Dm644 "$srcdir/NOTICE.thirdparty" "$pkgdir/usr/share/doc/ocbrain/NOTICE.thirdparty"
+  install -Dm644 "$srcdir/NOTICE.thirdparty" "$pkgdir/usr/share/licenses/ocbrain/NOTICE.thirdparty"
 }}
 """)
     print(f"[build] PKGBUILD written: {pb}")
