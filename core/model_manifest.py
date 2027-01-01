@@ -12,6 +12,7 @@ from core.runtime.paths import PROJECT_ROOT
 LOGGER = logging.getLogger(__name__)
 MODEL_MANIFEST_PATH = PROJECT_ROOT / "config" / "models_manifest.toml"
 _COMMIT_REVISION = re.compile(r"^[0-9a-f]{40}$")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 def load_model_manifest(path: Path | None = None) -> dict:
@@ -94,7 +95,7 @@ def resolve_model_asset(
     if not isinstance(asset_url, str) or not asset_url.startswith("https://"):
         LOGGER.warning("Model asset [%s.%s] has no HTTPS asset_url", section, key)
         return None
-    if not isinstance(sha256, str) or not _COMMIT_REVISION.fullmatch(sha256):
+    if not isinstance(sha256, str) or not _SHA256.fullmatch(sha256):
         LOGGER.warning("Model asset [%s.%s] has no 64-character SHA-256", section, key)
         return None
     url_parts = asset_url.rstrip("/").split("/")
