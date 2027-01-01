@@ -1,6 +1,9 @@
-# Model Manifest — Immutable model references for reproducible deployments
-# This file pins exact model revisions, digests, and licenses for all models
-# used by OCBrain. Update only with full provenance review.
+# Model Manifest — model source and provenance records for OCBrain.
+# Each entry documents its actual resolution contract: an immutable revision
+# where one is verified, or an explicitly mutable runtime tag/alias otherwise.
+# Repository commit pins are not weight-file SHA-256 digests. Missing digests,
+# unresolved runtime artifacts, and applicable terms must remain marked OPEN.
+# Update model identities and rights metadata only with a provenance review.
 
 [metadata]
 version = "1"
