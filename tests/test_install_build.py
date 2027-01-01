@@ -131,7 +131,7 @@ def test_debian_package_uses_usr_bin_and_usr_lib_for_managed_files(build_tree, m
     "Name": "dependency-fixture",
     "Version": "1.2.3",
     "License": "MIT",
-    "LicenseTexts": ["MIT verbatim license fixture text.\\nSecond line."],
+    "LicenseTexts": ["MIT verbatim license fixture text.\nSecond line."],
     "NoticeText": ["Third-party notice fixture."]
   }
 ]""",
@@ -401,28 +401,28 @@ def test_arch_recipe_fails_closed_when_a_required_source_is_missing(build_tree):
 
 def test_copy_license_documents_prefers_the_current_platform_notice(build_tree, tmp_path):
     root, dist = build_tree
-    (root / "NOTICE.thirdparty").write_text("stale source snapshot\\n", encoding="utf-8")
-    (dist / "NOTICE.thirdparty").write_text("current platform report\\n", encoding="utf-8")
+    (root / "NOTICE.thirdparty").write_text("stale source snapshot\n", encoding="utf-8")
+    (dist / "NOTICE.thirdparty").write_text("current platform report\n", encoding="utf-8")
 
     package_docs = tmp_path / "package-docs"
     BUILDER.copy_license_documents(package_docs)
-    assert (package_docs / "NOTICE.thirdparty").read_text(encoding="utf-8") == "current platform report\\n"
+    assert (package_docs / "NOTICE.thirdparty").read_text(encoding="utf-8") == "current platform report\n"
 
     # Copying the legal documents to dist itself must not attempt a same-file copy.
     BUILDER.copy_license_documents(dist)
-    assert (dist / "NOTICE.thirdparty").read_text(encoding="utf-8") == "current platform report\\n"
+    assert (dist / "NOTICE.thirdparty").read_text(encoding="utf-8") == "current platform report\n"
 
 
 def test_nsis_installer_includes_the_windows_license_inventory(build_tree):
     _, dist = build_tree
     (dist / "ocbrain.exe").write_bytes(b"fixture-windows-cli")
     (dist / "ocbrain-start.exe").write_bytes(b"fixture-windows-service")
-    (dist / "NOTICE.thirdparty").write_text("current Windows notice\\n", encoding="utf-8")
+    (dist / "NOTICE.thirdparty").write_text("current Windows notice\n", encoding="utf-8")
     BUILDER.build_nsis()
 
     script = (dist / "ocbrain_installer.nsi").read_text(encoding="utf-8")
     assert 'File "NOTICE.thirdparty"' in script
-    assert 'Delete "$INSTDIR\\\\NOTICE.thirdparty"' in script
+    assert 'Delete "$INSTDIR\\NOTICE.thirdparty"' in script
     assert 'File "third-party-licenses-windows.json"' in script
     assert 'File "ocbrain-start.exe"' in script
     assert 'ocbrain-start.exe' in script
@@ -679,7 +679,7 @@ def test_linux_native_package_lifecycle_verifiers_cover_install_upgrade_and_remo
     assert "/usr/share/doc/ocbrain/third-party-licenses-linux.json" not in arch
     assert "--entrypoint /usr/bin/bash" in arch
     assert "Refusing to alter pre-existing Arch user state" in arch
-    assert "printf '%s\\n' 'preserve this user state'" in arch
+    assert "printf '%s\n' 'preserve this user state'" in arch
     assert ".f08-package-lifecycle-sentinel" in deb_rpm and ".f08-package-lifecycle-sentinel" in arch
 
 @pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="Debian installer fixture requires bash")
@@ -699,10 +699,10 @@ UPDATE_COUNT=0
 
 info() {{ :; }}
 ok() {{ :; }}
-warn() {{ printf 'WARN:%s\\n' "$*"; }}
+warn() {{ printf 'WARN:%s\n' "$*"; }}
 curl() {{ printf 'fixture-key'; }}
-install_pip() {{ printf 'PIP_FALLBACK\\n'; }}
-_post_install_linux() {{ printf 'POST_INSTALL\\n'; }}
+install_pip() {{ printf 'PIP_FALLBACK\n'; }}
+_post_install_linux() {{ printf 'POST_INSTALL\n'; }}
 
 sudo() {{
     if [[ "$1" == "apt-get" && "$2" == "update" ]]; then
@@ -712,8 +712,8 @@ sudo() {{
     fi
     if [[ "$1" == "apt-get" && "$2" == "install" ]]; then return 0; fi
     if [[ "$1" == "gpg" || "$1" == "tee" ]]; then cat >/dev/null; return 0; fi
-    if [[ "$1" == "rm" ]]; then printf 'REMOVED_APT_SOURCE\\n'; return 0; fi
-    printf 'unexpected sudo command: %s\\n' "$*" >&2
+    if [[ "$1" == "rm" ]]; then printf 'REMOVED_APT_SOURCE\n'; return 0; fi
+    printf 'unexpected sudo command: %s\n' "$*" >&2
     return 2
 }}
 
@@ -809,7 +809,7 @@ def test_install_sh_macos_uses_package_launchagent_for_cask_and_absolute_path_fo
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     service = fake_bin / "ocbrain-start"
-    service.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+    service.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     service.chmod(0o755)
 
     def run_install(case, *, cask_succeeds):
@@ -832,7 +832,7 @@ warn() {{ :; }}
 info() {{ :; }}
 brew() {{ return {0 if cask_succeeds else 1}; }}
 install_pip() {{ :; }}
-launchctl() {{ printf '%s\\n' "$*" >> "$LAUNCHCTL_LOG"; return 0; }}
+launchctl() {{ printf '%s\n' "$*" >> "$LAUNCHCTL_LOG"; return 0; }}
 {function}
 install_macos
 """
@@ -898,7 +898,7 @@ echo '{"tag_name":"v9.8.7"}'
     brew = fake_bin / "brew"
     brew.write_text(
         """#!/bin/sh
-printf '%s\\n' "$*" >> "$BREW_LOG"
+printf '%s\n' "$*" >> "$BREW_LOG"
 """,
         encoding="utf-8",
     )
@@ -1169,7 +1169,7 @@ state = pathlib.Path(os.environ["FAKE_TAG_STATE"])
 mode = os.environ.get("FAKE_TAG_MODE", "none")
 log = pathlib.Path(os.environ["FAKE_GIT_LOG"])
 with log.open("a", encoding="utf-8") as stream:
-    stream.write(" ".join(sys.argv[1:]) + "\\n")
+    stream.write(" ".join(sys.argv[1:]) + "\n")
 
 if sys.argv[1] == "ls-remote":
     ref = sys.argv[-1]
@@ -1185,14 +1185,14 @@ if sys.argv[1] == "ls-remote":
 if sys.argv[1] == "push":
     source_sha = sys.argv[-1].split(":", 1)[0]
     if mode == "race":
-        state.write_text("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\\nrace\\n", encoding="utf-8")
+        state.write_text("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nrace\n", encoding="utf-8")
         raise SystemExit(1)
     if mode == "wrong-after-push":
-        state.write_text("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\\nlightweight\\n", encoding="utf-8")
+        state.write_text("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nlightweight\n", encoding="utf-8")
         raise SystemExit(0)
     if state.exists():
         raise SystemExit(1)
-    state.write_text(source_sha + "\\nlightweight\\n", encoding="utf-8")
+    state.write_text(source_sha + "\nlightweight\n", encoding="utf-8")
     raise SystemExit(0)
 
 raise SystemExit(2)
@@ -1276,8 +1276,8 @@ def test_release_tag_guard_uses_shell_newlines_for_remote_ref_parsing():
 
     # A literal backslash-n in printf output would become part of the commit SHA
     # and make the exact-ref comparison fail for every existing or newly-created tag.
-    assert "printf '%s\\\\n'" not in guard
-    assert guard.count("printf '%s\\n'") == 4
+    assert "printf '%s\\\n'" not in guard
+    assert guard.count("printf '%s\n'") == 4
 
 
 def test_builder_requires_a_nonempty_canonical_version_file(tmp_path):
@@ -1303,8 +1303,8 @@ def test_setup_installer_fails_closed_when_version_file_is_missing_or_empty(tmp_
     function_body = source[start:end]
 
     harness = f"""
-die() {{ printf 'DIE:%s\\\\n' "$*" >&2; return 1; }}
-pip_install() {{ printf 'PIP_INSTALL\\\\n'; return 0; }}
+die() {{ printf 'DIE:%s\\\n' "$*" >&2; return 1; }}
+pip_install() {{ printf 'PIP_INSTALL\\\n'; return 0; }}
 {function_body}
 step_project
 """
@@ -1331,7 +1331,7 @@ step_project
     assert "version.txt is missing or empty" in empty.stderr
     assert "PIP_INSTALL" not in empty.stdout
 
-    (tmp_path / "version.txt").write_text("2.1.1\\n", encoding="utf-8")
+    (tmp_path / "version.txt").write_text("2.1.1\n", encoding="utf-8")
     valid = subprocess.run(
         ["bash", "-u", "-c", harness],
         cwd=tmp_path,
