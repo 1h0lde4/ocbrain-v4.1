@@ -2,7 +2,7 @@
 learning/finetuner.py — LoRA fine-tuning via Unsloth (QLoRA, ~6 GB VRAM).
 Runs only when enough training pairs exist and training is enabled.
 """
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 import tomllib
 from core.config import config
@@ -95,12 +95,22 @@ def train(module_name: str, data_path: Path) -> Path | None:
         tokenizer.save_pretrained(str(pending))
         print(f"[finetuner] {module_name} weights saved to {pending}")
 
-        # Update train_pairs count
+        # Update counters from the current persisted/in-memory module state.
+        # Do not rely on a stale or undefined local snapshot after the training run.
+        current_state = config.get_module_state(module_name)
+        current_train_pairs = current_state.get("train_pairs", 0)
+        if isinstance(current_train_pairs, bool) or not isinstance(current_train_pairs, int) or current_train_pairs < 0:
+            raise ValueError(
+                f"Invalid train_pairs state for {module_name!r}: {current_train_pairs!r}"
+            )
         config.set_module_state(
             module_name, "train_pairs",
-            state.get("train_pairs", 0) + _count_lines(data_path)
+            current_train_pairs + _count_lines(data_path)
         )
-        config.set_module_state(module_name, "last_trained", datetime.utcnow().isoformat())
+        config.set_module_state(
+            module_name, "last_trained",
+            datetime.now(timezone.utc).isoformat()
+        )
         return pending
 
     except ImportError:
