@@ -424,3 +424,14 @@ This does not perform an automatic migration of any existing Chroma collection t
 The tracked root-level `NOTICE.generated` and `NOTICE.thirdparty` files were static snapshots of a particular Python environment's dependency report. They were not inputs to the current release workflow, which generates `dist/NOTICE.thirdparty` separately on each platform from that platform's resolved inventory. Both root snapshots have been removed to prevent a stale environment report from being mistaken for authoritative current provenance. The human-authored project `NOTICE` remains. Platform-generated notices continue to be required sidecars and are staged into their corresponding native installers; the Linux-generated sidecar is also a required core release asset.
 
 The regression fixture still creates a deliberately stale root snapshot in a temporary test tree and asserts that the platform-generated `dist/NOTICE.thirdparty` wins. No runtime or release code reads the removed root snapshots.
+
+
+### 15.7 Manifest pin enforcement in the in-memory memory backend
+
+A repository-wide search found a third SentenceTransformer constructor in `core/memory/backends/memory_vector.py`. This backend is instantiated by default in `UnifiedMemory`, so it is a runtime path rather than an unused utility.
+
+The current branch now resolves `embeddings.minilm_l6_v2` through `core/model_manifest.py` and passes its immutable revision to `SentenceTransformer`. The constructor retains compatibility with the established MiniLM short name and canonical repository ID, but rejects arbitrary custom model names that have no corresponding manifest pin. If the pin is absent or the pinned model cannot load, the backend remains in its existing BM25-only mode; it does not retry with a mutable alias.
+
+Regression tests in `tests/test_model_manifest_resolution.py` cover the revision argument, BM25-only behavior without a pin, and refusal to load an unmanifested custom model. This extends the manifest enforcement to all three identified SentenceTransformer loading paths: Chroma module embeddings, semantic similarity/classifier V3, and UnifiedMemory's in-memory vector backend.
+
+The optional Whisper and spaCy model paths and mutable Ollama runtime tags remain separate provenance obligations; this change does not claim those artifacts are pinned or rights-cleared.
