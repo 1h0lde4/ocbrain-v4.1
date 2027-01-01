@@ -417,3 +417,10 @@ New tests in `tests/test_model_manifest_resolution.py` cover valid immutable ref
 The manifest maps MiniLM to 384 dimensions and MPNet to 768. The deterministic fallback now preserves the corresponding configured dimensionality: the `knowledge` module uses a 768-dimensional fallback; the other mapped modules use 384. This avoids a dimension mismatch between the model contract and the deterministic fallback for newly created collections. A regression test asserts the knowledge/MPNet fallback dimension.
 
 This does not perform an automatic migration of any existing Chroma collection that may have been created by an older version using the former generic 384-dimensional fallback. Existing collection dimensions must be considered during upgrade/migration testing; the source change alone is not evidence that legacy vector stores have been converted.
+
+
+### 15.6 Removal of tracked generated notice snapshots
+
+The tracked root-level `NOTICE.generated` and `NOTICE.thirdparty` files were static snapshots of a particular Python environment's dependency report. They were not inputs to the current release workflow, which generates `dist/NOTICE.thirdparty` separately on each platform from that platform's resolved inventory. Both root snapshots have been removed to prevent a stale environment report from being mistaken for authoritative current provenance. The human-authored project `NOTICE` remains. Platform-generated notices continue to be required sidecars and are staged into their corresponding native installers; the Linux-generated sidecar is also a required core release asset.
+
+The regression fixture still creates a deliberately stale root snapshot in a temporary test tree and asserts that the platform-generated `dist/NOTICE.thirdparty` wins. No runtime or release code reads the removed root snapshots.
