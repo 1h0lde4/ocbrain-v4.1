@@ -140,7 +140,7 @@ def test_source_checkout_migrates_legacy_data_memory_into_state_root(tmp_path, m
 
 
 def test_frozen_legacy_wheel_root_accepts_the_pre_pr_wheel_layout(monkeypatch, tmp_path):
-    package = tmp_path / 'venv' / 'lib' / 'site-packages' / 'ocbrain'
+    package = tmp_path / 'venv' / 'lib' / 'site-packages'
     state_marker = package / 'core' / 'runtime' / 'state.py'
     orchestrator_marker = package / 'core' / 'orchestrator.py'
     state_marker.parent.mkdir(parents=True)
