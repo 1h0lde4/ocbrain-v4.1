@@ -150,6 +150,7 @@ jobs:
             release-dist/ocbrain-macos-arm64.pkg
             release-dist/LICENSE
             release-dist/NOTICE
+            release-dist/NOTICE.thirdparty
             release-dist/PKGBUILD
             release-dist/build-environment-linux.sbom.cdx.json
             release-dist/build-environment-linux.freeze.txt
@@ -299,6 +300,7 @@ jobs:
             *.rb
             LICENSE
             NOTICE
+            NOTICE.thirdparty
             build-environment-linux.sbom.cdx.json
             build-environment-linux.freeze.txt
             third-party-licenses-linux.json
