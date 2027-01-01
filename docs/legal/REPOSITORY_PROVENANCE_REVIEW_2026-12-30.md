@@ -410,3 +410,10 @@ The checked-in ChromaDB runtime pin is 0.5.3. Its `SentenceTransformerEmbeddingF
 New tests in `tests/test_model_manifest_resolution.py` cover valid immutable references, rejection of branch aliases, missing/malformed manifests, revision propagation in both loaders, and the rule that a failed pinned load is never retried unpinned.
 
 **Remaining boundary:** a repository commit pin identifies the upstream model repository snapshot; it is not a SHA-256 digest for each downloaded weight/config file. Actual deployed artifact hashes, provider resolution records, the exact Whisper/spaCy runtime artifacts, training-data provenance, and applicable dataset terms remain open. This implementation correction is source-level and regression-tested, but current-head CI and native-release verification remain pending.
+
+
+### 15.5 Dimension-preserving deterministic embedding fallback
+
+The manifest maps MiniLM to 384 dimensions and MPNet to 768. The deterministic fallback now preserves the corresponding configured dimensionality: the `knowledge` module uses a 768-dimensional fallback; the other mapped modules use 384. This avoids a dimension mismatch between the model contract and the deterministic fallback for newly created collections. A regression test asserts the knowledge/MPNet fallback dimension.
+
+This does not perform an automatic migration of any existing Chroma collection that may have been created by an older version using the former generic 384-dimensional fallback. Existing collection dimensions must be considered during upgrade/migration testing; the source change alone is not evidence that legacy vector stores have been converted.
