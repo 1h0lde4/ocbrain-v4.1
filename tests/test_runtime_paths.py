@@ -139,14 +139,32 @@ def test_source_checkout_migrates_legacy_data_memory_into_state_root(tmp_path, m
     assert memory_mapping["copied"] == 1
 
 
-def test_frozen_legacy_wheel_root_requires_absolute_known_package_root(monkeypatch, tmp_path):
+def test_frozen_legacy_wheel_root_accepts_the_pre_pr_wheel_layout(monkeypatch, tmp_path):
     package = tmp_path / 'venv' / 'lib' / 'site-packages' / 'ocbrain'
-    marker = package / 'core' / 'runtime' / 'paths.py'
-    marker.parent.mkdir(parents=True)
-    marker.write_text("# legacy OCBrain paths marker\\n", encoding="utf-8")
+    state_marker = package / 'core' / 'runtime' / 'state.py'
+    orchestrator_marker = package / 'core' / 'orchestrator.py'
+    state_marker.parent.mkdir(parents=True)
+    state_marker.write_text("# present in the pre-PR package layout\\n", encoding="utf-8")
+    orchestrator_marker.write_text("# present in the pre-PR package layout\\n", encoding="utf-8")
+    # This path was added by the current PR and must not be required in the old wheel.
+    assert not (package / 'core' / 'runtime' / 'paths.py').exists()
+
     monkeypatch.setattr(paths, 'IS_FROZEN', True)
     monkeypatch.setenv('OCBRAIN_LEGACY_ROOT', str(package))
+
     assert paths._legacy_wheel_root() == package.resolve()
+
+
+def test_frozen_legacy_wheel_root_rejects_a_partial_package_layout(monkeypatch, tmp_path):
+    package = tmp_path / 'partial-wheel'
+    marker = package / 'core' / 'runtime' / 'state.py'
+    marker.parent.mkdir(parents=True)
+    marker.write_text("# only one package marker\\n", encoding="utf-8")
+    monkeypatch.setattr(paths, 'IS_FROZEN', True)
+    monkeypatch.setenv('OCBRAIN_LEGACY_ROOT', str(package))
+
+    with pytest.raises(ValueError, match='core/runtime/state.py and core/orchestrator.py'):
+        paths._legacy_wheel_root()
 
 
 def test_frozen_legacy_wheel_root_rejects_relative_and_unmarked_paths(monkeypatch, tmp_path):
