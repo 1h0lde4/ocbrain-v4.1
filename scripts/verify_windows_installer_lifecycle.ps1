@@ -54,10 +54,16 @@ try {
     Set-Content -LiteralPath $marker -Value 'preserve this user state' -NoNewline
 
     Invoke-Installer $installer.FullName
-    $required = @('ocbrain.exe', 'ocbrain-start.exe', 'LICENSE', 'NOTICE', 'third-party-licenses-windows.json', 'uninstall.exe')
+    $required = @('ocbrain.exe', 'ocbrain-start.exe', 'LICENSE', 'NOTICE', 'NOTICE.thirdparty', 'third-party-licenses-windows.json', 'uninstall.exe')
     foreach ($name in $required) {
         $path = Join-Path $installDir $name
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Installer omitted $path" }
+    }
+    $sourceNotice = Join-Path $dist 'NOTICE.thirdparty'
+    $installedNotice = Join-Path $installDir 'NOTICE.thirdparty'
+    if ((Get-FileHash -LiteralPath $sourceNotice -Algorithm SHA256).Hash -ne
+        (Get-FileHash -LiteralPath $installedNotice -Algorithm SHA256).Hash) {
+        throw 'Installed third-party NOTICE differs from the current Windows build report'
     }
     if (-not (Test-Path -LiteralPath $desktopShortcut -PathType Leaf)) { throw 'Desktop shortcut was not created' }
     $startup = Get-OcBrainStartupValue
