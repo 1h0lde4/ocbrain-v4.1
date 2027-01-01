@@ -25,3 +25,13 @@ def test_setup_uses_the_manifest_pinned_spacy_wheel_and_digest():
     assert "pip_install " in step
     assert "python -m spacy download en_core_web_sm" not in step
     assert "__version__ == '3.7.1'" in step
+
+    # The wheel's metadata requires spaCy >=3.7.2,<3.8.0; every project
+    # installation declaration must preserve that compatibility range.
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+    assert '"spacy>=3.7.2,<3.8.0"' in pyproject
+    assert "spacy>=3.7.2,<3.8.0" in requirements
+    assert '"spacy>=3.7.2,<3.8.0"' in step or '"spacy>=3.7.2,<3.8.0"' in (
+        ROOT / "setup.sh"
+    ).read_text(encoding="utf-8")
