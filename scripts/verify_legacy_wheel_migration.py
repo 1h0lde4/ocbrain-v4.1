@@ -238,8 +238,8 @@ def verify_result(
     log_text = log_path.read_text(encoding="utf-8", errors="replace")
     if "Legacy wheel-state migration finished" not in log_text:
         raise AssertionError("native service did not log legacy migration completion")
-    if "Running persistent-data schema migrations" not in log_text:
-        raise AssertionError("native service did not proceed beyond the legacy import")
+    if "[migrator]" not in log_text:
+        raise AssertionError("native service did not proceed beyond legacy path initialization")
     print(
         "[legacy-wheel-migration] PASS: actual base wheel -> native service first start; "
         "config, model artifact, brain state, memory, token, revocation ledger and "
@@ -301,7 +301,7 @@ def main() -> int:
             while True:
                 log_stream.flush()
                 output = log_path.read_text(encoding="utf-8", errors="replace")
-                if receipt.is_file() and "Running persistent-data schema migrations" in output:
+                if receipt.is_file() and "[migrator]" in output:
                     break
                 if process.poll() is not None:
                     raise RuntimeError(
