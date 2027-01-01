@@ -27,7 +27,7 @@ description = "Higher-quality sentence embedding model (768-dim)"
 # Fine-tuning base models (Unsloth-optimized)
 [finetuning.mistral_7b_bnb_4bit]
 repo_id = "unsloth/mistral-7b-bnb-4bit"
-revision = "main"  # Unsloth maintains this repo; pin to specific commit in production
+revision = "3c47be0aa392c058e26ede776ecd2d5416fa5d28"  # verified immutable Hugging Face model commit
 license = "Apache-2.0"
 license_url = "https://huggingface.co/unsloth/mistral-7b-bnb-4bit/blob/main/LICENSE"
 base_model = "mistralai/Mistral-7B-v0.1"
