@@ -171,7 +171,7 @@ The repository Rulesets API returned an empty list during this pass. The main-br
 1. Identify exact model revisions/manifests and SHA-256 digests; retain model cards, license texts, acceptable-use terms, and any required notices for the models actually selected or downloaded.
 2. Establish the source/creator/license of the README-linked OCBrain image.
 3. Have the owner inspect or explicitly disposition the contents and retention of `data/context.sqlite`, the three ChromaDB stores/index metadata, and the evidence ZIP. Do not infer their rights or privacy status from filenames.
-4. Review the actual desktop SBOM/license reports and establish a fail-closed handling policy for unknown or incompatible dependency licenses. The Android Termux archive lacks an Android-target SBOM/third-party license inventory; generate one if any Android artifact is distributed.
+4. Review the actual desktop SBOM/license reports and establish a fail-closed handling policy for unknown or incompatible dependency licenses. Android/Termux/APK artifacts are excluded from the OCBrain core release; any future OCBrain Companion artifact requires its own separately scoped target SBOM and third-party notice review.
 5. Build and inspect the actual native package set before publication; the Python wheel/sdist check is not a substitute.
 6. Establish appropriate signed/immutable release-tag and branch-protection controls, or record why they are unavailable.
 7. Complete contributor and AI-assisted-content rights review; authenticate the owner's rights in all original materials and the rights basis for any generated output. Git commit attribution alone is insufficient.  
@@ -326,42 +326,54 @@ The upstream license declarations above improve the reference register but do no
 **Updated model-provenance disposition:** PARTIAL / OPEN. The configured model identifiers and several upstream license labels are now documented. The required release proof still needs a deployment/model manifest that records, for each model actually used: provider/loader, canonical source repository or registry, exact tag/revision, immutable manifest or file digest, license text and applicable terms/notices, resolved local artifact identity, and whether the artifact is user-provisioned or distributed with OCBrain. Until that evidence exists, no current model artifact is declared cleared by this review.
 
 
-## 14. Fine-tuning model resolver and optional dependency audit — 1 January 2027
 
-This section records a configuration and dependency discrepancy found while separating Ollama runtime model identifiers from the fine-tuning loader path. It is an evidence update, not an authorization to change the model, install a new dependency, or redistribute model weights.
+## 14. Fine-tuning model resolver and optional dependency audit — superseding current-head review, 1 January 2027
 
-### 14.1 Checked-in model identifier is not a Hugging Face repository ID
+This section corrects the earlier snapshot in this document that described the old module-state value `mistral:7b` as the fine-tuning loader's model identifier and stated that Unsloth was absent from installation declarations. Those findings were accurate only for the earlier reviewed commit `112068c98d6e48dd10c27dcd389d2c89d90fcd67`; subsequent branch commits changed the implementation.
 
-At reviewed OCBrain head `112068c98d6e48dd10c27dcd389d2c89d90fcd67`:
+### 14.1 Current fine-tuning model selection
 
-- Both `config/models.toml` and `core/defaults/config/models.toml` set `base_model = "mistral:7b"` for the four configured modules.
-- `learning/finetuner.py` reads the configured `base_model` value (defaulting to `mistral:7b`) and passes it unchanged to `FastLanguageModel.from_pretrained(model_name=...)`.
-- This is the Unsloth fine-tuning loader path, not the Ollama HTTP provider path used for `bootstrap_model`. The shared text `mistral` does not establish a shared artifact, resolver, revision, or license.
-- Unsloth's published usage examples pass a Hugging Face repository-style identifier such as `unsloth/mistral-7b-bnb-4bit` to `FastLanguageModel.from_pretrained` ([Hugging Face Unsloth integration example](https://huggingface.co/blog/unsloth-trl)).
-- Hugging Face Hub documents repository IDs as either `repo_name` or `namespace/repo_name`, with letters, numbers, hyphens, underscores, and periods as the permitted characters. A colon is not permitted ([repository ID validation rules](https://huggingface.co/docs/huggingface_hub/en/package_reference/utilities#repo_id)).
-- The OCBrain repository does not establish a local checkpoint directory named `mistral:7b`, nor a mapping from this value to a canonical Hub repository or another local path.
+At the current implementation snapshot:
 
-**Finding:** `mistral:7b` is not a valid Hugging Face Hub repository ID. Unless a deployment separately provisions a local path that the loader can resolve, the checked-in default does not identify a valid Hub checkpoint. The actual fine-tuning artifact, revision, digest, license, and source therefore remain unresolved. This is a configuration defect as well as a model-provenance gap; it is not evidence that the artifact is the Ollama Mistral 7B model.
+- `learning/finetuner.py` reads `repo_id` and `revision` from `config/models_manifest.toml` under `[finetuning.mistral_7b_bnb_4bit]`.
+- It requires a full 40-character lowercase commit SHA and passes that value as `revision` to `FastLanguageModel.from_pretrained`. It no longer falls back to an unpinned repository name when the manifest is missing or invalid.
+- `config/models_manifest.toml` pins `unsloth/mistral-7b-bnb-4bit` to revision `3c47be0aa392c058e26ede776ecd2d5416fa5d28`. The exact commit is visible in the upstream [Hugging Face model commit record](https://huggingface.co/unsloth/mistral-7b-bnb-4bit/commit/3c47be0aa392c058e26ede776ecd2d5416fa5d28), which identifies the commit as verified and the model card as Apache-2.0.
+- The `base_model = "mistral:7b"` value in module state is an Ollama runtime identifier. It is not the Hugging Face repository input used by this fine-tuning code path.
 
-### 14.2 Unsloth is used by the fine-tuner but is not declared by the project install paths
+The pinned repository commit identifies an immutable model-repository snapshot; it is not a recorded SHA-256 digest for each model file. No foundation-model weights are bundled in the OCBrain Git tree. The deployment still needs resolved-file hashes and a record of whether the checkpoint is user-provisioned or distributed with OCBrain before any model artifact is described as fully cleared.
 
-The same reviewed OCBrain head shows:
+### 14.2 Optional training dependency declarations
 
-- `learning/finetuner.py` imports `FastLanguageModel` from `unsloth`. If the import fails, it logs that Unsloth is not installed and returns `None`.
-- `pyproject.toml`'s optional `training` extra lists Torch, TRL, Transformers, Datasets, PEFT, and BitsAndBytes, but not Unsloth.
-- `requirements.txt` does not declare Unsloth.
-- `setup.sh::step_training` installs TRL, Transformers, PEFT, Datasets, and BitsAndBytes, but not Unsloth.
+The earlier statement that the training installation paths did not declare Unsloth is superseded. The current `pyproject.toml` `training` extra and `setup.sh::step_training` both declare `unsloth>=2024.12`, alongside the training stack.
 
-**Finding:** Following either checked-in training installation path does not install the package that the fine-tuner imports. The optional training workflow is therefore not established as installable or executable from the repository's declared setup. This finding does not establish whether a user has separately installed Unsloth.
+The Unsloth requirement is a lower-bound range, not an immutable package-version pin. The optional training extra is not part of the core runtime dependency set, and the core release workflow does not claim that a full GPU training stack has been built and exercised on every desktop platform. A platform-specific fine-tuning qualification remains separate from the desktop release-build checks.
 
-The upstream Unsloth repository's default branch at the time of this review was commit `68a1147af019ffbd648fede17abcb25ae03a5d87` (1 January 2027). Its `LICENSE` file and `pyproject.toml` at that revision identify Apache-2.0 (license blob `e1600b0c03fcac2af12eff408fc5436d8d1b8c30`; project metadata blob `a1023c759e286598937c0ad0344bfb1b1b7e1bae`). This is a point-in-time upstream repository observation only. OCBrain does not declare or pin an Unsloth package version, so it does not prove the license text or source of any separately installed Unsloth distribution.
+### 14.3 Fine-tuner state persistence defect corrected
 
-### 14.3 Required resolution before claiming the fine-tuner is ready
+The previous fine-tuner attempted to increment the training-pair count using an undefined local variable named `state`. The current implementation reads the latest module state through `config.get_module_state(module_name)`, validates the existing nonnegative integer count, increments it after successful adapter/tokenizer saves, and records a timezone-aware UTC timestamp.
 
-1. Select and document a canonical base-model repository or an explicitly provisioned local checkpoint path; do not infer it from the Ollama tag.
-2. Pin the selected model revision and record resolved weight/file digests, model-card and license text, applicable terms/notices, and whether it is user-provisioned or distributed.
-3. Declare a supported Unsloth version in the appropriate platform-scoped optional dependency path, with its version and license inventory captured in build evidence; keep unsupported platforms from being promised the same training capability.
-4. Add regression coverage for the model identifier contract, installation dependency, and a controlled loader/import smoke test.
-5. Record the source and rights basis for training data independently of the base-model license.
+Regression coverage was added in `tests/test_finetuner.py` for successful state persistence, the immutable revision contract, and the disabled-training path. This source-level correction remains subject to the current-head CI result; it is not yet represented as a completed CI pass in this record.
 
-**Disposition:** PARTIAL / OPEN. No model identifier, model weights, or Unsloth version was changed or installed by this review. No model artifact is declared cleared, and the optional fine-tuning feature must not be described as verified by the existing release-build CI runs.
+### 14.4 Remaining fine-tuning evidence
+
+1. Record the SHA-256 digests of the resolved model files actually downloaded by a deployment, and whether the checkpoint is user-provisioned or distributed.
+2. Establish the provenance, version, and applicable rights for the training data independently of the base-model license.
+3. Validate the optional training stack on the explicitly supported platform/hardware combinations before describing fine-tuning as verified.
+
+**Updated disposition:** the invalid module-state-to-Hugging-Face mapping and missing Unsloth declaration findings are superseded by the current implementation. Model-file digests, training-data provenance, and platform-specific training qualification remain PARTIAL / OPEN.
+
+## 15. Current release-scope and packaging corrections — 1 January 2027
+
+### 15.1 Android / OCBrain Companion boundary
+
+The current `.github/workflows/release.yml` and `.github/workflows/release-publish.yml` contain no Android, Termux, APK, or python-for-android build, validation, download, required-asset, or publication steps. The release asset validator and its regression coverage likewise exclude Android outputs from the OCBrain core release.
+
+This supersedes earlier paragraphs in this record that describe the Termux archive as a core deliverable or the absence of an Android SBOM as a core-release blocker. Those paragraphs are retained as historical evidence of an earlier workflow state only. Android-facing functionality belongs to **OCBrain Companion**, a separate product/deliverable with its own implementation, validation, provenance, and release lifecycle. No Companion implementation or release is claimed by this PR.
+
+### 15.2 Current platform NOTICE preservation
+
+The platform workflows generate `dist/NOTICE.thirdparty` from the current runner's resolved license/NOTICE inventory. The packaging helper previously copied the tracked root `NOTICE.thirdparty` snapshot over that freshly generated report. The current helper instead preserves and stages the generated `dist/NOTICE.thirdparty` file, avoiding cross-environment replacement. The Windows NSIS installer now embeds and removes `NOTICE.thirdparty` alongside `LICENSE`, `NOTICE`, and its JSON inventory. Regression tests cover the platform-specific notice copy behavior and NSIS inclusion/removal.
+
+The generated report is still a build-environment-derived dependency attribution artifact, not a license compatibility decision or complete file-level inventory of all native/PyInstaller components. Unknown or incompatible license records and non-Python/native payload provenance remain subject to independent review.
+
+**Disposition:** source corrections and regression coverage are present on this branch. Current-head CI and native package outputs must complete and be inspected before these implementation changes are marked verified.
