@@ -131,7 +131,7 @@ def test_debian_package_uses_usr_bin_and_usr_lib_for_managed_files(build_tree, m
             "Name": "dependency-fixture",
             "Version": "1.2.3",
             "License": "MIT",
-            "LicenseTexts": ["MIT verbatim license fixture text.\\nSecond line."],
+            "LicenseTexts": ["MIT verbatim license fixture text.\nSecond line."],
             "NoticeText": ["Third-party notice fixture."],
         }]),
         encoding="utf-8",
