@@ -399,13 +399,30 @@ def test_arch_recipe_fails_closed_when_a_required_source_is_missing(build_tree):
     assert not (dist / "PKGBUILD").exists()
 
 
+def test_copy_license_documents_prefers_the_current_platform_notice(build_tree, tmp_path):
+    root, dist = build_tree
+    (root / "NOTICE.thirdparty").write_text("stale source snapshot\\n", encoding="utf-8")
+    (dist / "NOTICE.thirdparty").write_text("current platform report\\n", encoding="utf-8")
+
+    package_docs = tmp_path / "package-docs"
+    BUILDER.copy_license_documents(package_docs)
+    assert (package_docs / "NOTICE.thirdparty").read_text(encoding="utf-8") == "current platform report\\n"
+
+    # Copying the legal documents to dist itself must not attempt a same-file copy.
+    BUILDER.copy_license_documents(dist)
+    assert (dist / "NOTICE.thirdparty").read_text(encoding="utf-8") == "current platform report\\n"
+
+
 def test_nsis_installer_includes_the_windows_license_inventory(build_tree):
     _, dist = build_tree
     (dist / "ocbrain.exe").write_bytes(b"fixture-windows-cli")
     (dist / "ocbrain-start.exe").write_bytes(b"fixture-windows-service")
+    (dist / "NOTICE.thirdparty").write_text("current Windows notice\\n", encoding="utf-8")
     BUILDER.build_nsis()
 
     script = (dist / "ocbrain_installer.nsi").read_text(encoding="utf-8")
+    assert 'File "NOTICE.thirdparty"' in script
+    assert 'Delete "$INSTDIR\\\\NOTICE.thirdparty"' in script
     assert 'File "third-party-licenses-windows.json"' in script
     assert 'File "ocbrain-start.exe"' in script
     assert 'ocbrain-start.exe' in script
