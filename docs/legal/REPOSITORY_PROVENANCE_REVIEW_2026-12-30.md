@@ -500,3 +500,12 @@ The root `NOTICE` now states that the project owner claims rights only in protec
 ### 15.15 Android / OCBrain Companion scope reconciliation in the IP policy
 
 The IP/provenance policy now has a dated addendum explicitly superseding its older Android/Termux inventory paragraphs for current OCBrain core-release scope. Android-facing functionality belongs to OCBrain Companion, a separate deliverable with its own implementation, target dependency graph, SBOM/license review, and release lifecycle. The addendum preserves earlier statements as historical evidence and does not claim Companion has been implemented or released.
+
+
+### 15.16 Arch package NOTICE path: pacman NoExtract compatibility
+
+The first native Linux Release Build completed Debian and RPM install/upgrade/removal successfully, and the Arch package itself contained `NOTICE.thirdparty`. Its Arch lifecycle verifier then found that the hosted Arch image's system `pacman.conf` includes `NoExtract = usr/share/doc/*`. Because the generated notice was installed at `/usr/share/doc/ocbrain/NOTICE.thirdparty`, pacman correctly left it unextracted even though the package archive contained it.
+
+The current branch moves the Arch-generated notice to `/usr/share/licenses/ocbrain/NOTICE.thirdparty`, alongside the package's LICENSE, project NOTICE, and machine-readable inventory. The Arch lifecycle verifier now checks that path after install and in-place upgrade and verifies it is absent after removal. This avoids modifying the runner's global pacman policy and keeps the notice in the license directory. Debian/RPM continue to use their documentation directory paths, and Windows/macOS keep their platform-specific staging locations.
+
+The exact failure was observed in Release Build run `53191915902` at head `d40263875290c7fa31f513c6ec60795d934d6d08`: Debian and RPM lifecycle passed; the Arch verifier failed only because the host's documented `NoExtract` rule skipped `/usr/share/doc`. The package archive listing showed the notice present before pacman installation. The relocation and assertions are source-level corrections; a new exact-head native Release Build must still prove the corrected Arch install/upgrade/removal sequence.
