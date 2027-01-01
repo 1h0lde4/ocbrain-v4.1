@@ -53,6 +53,16 @@ def copy_license_documents(destination):
         shutil.copy2(third_party_notice, target_notice)
 
 
+def require_generated_third_party_notice(platform_name):
+    """Require the current platform's generated third-party NOTICE sidecar."""
+    notice = DIST / "NOTICE.thirdparty"
+    if not notice.is_file() or notice.stat().st_size == 0:
+        raise FileNotFoundError(
+            f"Required generated {platform_name} third-party NOTICE is missing or empty: {notice}"
+        )
+    return notice
+
+
 def _normalize_notice_texts(record, index):
     """Return real third-party NOTICE texts, rejecting malformed placeholders."""
     value = record.get("NoticeText")
@@ -424,6 +434,7 @@ def build_deb():
     """Build .deb package for Debian/Ubuntu."""
     print("[build] Building .deb...")
     require_build_environment_license_report("linux")
+    require_generated_third_party_notice("Linux")
     cli_binary = DIST / "ocbrain"
     service_binary = DIST / "ocbrain-start"
     for binary in (cli_binary, service_binary):
@@ -530,11 +541,7 @@ def build_rpm_spec():
     """Generate .spec file for RPM build (Fedora/RHEL/COPR)."""
     print("[build] Generating .spec for RPM...")
     require_build_environment_license_report("linux")
-    third_party_notice = DIST / "NOTICE.thirdparty"
-    if not third_party_notice.is_file() or third_party_notice.stat().st_size == 0:
-        raise FileNotFoundError(
-            f"Required generated Linux third-party NOTICE is missing or empty: {third_party_notice}"
-        )
+    third_party_notice = require_generated_third_party_notice("Linux")
     spec = DIST / "ocbrain.spec"
     today = date.today()
     weekdays = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -632,7 +639,7 @@ def build_pkgbuild():
     license_path = ROOT / "LICENSE"
     notice_path = ROOT / "NOTICE"
     license_report_path = require_build_environment_license_report("linux")
-    third_party_notice_path = DIST / "NOTICE.thirdparty"
+    third_party_notice_path = require_generated_third_party_notice("Linux")
     for source_path in (
         binary_path, service_binary_path, license_path, notice_path,
         license_report_path, third_party_notice_path,
@@ -687,11 +694,7 @@ def build_nsis():
         if not binary.is_file():
             raise FileNotFoundError(f"Required Windows binary is missing: {binary}")
     require_build_environment_license_report("windows")
-    third_party_notice = DIST / "NOTICE.thirdparty"
-    if not third_party_notice.is_file() or third_party_notice.stat().st_size == 0:
-        raise FileNotFoundError(
-            f"Required generated Windows third-party NOTICE is missing or empty: {third_party_notice}"
-        )
+    require_generated_third_party_notice("Windows")
     copy_license_documents(DIST)
     nsi = DIST / "ocbrain_installer.nsi"
     nsi.write_text(f"""!define APP_NAME "OCBrain"
@@ -776,6 +779,7 @@ def build_macos_pkg():
             "pkgbuild is required to build the macOS package; refusing to emit an incomplete staging tree"
         )
     require_build_environment_license_report("macos")
+    require_generated_third_party_notice("macOS")
 
     pkg_dir = DIST / f"ocbrain-macos-{suffix}-root"
     if pkg_dir.exists():
