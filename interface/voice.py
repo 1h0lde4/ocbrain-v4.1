@@ -6,8 +6,24 @@ import threading
 from typing import Callable, Optional
 
 from core.config import config
+from core.model_manifest import resolve_model_asset
 
 _tts_engine = None
+
+
+def _load_pinned_whisper_base(whisper_module):
+    """Load Whisper base only when the installed package matches our asset pin."""
+    asset = resolve_model_asset(
+        "whisper",
+        "base",
+        getattr(whisper_module, "_MODELS", None),
+    )
+    if asset is None:
+        raise RuntimeError(
+            "Installed Whisper package does not expose the manifest-pinned base checkpoint"
+        )
+    model_name, _asset_url, _sha256 = asset
+    return whisper_module.load_model(model_name)
 
 
 def _get_tts():
@@ -60,7 +76,7 @@ def listen_once() -> Optional[str]:
 
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
             sf.write(f.name, audio, sample_rate)
-            model  = whisper.load_model("base")
+            model  = _load_pinned_whisper_base(whisper)
             result = model.transcribe(f.name)
             return result.get("text", "").strip()
 
