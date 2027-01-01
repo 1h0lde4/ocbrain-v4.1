@@ -438,3 +438,16 @@ The optional Whisper and spaCy model paths and mutable Ollama runtime tags remai
 
 
 The added model-manifest regression file contains 12 focused tests and passed 12/12 in an isolated local harness using test doubles for ChromaDB and SentenceTransformer. This verifies the fail-closed resolver and loader call contracts only; it is not the repository's full test suite and does not replace the pending GitHub Actions validation on the current branch head.
+
+
+### 15.8 spaCy model wheel pin and dependency compatibility
+
+The optional spaCy model installer previously tried `python -m spacy download en_core_web_sm`, which delegated resolution to the current compatibility resolver, then used a versioned wheel URL without a checksum as a fallback. The current branch instead installs the exact `en_core_web_sm 3.7.1` wheel from its versioned upstream release URL with pip's SHA-256 URL-fragment verification:
+
+- Wheel URL: `https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl`
+- SHA-256: `86cc141f63942d4b2c5fcee06630fd6f904788d2f0ab005cce45aadb8fb73889`
+- Model compatibility metadata: spaCy `>=3.7.2,<3.8.0`; model card/license label: MIT.
+
+The wheel URL and SHA-256 are recorded in `config/models_manifest.toml`. `setup.sh` no longer runs the mutable `spacy download` command; it installs the versioned wheel with the recorded hash and recognizes only the expected installed model version. `pyproject.toml`, `requirements.txt`, and the setup script's direct spaCy installation now consistently require `spacy>=3.7.2,<3.8.0`, matching the model package's declared compatibility range. `tests/test_spacy_model_pin.py` verifies the manifest URL/hash, setup command, and dependency declarations.
+
+The SHA-256 is corroborated by the upstream model-release checksum listing and independent lock-file records; GitHub's release asset API did not return its own digest field during this review. The setup-time pip hash check is the enforcement point for the bytes actually downloaded. This source/test correction has not yet been confirmed by the current-head GitHub CI run; no claim is made that the model was successfully downloaded or installed in a real deployment during this review.
