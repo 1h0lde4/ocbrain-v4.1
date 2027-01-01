@@ -29,20 +29,22 @@ def _get_pinned_model_name(module_name: str) -> tuple[str, str] | None:
         "default": "minilm_l6_v2",
     }
     key = module_to_key.get(module_name, "minilm_l6_v2")
-    return resolve_model_reference("embeddings", key)
+    return key, resolve_model_reference("embeddings", key)
 
 
 def get_embedding_function(module_name: str):
     """Return a pinned SentenceTransformer or deterministic ChromaDB fallback."""
     from chromadb.utils import embedding_functions as ef
 
-    reference = _get_pinned_model_name(module_name)
+    model_key, reference = _get_pinned_model_name(module_name)
+    fallback_dimensions = 768 if model_key == "mpnet_base_v2" else 384
     if reference is None:
         LOGGER.warning(
-            "No immutable embedding model reference for module %s; using hash embeddings",
+            "No immutable embedding model reference for module %s; using %s-dimensional hash embeddings",
             module_name,
+            fallback_dimensions,
         )
-        return HashEmbeddingFunction()
+        return HashEmbeddingFunction(dimensions=fallback_dimensions)
 
     model_name, revision = reference
     cache_key = f"{model_name}@{revision}"
@@ -61,7 +63,7 @@ def get_embedding_function(module_name: str):
                 revision,
                 exc,
             )
-            _cache[cache_key] = HashEmbeddingFunction()
+            _cache[cache_key] = HashEmbeddingFunction(dimensions=fallback_dimensions)
     return _cache[cache_key]
 
 
