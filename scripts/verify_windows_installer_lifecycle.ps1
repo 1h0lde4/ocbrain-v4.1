@@ -118,6 +118,10 @@ try {
         $path = Join-Path $installDir $name
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Higher-version update removed $path" }
     }
+    if ((Get-FileHash -LiteralPath $sourceNotice -Algorithm SHA256).Hash -ne
+        (Get-FileHash -LiteralPath $installedNotice -Algorithm SHA256).Hash) {
+        throw 'In-place upgrade changed or replaced the generated third-party NOTICE'
+    }
     if ((Get-Content -LiteralPath $marker -Raw) -ne 'preserve this user state') { throw 'Installer modified persistent user data' }
 
     $uninstaller = Join-Path $installDir 'uninstall.exe'
