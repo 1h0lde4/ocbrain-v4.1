@@ -95,8 +95,28 @@ def test_binary_builder_emits_separate_cli_and_service_executables(build_tree, m
     assert len(commands) == 2
     assert commands[0][-1].replace("\\", "/").endswith("interface/cli.py")
     assert commands[1][-1].endswith("main.py")
-    assert "--collect-submodules" not in commands[0]
-    assert "--collect-submodules" in commands[1]
+    for command in commands:
+        paths_index = command.index("--paths")
+        assert Path(command[paths_index + 1]) == root
+        collect_indexes = [
+            index for index, value in enumerate(command)
+            if value == "--collect-submodules"
+        ]
+        assert len(collect_indexes) >= 1
+        collected = {
+            command[index + 1] for index in collect_indexes
+        }
+        assert "core" in collected
+    assert "modules" not in {
+        commands[0][index + 1]
+        for index, value in enumerate(commands[0])
+        if value == "--collect-submodules"
+    }
+    assert "modules" in {
+        commands[1][index + 1]
+        for index, value in enumerate(commands[1])
+        if value == "--collect-submodules"
+    }
 
 
 def test_debian_package_uses_usr_bin_and_usr_lib_for_managed_files(build_tree, monkeypatch):
