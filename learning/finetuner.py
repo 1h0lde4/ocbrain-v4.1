@@ -4,9 +4,28 @@ Runs only when enough training pairs exist and training is enabled.
 """
 from datetime import datetime
 from pathlib import Path
+import tomllib
 from core.config import config
 from core.module_paths import module_child
-from core.runtime.paths import MODULES_DIR
+from core.runtime.paths import MODULES_DIR, PROJECT_ROOT
+
+
+def _load_finetuning_model_id() -> str:
+    """Load the pinned fine-tuning model ID from the model manifest."""
+    manifest_path = PROJECT_ROOT / "config" / "models_manifest.toml"
+    if not manifest_path.is_file():
+        # Fallback to a known-good Unsloth repo if manifest is missing
+        print("[finetuner] WARNING: Model manifest not found, using default Unsloth Mistral 7B")
+        return "unsloth/mistral-7b-bnb-4bit"
+    try:
+        with manifest_path.open("rb") as f:
+            manifest = tomllib.load(f)
+        repo_id = manifest.get("finetuning", {}).get("mistral_7b_bnb_4bit", {}).get("repo_id")
+        if repo_id and isinstance(repo_id, str):
+            return repo_id
+    except Exception as exc:
+        print(f"[finetuner] WARNING: Failed to load model manifest: {exc}")
+    return "unsloth/mistral-7b-bnb-4bit"
 
 
 def train(module_name: str, data_path: Path) -> Path | None:
@@ -21,8 +40,9 @@ def train(module_name: str, data_path: Path) -> Path | None:
     pending = module_child(MODULES_DIR, module_name) / "weights" / "pending"
     pending.mkdir(parents=True, exist_ok=True)
 
-    state      = config.get_module_state(module_name)
-    base_model = state.get("base_model", "mistral:7b")
+    # Use pinned fine-tuning model from manifest (Unsloth HF repo ID)
+    # The base_model in module state (Ollama tag) is not used for fine-tuning.
+    base_model = _load_finetuning_model_id()
 
     try:
         from unsloth import FastLanguageModel

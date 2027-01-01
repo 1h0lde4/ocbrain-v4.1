@@ -23,8 +23,15 @@ GITHUB_REPO   = "1h0lde4/ocbrain-v4.1"
 VERSION_FILE  = RESOURCE_ROOT / "version.txt"
 ROLLBACK_FILE = PROJECT_ROOT / ".rollback_commit"
 FROZEN_UPDATE_MESSAGE = (
-    "In-app updates are not available for packaged OCBrain executables. Download the "
-    f"latest release from https://github.com/{GITHUB_REPO}/releases and reinstall."
+    "In-app updates are not available for wheel or frozen OCBrain installations. "
+    f"Download the latest release from https://github.com/{GITHUB_REPO}/releases "
+    "and reinstall using your platform package manager or installer."
+)
+
+NON_GIT_UPDATE_MESSAGE = (
+    "In-app updates are not available for wheel installations. "
+    f"Download the latest release from https://github.com/{GITHUB_REPO}/releases "
+    "and reinstall using your platform package manager or installer."
 )
 
 
@@ -62,8 +69,16 @@ def is_git_repo() -> bool:
 
 
 def self_update_supported() -> bool:
-    """Whether this installation can apply an in-app update/restart."""
-    return not IS_FROZEN
+    """Whether this installation can apply an in-app update/restart.
+
+    Source checkouts (git clones) support full in-app updates via git pull.
+    Wheel/frozen installations do not support self-update through pip install
+    of a git URL — that path requires git, network access, a writable Python
+    environment, and does not provide a reliable rollback. Those installations
+    should use native platform package managers or download the new installer
+    from GitHub Releases.
+    """
+    return IS_SOURCE_CHECKOUT
 
 
 def _version_gt(a: str, b: str) -> bool:
@@ -193,12 +208,19 @@ def _unsupported_install() -> InstallResult:
     return InstallResult(False, FROZEN_UPDATE_MESSAGE)
 
 
+def _unsupported_non_git() -> InstallResult:
+    return InstallResult(False, NON_GIT_UPDATE_MESSAGE)
+
+
 def install(version: str) -> InstallResult:
     if IS_FROZEN:
         return _unsupported_install()
-    if not is_git_repo():
-        return _install_via_pip(version)
-    return _install_via_git(version)
+    if IS_SOURCE_CHECKOUT:
+        return _install_via_git(version)
+    # Non-git wheel installations: in-app update via pip+git URL is not
+    # supported. It requires git, network, writable Python env, and lacks
+    # a reliable rollback. Use native platform upgrade instead.
+    return _unsupported_non_git()
 
 
 def _install_via_git(version: str) -> InstallResult:
@@ -244,6 +266,7 @@ def _install_via_git(version: str) -> InstallResult:
 
 
 def _install_via_pip(version: str) -> InstallResult:
+    # Retained for tests that explicitly monkeypatch is_git_repo.
     if IS_FROZEN:
         return _unsupported_install()
     if version and version != "latest":

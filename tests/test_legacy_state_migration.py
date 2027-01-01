@@ -1,4 +1,6 @@
+import errno
 import json
+import os
 import sqlite3
 from pathlib import Path
 
@@ -50,6 +52,10 @@ def test_legacy_site_packages_state_migrates_before_new_runtime_uses_it(tmp_path
     legacy_config.parent.mkdir(parents=True)
     legacy_config.write_text("[global]\nollama_host = 'http://old-host:11434'\n", encoding="utf-8")
 
+    (legacy / "modules").mkdir(parents=True)
+    (legacy / "modules" / "base.py").write_text(
+        "class BaseModule:\n    pass\n", encoding="utf-8"
+    )
     module_root = legacy / "modules" / "coding"
     module_root.mkdir(parents=True)
     (module_root / "module.py").write_text("CUSTOM_MODULE = True\n", encoding="utf-8")
@@ -192,6 +198,9 @@ def test_legacy_migration_fails_closed_on_symlinks_and_does_not_write_receipt(tm
     outside.mkdir()
     (outside / "module.py").write_text("OUTSIDE = True\n", encoding="utf-8")
     (legacy / "modules").mkdir(parents=True)
+    (legacy / "modules" / "base.py").write_text(
+        "class BaseModule:\n    pass\n", encoding="utf-8"
+    )
     (legacy / "modules" / "coding").symlink_to(outside, target_is_directory=True)
 
     with pytest.raises(LegacyStateMigrationError, match="symlink"):
@@ -201,6 +210,145 @@ def test_legacy_migration_fails_closed_on_symlinks_and_does_not_write_receipt(tm
     assert not receipt.exists()
     assert (legacy / "modules" / "coding").is_symlink()
     assert (outside / "module.py").read_text(encoding="utf-8") == "OUTSIDE = True\n"
+
+
+def test_legacy_migration_falls_back_to_exclusive_copy_without_hard_links(tmp_path, monkeypatch):
+    legacy = tmp_path / "site-packages"
+    runtime = tmp_path / "user-data"
+    new_working_directory = tmp_path / "new-working-directory"
+    new_working_directory.mkdir()
+    monkeypatch.chdir(new_working_directory)
+
+    source = legacy / "config" / "settings.toml"
+    source.parent.mkdir(parents=True)
+    source.write_text("legacy-config = true\n", encoding="utf-8")
+    destination = runtime / "config" / "settings.toml"
+    destination.parent.mkdir(parents=True)
+    destination.write_text("active-config = true\n", encoding="utf-8")
+
+    def refuse_hard_links(src, dst):
+        raise OSError(errno.EOPNOTSUPP, "hard links are not supported", str(dst))
+
+    monkeypatch.setattr(os, "link", refuse_hard_links)
+
+    manifest = _migrate(legacy, runtime)
+
+    assert manifest["status"] == "complete_with_conflicts"
+    assert manifest["conflict_count"] == 1
+    # Existing active state is never replaced, even through the copy fallback.
+    assert destination.read_text(encoding="utf-8") == "active-config = true\n"
+    backup = (
+        runtime / ".data" / "legacy-migration-conflicts"
+        / "site-packages-config" / "settings.toml"
+    )
+    assert backup.read_text(encoding="utf-8") == "legacy-config = true\n"
+
+    second_source = legacy / "data" / "brain_state.json"
+    second_source.parent.mkdir(parents=True)
+    second_source.write_text('{"total_queries_handled":7}\n', encoding="utf-8")
+    second_runtime = tmp_path / "second-user-data"
+    second_manifest = _migrate(legacy, second_runtime)
+    assert second_manifest["status"] == "complete"
+    migrated = second_runtime / "data" / "brain_state.json"
+    assert migrated.read_text(encoding="utf-8") == '{"total_queries_handled":7}\n'
+    assert source.is_file()
+
+
+def test_shared_site_packages_ignores_unrelated_entries_and_symlinks(tmp_path, monkeypatch):
+    legacy = tmp_path / "site-packages"
+    runtime = tmp_path / "user-data"
+    new_working_directory = tmp_path / "new-working-directory"
+    new_working_directory.mkdir()
+    monkeypatch.chdir(new_working_directory)
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("unrelated secret\n", encoding="utf-8")
+
+    # Another distribution's files use the same generic top-level names.
+    (legacy / "config").mkdir(parents=True)
+    (legacy / "config" / "other-package.toml").write_text(
+        "unrelated = true\n", encoding="utf-8"
+    )
+    (legacy / "config" / "other-link.toml").symlink_to(outside / "secret.txt")
+    (legacy / "config" / "other-dir").mkdir()
+    (legacy / "config" / "other-dir" / "nested.txt").write_text(
+        "unrelated\n", encoding="utf-8"
+    )
+
+    (legacy / "data").mkdir(parents=True)
+    (legacy / "data" / "other-package").mkdir()
+    (legacy / "data" / "other-package" / "fixture.json").write_text(
+        '{"unrelated": true}\n', encoding="utf-8"
+    )
+    (legacy / "data" / "unrelated-link").symlink_to(outside / "secret.txt")
+    (legacy / "data" / "unrelated-fifo-like-file").mkdir()
+    (legacy / "data" / "memory").mkdir()
+    (legacy / "data" / "memory" / "unrelated.json").write_text(
+        '{"unrelated": true}\n', encoding="utf-8"
+    )
+
+    (legacy / ".data").mkdir()
+    (legacy / ".data" / "unrelated").mkdir()
+    (legacy / ".data" / "unrelated" / "notes.txt").write_text(
+        "unrelated\n", encoding="utf-8"
+    )
+    (legacy / ".data" / "unrelated-link").symlink_to(outside, target_is_directory=True)
+    (legacy / "config" / "settings.toml").write_text(
+        "ocbrain-config = true\n", encoding="utf-8"
+    )
+
+    (legacy / "modules").mkdir()
+    (legacy / "modules" / "other_package").mkdir()
+    (legacy / "modules" / "other_package" / "module.py").write_text(
+        "VALUE = 'not OCBrain'\n", encoding="utf-8"
+    )
+    (legacy / "modules" / "unrelated-link").symlink_to(
+        outside, target_is_directory=True
+    )
+
+    manifest = _migrate(legacy, runtime)
+
+    assert manifest["status"] == "complete"
+    assert (runtime / "config" / "settings.toml").read_text(encoding="utf-8") == (
+        "ocbrain-config = true\n"
+    )
+    assert not (runtime / "config" / "other-package.toml").exists()
+    assert not (runtime / "config" / "other-link.toml").exists()
+    assert not (runtime / "config" / "other-dir").exists()
+    assert not (runtime / "data" / "other-package").exists()
+    assert not (runtime / "data" / "unrelated-link").exists()
+    assert not (runtime / "data" / "unrelated-fifo-like-file").exists()
+    assert not (runtime / "data" / "memory" / "unrelated.json").exists()
+    assert not (runtime / ".data" / "unrelated").exists()
+    assert not (runtime / "modules" / "other_package").exists()
+    assert not (runtime / "modules" / "unrelated-link").exists()
+    # The shared site-packages tree itself is never modified.
+    assert (legacy / "config" / "other-package.toml").is_file()
+    assert (legacy / "modules" / "other_package" / "module.py").is_file()
+
+
+def test_unowned_module_tree_is_not_imported_even_if_it_looks_module_like(tmp_path, monkeypatch):
+    legacy = tmp_path / "site-packages"
+    runtime = tmp_path / "user-data"
+    new_working_directory = tmp_path / "new-working-directory"
+    new_working_directory.mkdir()
+    monkeypatch.chdir(new_working_directory)
+
+    module_root = legacy / "modules" / "other_package"
+    module_root.mkdir(parents=True)
+    (module_root / "module.py").write_text("class Module:\n    pass\n", encoding="utf-8")
+
+    manifest = _migrate(legacy, runtime)
+
+    assert manifest["status"] == "complete"
+    assert not (runtime / "modules" / "other_package").exists()
+    skipped = next(
+        item for item in manifest["mappings"]
+        if item["source"].endswith("modules")
+    )
+    assert skipped["copied"] == 0
+    assert skipped["skipped_unowned"] is True
 
 
 def test_disabled_legacy_migration_does_not_touch_source_or_target(tmp_path):

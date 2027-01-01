@@ -1,4 +1,4 @@
-<img width="1536" height="1024" alt="OCBrain" src="https://github.com/user-attachments/assets/2830440e-a250-45ee-95f6-095530b7ddd1" />
+<img width="1536" height="1024" alt="OCBrain" src="assets/ocbrain-banner.png" />
 
 # OCBrain
 

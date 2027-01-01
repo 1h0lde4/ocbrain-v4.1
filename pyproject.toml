@@ -67,6 +67,7 @@ training = [
     "datasets>=2.17.0",
     "peft>=0.10.0",
     "bitsandbytes>=0.41.0",
+    "unsloth>=2024.12",
 ]
 voice = [
     "openai-whisper>=20231117",

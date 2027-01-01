@@ -1,0 +1,71 @@
+# Model Manifest — Immutable model references for reproducible deployments
+# This file pins exact model revisions, digests, and licenses for all models
+# used by OCBrain. Update only with full provenance review.
+
+[metadata]
+version = "1"
+generated_at = "2027-01-01T00:00:00Z"
+description = "Pinned model references for OCBrain v1.0.0"
+
+# Sentence Transformers embedding models
+[embeddings.minilm_l6_v2]
+repo_id = "sentence-transformers/all-MiniLM-L6-v2"
+revision = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"  # main branch HEAD as of 2026-06-01
+license = "Apache-2.0"
+license_url = "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/blob/main/LICENSE"
+modules = ["coding", "web_search", "system_ctrl", "default"]
+description = "General-purpose sentence embedding model (384-dim)"
+
+[embeddings.mpnet_base_v2]
+repo_id = "sentence-transformers/all-mpnet-base-v2"
+revision = "e8c3b32edf5434bc2275fc9bab85f82640a19130"  # main branch HEAD as of 2025-08-19
+license = "Apache-2.0"
+license_url = "https://huggingface.co/sentence-transformers/all-mpnet-base-v2/blob/main/LICENSE"
+modules = ["knowledge"]
+description = "Higher-quality sentence embedding model (768-dim)"
+
+# Fine-tuning base models (Unsloth-optimized)
+[finetuning.mistral_7b_bnb_4bit]
+repo_id = "unsloth/mistral-7b-bnb-4bit"
+revision = "main"  # Unsloth maintains this repo; pin to specific commit in production
+license = "Apache-2.0"
+license_url = "https://huggingface.co/unsloth/mistral-7b-bnb-4bit/blob/main/LICENSE"
+base_model = "mistralai/Mistral-7B-v0.1"
+quantization = "bnb-4bit"
+description = "Mistral 7B with 4-bit quantization for QLoRA fine-tuning via Unsloth"
+
+[finetuning.mistral_7b_v0_1]
+repo_id = "mistralai/Mistral-7B-v0.1"
+revision = "26bca36bde8333b5d7f72e9ed20ffda6d063f3f4"  # v0.1 release tag
+license = "Apache-2.0"
+license_url = "https://huggingface.co/mistralai/Mistral-7B-v0.1/blob/main/LICENSE"
+description = "Original Mistral 7B v0.1 base model (full precision)"
+
+# Runtime models (Ollama) — these use tags, not immutable digests
+# Documented here for reference; actual resolution happens at runtime via Ollama
+[runtime.mistral_7b]
+ollama_tag = "mistral:7b"
+description = "Mistral 7B via Ollama (bootstrap_model for all modules)"
+note = "Ollama tag resolves to a specific model file at pull time; not immutable"
+
+[runtime.llama3]
+ollama_tag = "llama3"
+description = "Meta Llama 3 via Ollama (fallback provider)"
+note = "Llama 3 Community License applies; not Apache-2.0"
+
+# spaCy language model
+[spacy.en_core_web_sm]
+version = "3.7.1"
+license = "MIT"
+license_url = "https://github.com/explosion/spacy-models/releases/tag/en_core_web_sm-3.7.1"
+description = "English small pipeline for spaCy"
+note = "Downloaded via spacy download or fallback wheel URL"
+
+# Whisper speech recognition
+[whisper.base]
+repo_id = "openai/whisper"
+revision = "main"  # OpenAI Whisper repo
+license = "MIT"
+license_url = "https://github.com/openai/whisper/blob/main/LICENSE"
+description = "Whisper base checkpoint for speech recognition"
+note = "Loaded via whisper.load_model('base') at runtime"

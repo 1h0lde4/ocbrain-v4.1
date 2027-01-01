@@ -31,10 +31,28 @@ they are owned by the OCBrain project rights-holder. Consult the relevant
 upstream notices and license texts.
 
 AI-assisted development
-AI tools and providers were used as development assistance. This disclosure
-does not assert that every AI-assisted or AI-generated portion is independently
-copyrightable or that provider/third-party rights are displaced. Applicable
-provider terms and the provenance of particular materials remain relevant.
+AI tools and providers were used as development assistance throughout this
+project. This includes but is not limited to: code generation, refactoring,
+documentation writing, test creation, architectural discussion, and debugging
+assistance via large language models (including but not limited to models
+from Anthropic, OpenAI, and others accessed via API or local inference).
+
+This disclosure does not assert that every AI-assisted or AI-generated portion
+is independently copyrightable or that provider/third-party rights are
+displaced. Applicable provider terms and the provenance of particular
+materials remain relevant. The project owner retains copyright in the
+resulting work as a compilation and in original human-authored contributions.
+
+Source-code similarity and provenance
+No automated source-code similarity audit has been performed against public
+corpora to identify potential matches with existing open-source or proprietary
+codebases. The owner declares that OCBrain was independently implemented from
+scratch based on original architectural designs documented in the project's
+architecture/ and docs/ directories. The project's Git history (available at
+https://github.com/1h0lde4/ocbrain-v4.1) records all contributions.
+
+The project banner image (assets/ocbrain-banner.png) was generated using AI
+image generation tools and is included under the project's copyright.
 
 Trademarks
 The names OCBrain and OverClocked Brain, project logos, and other brand

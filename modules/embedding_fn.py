@@ -10,31 +10,76 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import tomllib
+from pathlib import Path
+
+from core.runtime.paths import PROJECT_ROOT
 
 _cache: dict[str, object] = {}
 
-_MODEL_MAP = {
-    "coding": "sentence-transformers/all-MiniLM-L6-v2",
-    "web_search": "sentence-transformers/all-MiniLM-L6-v2",
-    "knowledge": "sentence-transformers/all-mpnet-base-v2",
-    "system_ctrl": "sentence-transformers/all-MiniLM-L6-v2",
-    "default": "sentence-transformers/all-MiniLM-L6-v2",
-}
+# Model map with pinned revisions from config/models_manifest.toml
+# Falls back to unpinned names if manifest is unavailable
+def _load_model_manifest() -> dict:
+    manifest_path = PROJECT_ROOT / "config" / "models_manifest.toml"
+    if not manifest_path.is_file():
+        return {}
+    try:
+        with manifest_path.open("rb") as f:
+            return tomllib.load(f)
+    except Exception:
+        return {}
+
+
+def _get_pinned_model_name(module_name: str) -> tuple[str, str | None]:
+    """Return (model_name, revision) for a module, loading from manifest if available."""
+    manifest = _load_model_manifest()
+    embeddings = manifest.get("embeddings", {})
+    
+    # Map module to embedding model key
+    module_to_key = {
+        "coding": "minilm_l6_v2",
+        "web_search": "minilm_l6_v2",
+        "knowledge": "mpnet_base_v2",
+        "system_ctrl": "minilm_l6_v2",
+        "default": "minilm_l6_v2",
+    }
+    key = module_to_key.get(module_name, "minilm_l6_v2")
+    
+    model_info = embeddings.get(key, {})
+    repo_id = model_info.get("repo_id")
+    revision = model_info.get("revision")
+    
+    if repo_id and isinstance(repo_id, str):
+        return repo_id, revision
+    
+    # Fallback to original names
+    fallback_map = {
+        "minilm_l6_v2": "sentence-transformers/all-MiniLM-L6-v2",
+        "mpnet_base_v2": "sentence-transformers/all-mpnet-base-v2",
+    }
+    return fallback_map.get(key, "sentence-transformers/all-MiniLM-L6-v2"), None
 
 
 def get_embedding_function(module_name: str):
     """Return a ChromaDB-compatible embedding function for a module."""
     from chromadb.utils import embedding_functions as ef
 
-    model_name = _MODEL_MAP.get(module_name, _MODEL_MAP["default"])
-    if model_name not in _cache:
+    model_name, revision = _get_pinned_model_name(module_name)
+    cache_key = f"{model_name}@{revision}" if revision else model_name
+    
+    if cache_key not in _cache:
         try:
-            _cache[model_name] = ef.SentenceTransformerEmbeddingFunction(
-                model_name=model_name
-            )
-        except (ImportError, ValueError):
-            _cache[model_name] = HashEmbeddingFunction()
-    return _cache[model_name]
+            kwargs = {"model_name": model_name}
+            if revision:
+                kwargs["revision"] = revision
+            _cache[cache_key] = ef.SentenceTransformerEmbeddingFunction(**kwargs)
+        except (ImportError, ValueError, TypeError):
+            # If revision not supported or other error, try without revision
+            try:
+                _cache[cache_key] = ef.SentenceTransformerEmbeddingFunction(model_name=model_name)
+            except (ImportError, ValueError):
+                _cache[cache_key] = HashEmbeddingFunction()
+    return _cache[cache_key]
 
 
 class HashEmbeddingFunction:

@@ -44,6 +44,55 @@ _CWD_STATE_MARKERS = (
     "shadow/collector.jsonl",
 )
 
+# A wheel installed beside unrelated distributions shares one site-packages
+# root. Only entries OCBrain's historical in-package layout actually owned may
+# be imported; generic names such as config/data/modules/.data are otherwise
+# indistinguishable from another package's files.
+_LEGACY_CONFIG_FILES = frozenset({
+    "models.toml",
+    "settings.toml",
+    "settings.yaml",
+    "sources.toml",
+    "user_prefs.yaml",
+})
+_LEGACY_DATA_ENTRIES = frozenset({
+    "brain_state.json",
+    "context.sqlite",
+    "raw",
+    "chunks",
+    "evals",
+    "gaps",
+    "exports",
+})
+_LEGACY_MEMORY_ENTRIES = frozenset({
+    "vault.json",
+    "cognitive",
+    "unified.db",
+    "archive.db",
+    "graph.db",
+})
+_LEGACY_HIDDEN_STATE_ENTRIES = frozenset({
+    "events",
+    "memory",
+    "learning",
+    "shadow",
+    "runtime_state.sqlite",
+})
+_LEGACY_TOP_LEVEL_MODULE_FILES = frozenset({
+    "__init__.py",
+    "base.py",
+    "embedding_fn.py",
+})
+_LEGACY_BUILTIN_MODULE_DIRS = frozenset({
+    "_template",
+    "coding",
+    "empty_test",
+    "knowledge",
+    "mock",
+    "system_ctrl",
+    "web_search",
+})
+
 
 class LegacyStateMigrationError(RuntimeError):
     """The legacy state tree cannot be copied without risking user data."""
@@ -95,10 +144,87 @@ def _has_cwd_state_marker(path: Path) -> bool:
     return False
 
 
+def _root_entry_allowed(name: str, allowed: Iterable[str]) -> bool:
+    if name in allowed:
+        return True
+    for suffix in _SIDECAR_SUFFIXES:
+        if not name.endswith(suffix):
+            continue
+        primary = name[:-len(suffix)]
+        if primary in allowed and primary.lower().endswith((".db", ".sqlite", ".sqlite3")):
+            return True
+    return False
+
+
+def _looks_like_ocbrain_modules_root(path: Path) -> bool:
+    """Return whether ``path`` contains OCBrain's historical modules package."""
+    if path.is_symlink() or not path.is_dir():
+        return False
+    candidates: list[Path] = [path / "base.py"]
+    try:
+        candidates.extend(
+            child / "module.py"
+            for child in path.iterdir()
+            if not child.is_symlink() and child.is_dir()
+        )
+    except OSError:
+        return False
+    for candidate in candidates:
+        if candidate.is_symlink() or not candidate.is_file():
+            continue
+        try:
+            text = candidate.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if "BaseModule" in text:
+            return True
+    return False
+
+
+def _looks_like_ocbrain_memory_root(path: Path) -> bool:
+    if path.is_symlink() or not path.is_dir():
+        return False
+    if _has_vault_marker(path):
+        return True
+    for name in ("unified.db", "archive.db", "graph.db"):
+        candidate = path / name
+        if candidate.is_file() and not candidate.is_symlink() and _is_sqlite(candidate):
+            return True
+    return False
+
+
+def _legacy_module_root_entries(path: Path) -> frozenset[str]:
+    entries = set(_LEGACY_TOP_LEVEL_MODULE_FILES) | set(_LEGACY_BUILTIN_MODULE_DIRS)
+    try:
+        children = list(path.iterdir())
+    except OSError:
+        return frozenset(entries)
+    for child in children:
+        if child.is_symlink() or not child.is_dir():
+            continue
+        if (child / "module.py").is_file() and not (child / "module.py").is_symlink():
+            entries.add(child.name)
+    return frozenset(entries)
+
+
+def _skipped_result(source: Path, destination: Path, reason: str) -> dict:
+    return {
+        "source": str(source),
+        "destination": str(destination),
+        "copied": 0,
+        "identical": 0,
+        "conflicts": [],
+        "skipped_sidecars": 0,
+        "skipped_unowned": True,
+        "skip_reason": reason,
+    }
+
+
 def _collect_files(
     source_root: Path,
     *,
     exclude_root_dirs: Iterable[str] = (),
+    include_root_entries: Iterable[str] | None = None,
 ) -> list[Path]:
     """Preflight the complete source tree before copying any of its files."""
     if source_root.is_symlink():
@@ -117,14 +243,25 @@ def _collect_files(
         )
 
     excluded_root = set(exclude_root_dirs)
+    included_root = (
+        set(include_root_entries) if include_root_entries is not None else None
+    )
     files: list[Path] = []
     for current, directory_names, file_names in os.walk(
         source_root, topdown=True, followlinks=False
     ):
         current_path = Path(current)
         relative_directory = current_path.relative_to(source_root)
+        at_root = not relative_directory.parts
         for name in list(directory_names):
             child = current_path / name
+            if at_root:
+                if name in excluded_root:
+                    directory_names.remove(name)
+                    continue
+                if included_root is not None and not _root_entry_allowed(name, included_root):
+                    directory_names.remove(name)
+                    continue
             if child.is_symlink():
                 raise LegacyStateMigrationError(
                     f"refusing to follow legacy directory symlink: {child}"
@@ -132,13 +269,13 @@ def _collect_files(
             if name in _IGNORED_DIRS:
                 directory_names.remove(name)
                 continue
-            if not relative_directory.parts and name in excluded_root:
-                directory_names.remove(name)
-                continue
 
         for name in sorted(file_names):
-            if not relative_directory.parts and name in excluded_root:
-                continue
+            if at_root:
+                if name in excluded_root:
+                    continue
+                if included_root is not None and not _root_entry_allowed(name, included_root):
+                    continue
             candidate = current_path / name
             if candidate.is_symlink():
                 raise LegacyStateMigrationError(
@@ -221,17 +358,58 @@ def _ensure_safe_parent(root: Path, relative: Path) -> Path:
     return parent
 
 
+def _copy_exclusively(staged: Path, destination: Path) -> bool:
+    """Publish by exclusive creation for filesystems without hard-link support.
+
+    ``O_CREAT | O_EXCL`` (Python's ``"xb"`` mode) preserves the same
+    no-overwrite contract as ``os.link``: a concurrent creator is observed as
+    FileExistsError instead of replacing its file. The copy is flushed and
+    fsynced before reporting success, and an interrupted copy removes its own
+    partial destination so a later run can retry cleanly.
+    """
+    try:
+        stream = destination.open("xb")
+    except FileExistsError:
+        return False
+    try:
+        with stream:
+            with staged.open("rb") as source:
+                shutil.copyfileobj(source, stream, length=1024 * 1024)
+            stream.flush()
+            os.fsync(stream.fileno())
+        shutil.copystat(staged, destination)
+    except BaseException:
+        try:
+            destination.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return True
+
+
 def _publish_without_overwrite(staged: Path, destination: Path) -> bool:
-    """Atomically create destination; return False if another file won the race."""
+    """Atomically create destination; return False if another file won the race.
+
+    Hard links are preferred because they are atomic on POSIX and NTFS. Some
+    supported data volumes (for example FAT32/exFAT or network filesystems)
+    reject hard links; fall back to an exclusive-create copy there instead of
+    making the entire application fail at import time.
+    """
     try:
         os.link(staged, destination)
         return True
     except FileExistsError:
         return False
-    except OSError as exc:
-        raise LegacyStateMigrationError(
-            f"filesystem cannot safely publish migrated file {destination}: {exc}"
-        ) from exc
+    except OSError as link_error:
+        try:
+            return _copy_exclusively(staged, destination)
+        except FileExistsError:
+            return False
+        except OSError as copy_error:
+            raise LegacyStateMigrationError(
+                f"filesystem cannot safely publish migrated file {destination}: "
+                f"hard link failed ({link_error}); exclusive copy failed ({copy_error})"
+            ) from copy_error
 
 
 def _copy_tree(
@@ -241,6 +419,7 @@ def _copy_tree(
     label: str,
     *,
     exclude_root_dirs: Iterable[str] = (),
+    include_root_entries: Iterable[str] | None = None,
 ) -> dict:
     if source_root.is_symlink():
         raise LegacyStateMigrationError(
@@ -256,7 +435,9 @@ def _copy_tree(
             "skipped_sidecars": 0,
         }
     files = _collect_files(
-        source_root, exclude_root_dirs=exclude_root_dirs
+        source_root,
+        exclude_root_dirs=exclude_root_dirs,
+        include_root_entries=include_root_entries,
     )
     source_root = source_root.resolve(strict=True)
     destination_root.mkdir(parents=True, exist_ok=True)
@@ -535,24 +716,54 @@ def _perform_migration(
     working_directory: Path | None,
     manifest_path: Path,
 ) -> dict:
-    mappings: list[tuple[str, Path, Path, tuple[str, ...]]] = []
+    mappings: list[dict] = []
     if legacy_root is not None:
         mappings.extend([
-            ("site-packages-hidden-state", legacy_root / ".data", state_dir, ()),
-            (
-                "site-packages-data-memory",
-                legacy_root / "data" / "memory",
-                memory_dir,
-                (),
-            ),
-            (
-                "site-packages-data",
-                legacy_root / "data",
-                data_dir,
-                ("memory", "api_token", "api_token.revoked"),
-            ),
-            ("site-packages-config", legacy_root / "config", config_dir, ()),
-            ("site-packages-modules", legacy_root / "modules", modules_dir, ()),
+            {
+                "label": "site-packages-hidden-state",
+                "source": legacy_root / ".data",
+                "destination": state_dir,
+                "excludes": (),
+                "include_root_entries": _LEGACY_HIDDEN_STATE_ENTRIES,
+                "ownership": "state",
+                "package_root": True,
+            },
+            {
+                "label": "site-packages-data-memory",
+                "source": legacy_root / "data" / "memory",
+                "destination": memory_dir,
+                "excludes": (),
+                "include_root_entries": _LEGACY_MEMORY_ENTRIES,
+                "ownership": "memory",
+                "package_root": True,
+            },
+            {
+                "label": "site-packages-data",
+                "source": legacy_root / "data",
+                "destination": data_dir,
+                "excludes": ("memory", "api_token", "api_token.revoked"),
+                "include_root_entries": _LEGACY_DATA_ENTRIES,
+                "ownership": None,
+                "package_root": True,
+            },
+            {
+                "label": "site-packages-config",
+                "source": legacy_root / "config",
+                "destination": config_dir,
+                "excludes": (),
+                "include_root_entries": _LEGACY_CONFIG_FILES,
+                "ownership": None,
+                "package_root": True,
+            },
+            {
+                "label": "site-packages-modules",
+                "source": legacy_root / "modules",
+                "destination": modules_dir,
+                "excludes": (),
+                "include_root_entries": None,
+                "ownership": "modules",
+                "package_root": True,
+            },
         ])
 
     cwd = Path.cwd() if working_directory is None else Path(working_directory)
@@ -576,7 +787,16 @@ def _perform_migration(
         and _has_cwd_state_marker(cwd_hidden_state)
     ):
         mappings.insert(
-            1, ("working-directory-hidden-state", cwd_hidden_state, state_dir, ())
+            1,
+            {
+                "label": "working-directory-hidden-state",
+                "source": cwd_hidden_state,
+                "destination": state_dir,
+                "excludes": (),
+                "include_root_entries": None,
+                "ownership": None,
+                "package_root": False,
+            },
         )
     cwd_data_memory = cwd / "data" / "memory"
     if (
@@ -584,16 +804,69 @@ def _perform_migration(
         and _has_vault_marker(cwd_data_memory)
     ):
         mappings.insert(
-            3, ("working-directory-data-memory", cwd_data_memory, memory_dir, ())
+            3,
+            {
+                "label": "working-directory-data-memory",
+                "source": cwd_data_memory,
+                "destination": memory_dir,
+                "excludes": (),
+                "include_root_entries": None,
+                "ownership": None,
+                "package_root": False,
+            },
         )
 
     conflict_root = state_dir / "legacy-migration-conflicts"
     results: list[dict] = []
-    for label, source, destination, excludes in mappings:
-        if source.is_symlink():
-            raise LegacyStateMigrationError(
-                f"refusing to migrate through a symlinked legacy root: {source}"
-            )
+    for mapping in mappings:
+        label = mapping["label"]
+        source = mapping["source"]
+        destination = mapping["destination"]
+        excludes = mapping["excludes"]
+        if mapping["package_root"]:
+            if source.is_symlink():
+                results.append(
+                    _skipped_result(source, destination, "symlinked_root")
+                )
+                continue
+            if not source.exists():
+                results.append(
+                    _copy_tree(
+                        source,
+                        destination,
+                        conflict_root,
+                        label,
+                        exclude_root_dirs=excludes,
+                        include_root_entries=mapping["include_root_entries"],
+                    )
+                )
+                continue
+            if not source.is_dir():
+                results.append(
+                    _skipped_result(source, destination, "not_directory")
+                )
+                continue
+            ownership = mapping["ownership"]
+            if ownership == "state" and not _has_cwd_state_marker(source):
+                results.append(
+                    _skipped_result(source, destination, "no_ownership_marker")
+                )
+                continue
+            if ownership == "memory" and not _looks_like_ocbrain_memory_root(source):
+                results.append(
+                    _skipped_result(source, destination, "no_ownership_marker")
+                )
+                continue
+            if ownership == "modules" and not _looks_like_ocbrain_modules_root(source):
+                results.append(
+                    _skipped_result(source, destination, "no_ownership_marker")
+                )
+                continue
+        else:
+            if source.is_symlink():
+                raise LegacyStateMigrationError(
+                    f"refusing to migrate through a symlinked legacy root: {source}"
+                )
         if source.exists():
             try:
                 if source.resolve() == destination.resolve():
@@ -602,6 +875,9 @@ def _perform_migration(
                 raise LegacyStateMigrationError(
                     f"cannot resolve legacy migration mapping {source}: {exc}"
                 ) from exc
+        include_root_entries = mapping["include_root_entries"]
+        if label == "site-packages-modules":
+            include_root_entries = _legacy_module_root_entries(source)
         results.append(
             _copy_tree(
                 source,
@@ -609,6 +885,7 @@ def _perform_migration(
                 conflict_root,
                 label,
                 exclude_root_dirs=excludes,
+                include_root_entries=include_root_entries,
             )
         )
 

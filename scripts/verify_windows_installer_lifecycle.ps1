@@ -9,6 +9,7 @@ if (-not $installer) { throw 'NSIS installer artifact is missing' }
 $installDir = Join-Path $env:RUNNER_TEMP ("ocbrain-f08-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
 if (Test-Path -LiteralPath $installDir) { throw "Refusing to reuse existing test installation path: $installDir" }
 
+$previousLocalAppData = $env:LOCALAPPDATA
 $runtimeHome = Join-Path $env:RUNNER_TEMP ("ocbrain-f08-appdata-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
 $stateRoot = Join-Path $runtimeHome 'OCBrain'
 $marker = Join-Path $stateRoot '.f08-package-lifecycle-sentinel'
@@ -44,6 +45,9 @@ function Invoke-Installer([string]$Path) {
 
 try {
     if (Test-Path -LiteralPath $runtimeHome) { throw "Refusing to reuse isolated runtime root: $runtimeHome" }
+    # The runtime resolves %LOCALAPPDATA%\OCBrain; point it at this run's
+    # isolated tree so lifecycle checks never read or mutate the real user state.
+    $env:LOCALAPPDATA = $runtimeHome
     New-Item -ItemType Directory -Force -Path $stateRoot | Out-Null
     $runtimeHomeCreated = $true
     if (Test-Path -LiteralPath $marker) { throw 'Refusing to overwrite pre-existing user state marker' }
@@ -136,5 +140,11 @@ finally {
     Remove-Item -LiteralPath $upgradeNsiPath -Force -ErrorAction SilentlyContinue
     if ($runtimeHomeCreated -and (Test-Path -LiteralPath $runtimeHome)) {
         Remove-Item -LiteralPath $runtimeHome -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($null -eq $previousLocalAppData) {
+        Remove-Item Env:LOCALAPPDATA -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:LOCALAPPDATA = $previousLocalAppData
     }
 }

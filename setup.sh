@@ -566,6 +566,7 @@ step_training() {
         "transformers>=4.56.2" \
         "peft>=0.11.1" \
         "datasets>=2.19.2" \
+        "unsloth>=2024.12" \
         --quiet \
         && ok "  training stack ✓" \
         || warn "  training stack failed — some training features will be limited"

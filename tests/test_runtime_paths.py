@@ -73,6 +73,134 @@ def test_module_source_sync_refuses_to_overwrite_a_symlink(tmp_path, monkeypatch
     with pytest.raises(RuntimeError, match="symlink"):
         paths._sync_module_sources()
 
+def test_module_source_sync_updates_managed_files_backs_up_edits_and_removes_stale_managed_files(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "resources" / "modules"
+    coding = source / "coding"
+    coding.mkdir(parents=True)
+    (coding / "module.py").write_text("VERSION = 1\n", encoding="utf-8")
+    (coding / "helper.py").write_text("HELPER = 1\n", encoding="utf-8")
+    (coding / "removed.py").write_text("REMOVED = 1\n", encoding="utf-8")
+    (coding / "modified_stale.py").write_text("STALE = 1\n", encoding="utf-8")
+
+    target = tmp_path / "user-data" / "modules"
+    monkeypatch.setattr(paths, "IS_SOURCE_CHECKOUT", False)
+    monkeypatch.setattr(paths, "SOURCE_MODULES_DIR", source)
+    monkeypatch.setattr(paths, "MODULES_DIR", target)
+
+    paths._sync_module_sources()
+
+    target_coding = target / "coding"
+    assert (target_coding / "module.py").read_text(encoding="utf-8") == "VERSION = 1\n"
+    assert (target_coding / "removed.py").is_file()
+    assert (target_coding / "modified_stale.py").is_file()
+
+    # Simulate local edits to managed files and a user-owned extra file.
+    (target_coding / "module.py").write_text("LOCAL_EDIT = True\n", encoding="utf-8")
+    (target_coding / "modified_stale.py").write_text(
+        "USER_EDIT_OF_REMOVED_FILE = True\n", encoding="utf-8"
+    )
+    (target_coding / "custom.py").write_text("USER_EXTRA = True\n", encoding="utf-8")
+
+    (coding / "module.py").write_text("VERSION = 2\n", encoding="utf-8")
+    (coding / "helper.py").write_text("HELPER = 2\n", encoding="utf-8")
+    (coding / "removed.py").unlink()
+    (coding / "modified_stale.py").unlink()
+
+    paths._sync_module_sources()
+
+    assert (target_coding / "module.py").read_text(encoding="utf-8") == "VERSION = 2\n"
+    assert (target_coding / "helper.py").read_text(encoding="utf-8") == "HELPER = 2\n"
+    assert not (target_coding / "removed.py").exists()
+    # A stale file changed locally is preserved instead of being deleted.
+    assert (target_coding / "modified_stale.py").read_text(encoding="utf-8") == (
+        "USER_EDIT_OF_REMOVED_FILE = True\n"
+    )
+    # User-owned files inside a managed module directory are never touched.
+    assert (target_coding / "custom.py").read_text(encoding="utf-8") == "USER_EXTRA = True\n"
+    backups = list((target / ".ocbrain-sync-conflicts").rglob("*.bak"))
+    assert len(backups) == 1
+    assert backups[0].read_text(encoding="utf-8") == "LOCAL_EDIT = True\n"
+
+    # A second sync with no upstream changes is idempotent and creates no new backups.
+    paths._sync_module_sources()
+    assert list((target / ".ocbrain-sync-conflicts").rglob("*.bak")) == backups
+
+
+def test_module_source_sync_backs_up_an_unmanaged_target_before_replacing(tmp_path, monkeypatch):
+    source = tmp_path / "resources" / "modules"
+    (source / "coding").mkdir(parents=True)
+    (source / "coding" / "module.py").write_text("PACKAGED = True\n", encoding="utf-8")
+    target = tmp_path / "user-data" / "modules"
+    (target / "coding").mkdir(parents=True)
+    (target / "coding" / "module.py").write_text(
+        "PREEXISTING_USER_CODE = True\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(paths, "IS_SOURCE_CHECKOUT", False)
+    monkeypatch.setattr(paths, "SOURCE_MODULES_DIR", source)
+    monkeypatch.setattr(paths, "MODULES_DIR", target)
+
+    paths._sync_module_sources()
+
+    assert (target / "coding" / "module.py").read_text(encoding="utf-8") == "PACKAGED = True\n"
+    backups = list((target / ".ocbrain-sync-conflicts").rglob("*.bak"))
+    assert len(backups) == 1
+    assert backups[0].read_text(encoding="utf-8") == "PREEXISTING_USER_CODE = True\n"
+
+
+def test_module_source_sync_quarantines_removed_modules_without_touching_user_modules(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "resources" / "modules"
+    (source / "classic").mkdir(parents=True)
+    (source / "classic" / "module.py").write_text("CLASSIC = 1\n", encoding="utf-8")
+    target = tmp_path / "user-data" / "modules"
+    (target / "user_module").mkdir(parents=True)
+    (target / "user_module" / "module.py").write_text(
+        "USER_MODULE = True\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(paths, "IS_SOURCE_CHECKOUT", False)
+    monkeypatch.setattr(paths, "SOURCE_MODULES_DIR", source)
+    monkeypatch.setattr(paths, "MODULES_DIR", target)
+
+    paths._sync_module_sources()
+
+    classic = target / "classic"
+    (classic / "weights" / "active").mkdir(parents=True)
+    (classic / "weights" / "active" / "adapter.bin").write_bytes(b"trained-weights")
+    (classic / "knowledge.db").mkdir()
+    (classic / "knowledge.db" / "chroma.sqlite3").write_bytes(b"knowledge")
+    (classic / "custom_notes.txt").write_text("keep custom data\n", encoding="utf-8")
+
+    (source / "classic" / "module.py").unlink()
+    (source / "classic").rmdir()
+
+    paths._sync_module_sources()
+
+    assert not classic.exists()
+    quarantined = target / ".ocbrain-quarantine" / "classic"
+    assert (quarantined / "module.py").read_text(encoding="utf-8") == "CLASSIC = 1\n"
+    assert (quarantined / "weights" / "active" / "adapter.bin").read_bytes() == b"trained-weights"
+    assert (quarantined / "knowledge.db" / "chroma.sqlite3").read_bytes() == b"knowledge"
+    assert (quarantined / "custom_notes.txt").read_text(encoding="utf-8") == "keep custom data\n"
+    # A module that was never packaged is left completely alone.
+    assert (target / "user_module" / "module.py").read_text(encoding="utf-8") == (
+        "USER_MODULE = True\n"
+    )
+    assert not (target / ".ocbrain-quarantine" / "user_module").exists()
+    manifest = json.loads(
+        (target / ".ocbrain-managed-sources.json").read_text(encoding="utf-8")
+    )
+    assert manifest["files"] == {}
+
+    # Repeated startup does not create duplicate quarantine directories.
+    paths._sync_module_sources()
+    assert sorted(path.name for path in (target / ".ocbrain-quarantine").iterdir()) == [
+        "classic"
+    ]
+
+
 def test_packaged_config_defaults_track_source_config_with_version_alignment():
     root = paths.PROJECT_ROOT
     for name in ("models.toml", "settings.toml", "sources.toml", "user_prefs.yaml"):
@@ -134,7 +262,7 @@ def test_source_checkout_migrates_legacy_data_memory_into_state_root(tmp_path, m
     assert manifest["source_retained"] is True
     memory_mapping = next(
         item for item in manifest["mappings"]
-        if item["source"].endswith("data/memory")
+        if Path(item["source"]).as_posix().endswith("data/memory")
     )
     assert memory_mapping["copied"] == 1
 

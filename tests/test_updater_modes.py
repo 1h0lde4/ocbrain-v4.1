@@ -33,6 +33,23 @@ def test_frozen_build_never_uses_its_own_executable_as_pip(monkeypatch, tmp_path
     assert "releases" in result.message and "reinstall" in result.message
 
 
+def test_wheel_install_does_not_support_in_app_update(monkeypatch, tmp_path):
+    monkeypatch.setattr(updater, "IS_FROZEN", False)
+    monkeypatch.setattr(updater, "IS_SOURCE_CHECKOUT", False)
+    monkeypatch.setattr(updater, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(updater.subprocess, "run", _fail_subprocess)
+
+    assert updater.is_git_repo() is False
+    assert updater.current_git_commit() is None
+    assert updater.self_update_supported() is False
+
+    result = updater.install("2.3.4")
+
+    assert result.success is False
+    assert result.restart_required is False
+    assert "releases" in result.message and "reinstall" in result.message
+
+
 def test_commit_fallback_is_disabled_outside_a_source_checkout(monkeypatch):
     monkeypatch.setattr(updater, "is_git_repo", lambda: False)
     monkeypatch.setattr(updater.subprocess, "run", _fail_subprocess)
@@ -74,9 +91,12 @@ def test_source_checkout_install_uses_the_running_interpreter_pip(monkeypatch, t
 
 
 def test_non_git_install_upgrades_with_the_running_interpreter_pip(monkeypatch, tmp_path):
+    # Explicitly tests the legacy _install_via_pip path when is_git_repo is
+    # monkeypatched to True. The default install() now returns unsupported.
     monkeypatch.setattr(updater, "IS_FROZEN", False)
     monkeypatch.setattr(updater, "IS_SOURCE_CHECKOUT", False)
     monkeypatch.setattr(updater, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(updater, "is_git_repo", lambda: True)
     calls = []
 
     def run(command, **kwargs):
@@ -85,7 +105,7 @@ def test_non_git_install_upgrades_with_the_running_interpreter_pip(monkeypatch, 
 
     monkeypatch.setattr(updater.subprocess, "run", run)
 
-    result = updater.install("2.3.4")
+    result = updater._install_via_pip("2.3.4")
 
     assert result.success is True
     assert len(calls) == 1
@@ -144,3 +164,31 @@ async def test_frozen_api_offers_external_upgrade_instead_of_self_install(monkey
 
     install = await api_module.install_update()
     assert install == {"status": "unsupported", "message": updater.FROZEN_UPDATE_MESSAGE}
+
+
+@pytest.mark.asyncio
+async def test_wheel_api_offers_external_upgrade_instead_of_self_install(monkeypatch):
+    monkeypatch.setattr(updater, "IS_FROZEN", False)
+    monkeypatch.setattr(updater, "IS_SOURCE_CHECKOUT", False)
+    monkeypatch.setattr(updater, "current_version", lambda: "1.0.0")
+
+    def release_response(*args, **kwargs):
+        return SimpleNamespace(
+            status_code=200,
+            raise_for_status=lambda: None,
+            json=lambda: {
+                "tag_name": "v9.9.9",
+                "body": "release notes",
+                "html_url": "https://github.com/1h0lde4/ocbrain-v4.1/releases/tag/v9.9.9",
+            },
+        )
+
+    monkeypatch.setattr(updater.requests, "get", release_response)
+
+    updates = await api_module.check_updates()
+    assert updates["available"] is True
+    assert updates["self_update_supported"] is False
+    assert "releases" in updates["self_update_message"]
+
+    install = await api_module.install_update()
+    assert install == {"status": "unsupported", "message": updater.NON_GIT_UPDATE_MESSAGE}

@@ -44,6 +44,10 @@ def copy_license_documents(destination):
                 f"Required licensing document is missing: {source}"
             )
         shutil.copy2(source, destination / filename)
+    # Also copy generated third-party NOTICE if available
+    third_party_notice = ROOT / "NOTICE.thirdparty"
+    if third_party_notice.is_file():
+        shutil.copy2(third_party_notice, destination / "NOTICE.thirdparty")
 
 
 def _normalize_notice_texts(record, index):

@@ -6,13 +6,19 @@ be redirected with an absolute OCBRAIN_STATE_DIR. Frozen and wheel installs use
 per-user application data, never the PyInstaller extraction directory or
 site-packages, for mutable configuration, module sources/state, and databases.
 """
+import hashlib
+import json
+import logging
 import os
 import shutil
 import sys
-from pathlib import Path
+import tempfile
+from pathlib import Path, PurePosixPath
 from typing import Optional
 
 from core.runtime.legacy_migration import migrate_legacy_install_state
+
+log = logging.getLogger("ocbrain.runtime.paths")
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 IS_FROZEN = bool(getattr(sys, "frozen", False))
@@ -136,6 +142,168 @@ def _copy_default_config() -> None:
             shutil.copy2(source, target)
 
 
+_MODULE_SYNC_MANIFEST = ".ocbrain-managed-sources.json"
+_MODULE_SYNC_CONFLICTS = ".ocbrain-sync-conflicts"
+_MODULE_SYNC_QUARANTINE = ".ocbrain-quarantine"
+_MODULE_SYNC_SCHEMA = 1
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _manifest_relative(key: str) -> Path:
+    if not isinstance(key, str) or not key or "\\" in key:
+        raise RuntimeError(f"Module source manifest contains an unsafe path: {key!r}")
+    pure = PurePosixPath(key)
+    if (
+        pure.is_absolute()
+        or pure.as_posix() != key
+        or any(part in ("", ".", "..") for part in pure.parts)
+    ):
+        raise RuntimeError(f"Module source manifest contains an unsafe path: {key!r}")
+    return Path(*pure.parts)
+
+
+def _load_module_source_manifest(path: Path) -> dict:
+    if path.is_symlink():
+        raise RuntimeError(f"Refusing to use module source manifest symlink: {path}")
+    if not path.exists():
+        return {"schema": _MODULE_SYNC_SCHEMA, "files": {}}
+    if not path.is_file():
+        raise RuntimeError(f"Module source manifest is not a regular file: {path}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Module source manifest cannot be read: {path}: {exc}") from exc
+    if (
+        not isinstance(data, dict)
+        or data.get("schema") != _MODULE_SYNC_SCHEMA
+        or not isinstance(data.get("files"), dict)
+    ):
+        raise RuntimeError(f"Module source manifest is malformed: {path}")
+    files: dict[str, str] = {}
+    for key, digest in data["files"].items():
+        if not isinstance(key, str) or not isinstance(digest, str):
+            raise RuntimeError(f"Module source manifest is malformed: {path}")
+        _manifest_relative(key)
+        if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+            raise RuntimeError(f"Module source manifest is malformed: {path}")
+        files[key] = digest
+    return {"schema": _MODULE_SYNC_SCHEMA, "files": files}
+
+
+def _write_module_source_manifest(path: Path, manifest: dict) -> None:
+    if path.is_symlink():
+        raise RuntimeError(f"Refusing to overwrite module source manifest symlink: {path}")
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=".ocbrain-module-manifest-", dir=str(path.parent)
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+            json.dump(manifest, stream, ensure_ascii=False, indent=2, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def _module_target(root: Path, relative: Path) -> Path:
+    target = root
+    for part in relative.parts[:-1]:
+        target = target / part
+        if target.is_symlink():
+            raise RuntimeError(f"Refusing to traverse module source symlink: {target}")
+        target.mkdir(parents=False, exist_ok=True)
+        if not target.resolve().is_relative_to(root):
+            raise RuntimeError(f"Module source target escapes persistent root: {target}")
+    target = target / relative.name
+    if target.is_symlink():
+        raise RuntimeError(f"Refusing to overwrite module source symlink: {target}")
+    if target.exists() and not target.is_file():
+        raise RuntimeError(f"Module source target is not a regular file: {target}")
+    return target
+
+
+def _write_module_source_bytes(target: Path, data: bytes) -> None:
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".ocbrain-tmp", dir=str(target.parent)
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def _ensure_module_control_dir(root: Path, name: str) -> Path:
+    path = root / name
+    if path.is_symlink():
+        raise RuntimeError(f"Refusing to use module sync control symlink: {path}")
+    path.mkdir(exist_ok=True)
+    if not path.resolve().is_relative_to(root):
+        raise RuntimeError(f"Module sync control directory escapes persistent root: {path}")
+    return path
+
+
+def _backup_module_conflict(root: Path, relative: Path, data: bytes) -> Path:
+    conflict_root = _ensure_module_control_dir(root, _MODULE_SYNC_CONFLICTS)
+    backup_parent = conflict_root
+    for part in relative.parts[:-1]:
+        backup_parent = backup_parent / part
+        if backup_parent.is_symlink():
+            raise RuntimeError(f"Refusing to traverse module conflict symlink: {backup_parent}")
+        backup_parent.mkdir(exist_ok=True)
+        if not backup_parent.resolve().is_relative_to(root):
+            raise RuntimeError(f"Module conflict path escapes persistent root: {backup_parent}")
+    digest = _sha256_bytes(data)
+    backup = backup_parent / f"{relative.name}.{digest[:12]}.bak"
+    if backup.is_symlink():
+        raise RuntimeError(f"Refusing to overwrite module conflict backup symlink: {backup}")
+    if not backup.exists():
+        _write_module_source_bytes(backup, data)
+    elif not backup.is_file() or backup.read_bytes() != data:
+        raise RuntimeError(f"Module conflict backup is not a regular matching file: {backup}")
+    return backup
+
+
+def _quarantine_module_directory(root: Path, module_name: str) -> None:
+    source = root / module_name
+    if source.is_symlink():
+        raise RuntimeError(f"Refusing to quarantine symlinked module directory: {source}")
+    if not source.exists():
+        return
+    quarantine_root = _ensure_module_control_dir(root, _MODULE_SYNC_QUARANTINE)
+    destination = quarantine_root / module_name
+    suffix = 2
+    while destination.exists() or destination.is_symlink():
+        destination = quarantine_root / f"{module_name}-{suffix}"
+        suffix += 1
+    os.replace(source, destination)
+    log.warning("Quarantined removed managed module directory %s at %s", source, destination)
+
+
+def _prune_empty_module_parents(root: Path, relative: Path) -> None:
+    parent = (root / relative).parent
+    while parent != root:
+        if parent.is_symlink():
+            break
+        try:
+            parent.rmdir()
+        except OSError:
+            break
+        parent = parent.parent
+
+
 def _sync_module_sources() -> None:
     if IS_SOURCE_CHECKOUT:
         return
@@ -146,6 +314,12 @@ def _sync_module_sources() -> None:
     if MODULES_DIR.is_symlink():
         raise RuntimeError(f"Refusing to use module storage directory symlink: {MODULES_DIR}")
     MODULES_DIR.mkdir(parents=True, exist_ok=True)
+    root = MODULES_DIR.resolve()
+    manifest_path = root / _MODULE_SYNC_MANIFEST
+    previous_manifest = _load_module_source_manifest(manifest_path)
+    previous_files = previous_manifest["files"]
+
+    sources: dict[str, bytes] = {}
     for current, directory_names, file_names in os.walk(SOURCE_MODULES_DIR, followlinks=False):
         current_path = Path(current)
         directory_names[:] = [
@@ -159,22 +333,87 @@ def _sync_module_sources() -> None:
             if source.is_symlink() or not source.is_file():
                 raise RuntimeError(f"Refusing to stage symlinked module source: {source}")
             relative = source.relative_to(SOURCE_MODULES_DIR)
-            root = MODULES_DIR.resolve()
-            target = root
-            for part in relative.parts[:-1]:
-                target = target / part
-                if target.is_symlink():
-                    raise RuntimeError(f"Refusing to traverse module source symlink: {target}")
-                target.mkdir(parents=False, exist_ok=True)
-                if not target.resolve().is_relative_to(root):
-                    raise RuntimeError(f"Module source target escapes persistent root: {target}")
-            target = target / relative.name
+            sources[relative.as_posix()] = source.read_bytes()
+
+    current_modules = {
+        PurePosixPath(key).parts[0]
+        for key in sources
+        if len(PurePosixPath(key).parts) > 1
+    }
+    previous_modules = {
+        PurePosixPath(key).parts[0]
+        for key in previous_files
+        if len(PurePosixPath(key).parts) > 1
+    }
+
+    # A module directory removed from the packaged release is moved aside as a
+    # whole so learned weights, knowledge stores and local edits survive while
+    # the removed code stops loading.
+    for module_name in sorted(previous_modules - current_modules):
+        _quarantine_module_directory(root, module_name)
+
+    managed_files: dict[str, str] = {}
+    for key in sorted(sources):
+        data = sources[key]
+        source_hash = _sha256_bytes(data)
+        relative = _manifest_relative(key)
+        target = _module_target(root, relative)
+        if not target.exists():
+            _write_module_source_bytes(target, data)
+            managed_files[key] = source_hash
+            continue
+        target_data = target.read_bytes()
+        if target_data == data:
+            managed_files[key] = source_hash
+            continue
+        target_hash = _sha256_bytes(target_data)
+        previous_hash = previous_files.get(key)
+        if previous_hash is None or target_hash != previous_hash:
+            # Never discard a local edit or a pre-existing file that was not
+            # installed by this manifest. Preserve it before replacing.
+            backup = _backup_module_conflict(root, relative, target_data)
+            log.warning("Preserved module source conflict for %s at %s", key, backup)
+        _write_module_source_bytes(target, data)
+        managed_files[key] = source_hash
+
+    for key in sorted(set(previous_files) - set(sources)):
+        parts = PurePosixPath(key).parts
+        if len(parts) > 1 and parts[0] in (previous_modules - current_modules):
+            continue
+        relative = _manifest_relative(key)
+        target = root
+        missing_parent = False
+        for part in relative.parts[:-1]:
+            target = target / part
             if target.is_symlink():
-                raise RuntimeError(f"Refusing to overwrite module source symlink: {target}")
-            if not target.exists() or source.read_bytes() != target.read_bytes():
-                temporary = target.with_name(target.name + ".ocbrain-tmp")
-                shutil.copy2(source, temporary)
-                os.replace(temporary, target)
+                raise RuntimeError(f"Refusing to traverse module source symlink: {target}")
+            if not target.exists():
+                missing_parent = True
+                break
+            if not target.is_dir():
+                missing_parent = True
+                break
+        if missing_parent:
+            continue
+        target = target / relative.name
+        if target.is_symlink():
+            raise RuntimeError(f"Refusing to remove stale module source symlink: {target}")
+        if not target.exists():
+            continue
+        if not target.is_file():
+            continue
+        if _sha256_bytes(target.read_bytes()) == previous_files[key]:
+            target.unlink()
+            _prune_empty_module_parents(root, relative)
+            continue
+        log.warning(
+            "Preserved locally modified stale module source %s after upstream removal",
+            target,
+        )
+
+    manifest = {"schema": _MODULE_SYNC_SCHEMA, "files": managed_files}
+    if manifest != previous_manifest:
+        _write_module_source_manifest(manifest_path, manifest)
 
 
 def prepare_runtime_layout() -> None:

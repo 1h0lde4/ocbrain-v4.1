@@ -102,6 +102,10 @@ jobs:
           python scripts/complete_license_inventory.py \
             --report "dist/third-party-licenses-linux.json"
 
+          python scripts/generate_third_party_notice.py \
+            --report "dist/third-party-licenses-linux.json" \
+            --output "dist/NOTICE.thirdparty"
+
           python -m pip freeze --all > "dist/build-environment-linux.freeze.txt"
 
       - name: Build Binary
@@ -225,6 +229,10 @@ jobs:
 
           python scripts/complete_license_inventory.py \
             --report "dist/third-party-licenses-windows.json"
+
+          python scripts/generate_third_party_notice.py \
+            --report "dist/third-party-licenses-windows.json" \
+            --output "dist/NOTICE.thirdparty"
 
           python -m pip freeze --all > "dist/build-environment-windows.freeze.txt"
 
@@ -355,6 +363,11 @@ jobs:
 
           python scripts/complete_license_inventory.py \
             --report "dist/third-party-licenses-macos.json"
+
+          python scripts/generate_third_party_notice.py \
+            --report "dist/third-party-licenses-macos.json" \
+            --output "dist/NOTICE.thirdparty"
+
           python -m pip freeze --all > "dist/build-environment-macos.freeze.txt"
 
       - name: Build native binaries

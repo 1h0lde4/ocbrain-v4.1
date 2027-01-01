@@ -448,7 +448,9 @@ def test_macos_pkg_stages_license_inventory_and_names_native_architecture(
     assert (docs / "NOTICE").is_file()
     inventory = json.loads((docs / "third-party-licenses-macos.json").read_text(encoding="utf-8"))
     assert inventory[0]["Name"] == "dependency-fixture"
-    assert (docs / "third-party-licenses-macos.json").stat().st_mode & 0o777 == 0o644
+    if os.name != "nt":
+        # Windows does not expose POSIX permission bits through stat().
+        assert (docs / "third-party-licenses-macos.json").stat().st_mode & 0o777 == 0o644
     assert (dist / f"ocbrain-macos-{suffix}.pkg").is_file()
 
 
@@ -617,7 +619,8 @@ def test_windows_installer_lifecycle_verifier_is_wired():
     assert '$nsi = $nsi.Replace("`r`n", "`n")' in script
     assert '$upgradeVersion = "$version.1"' in script
     assert "ocbrain_installer_upgrade.nsi" in script and "makensis.exe" in script
-    assert "LOCALAPPDATA" in script and ".f08-package-lifecycle-sentinel" in script
+    assert "$env:LOCALAPPDATA = $runtimeHome" in script
+    assert "$env:RUNNER_TEMP" in script and ".f08-package-lifecycle-sentinel" in script
     assert "verify_windows_installer_lifecycle.ps1" in workflow
 
 def test_linux_package_lifecycle_sentinel_requires_content_identity(tmp_path):
@@ -662,6 +665,7 @@ def test_linux_native_package_lifecycle_verifiers_cover_install_upgrade_and_remo
     assert "printf '%s\\n' 'preserve this user state'" in arch
     assert ".f08-package-lifecycle-sentinel" in deb_rpm and ".f08-package-lifecycle-sentinel" in arch
 
+@pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="Debian installer fixture requires bash")
 def test_debian_installer_falls_back_when_apt_metadata_refresh_fails():
     source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
     match = re.search(r"(?ms)^install_deb\(\) \{\n.*?^\}", source)
@@ -722,6 +726,7 @@ def test_install_sh_apt_host_matches_gpg_host():
     assert apt_host == gpg_host, f"APT host {apt_host} != GPG host {gpg_host}"
 
 
+@pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="installer Python check fixture requires bash")
 def test_install_sh_check_python_accepts_python4(tmp_path):
     source = (BUILDER_PATH.parents[1] / "install.sh").read_text(encoding="utf-8")
     match = re.search(r"(?ms)^check_python\(\) \{\n.*?^\}", source)
@@ -934,6 +939,7 @@ def test_tray_helpers_import_without_a_gui_display():
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="release preflight fixture requires bash")
 def test_release_requires_desktop_assets_without_android_deliverables(tmp_path):
     root = BUILDER_PATH.parents[1]
     workflow = (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
@@ -1272,6 +1278,7 @@ def test_builder_requires_a_nonempty_canonical_version_file(tmp_path):
     assert BUILDER.read_project_version(valid) == "2.1.1"
 
 
+@pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="setup installer fixture requires bash")
 def test_setup_installer_fails_closed_when_version_file_is_missing_or_empty(tmp_path):
     source = (BUILDER_PATH.parents[1] / "setup.sh").read_text(encoding="utf-8")
     start = source.index("step_project() {")

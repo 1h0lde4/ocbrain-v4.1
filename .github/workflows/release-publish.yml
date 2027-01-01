@@ -57,6 +57,18 @@ jobs:
             exit 1
           fi
 
+      - name: Verify build SHA is current main tip
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main --depth=1
+          main_tip="$(git rev-parse origin/main)"
+          build_sha="${{ github.event.workflow_run.head_sha }}"
+          if [[ "$build_sha" != "$main_tip" ]]; then
+            echo "::error::Triggering build SHA $build_sha is not the current main tip ($main_tip). This may be a rerun of an older build."
+            exit 1
+          fi
+
       - name: Require stable stage and derive release tag from source
         id: stage
         shell: bash
@@ -245,6 +257,20 @@ jobs:
           fi
 
           echo "Release $RELEASE_TAG is verified against build commit $RELEASE_SHA"
+
+      - name: Guard against release rerun mutating existing assets
+        if: needs.validate-source.outputs.publish_allowed == 'true'
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.validate-source.outputs.release_tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --json assets --jq '.assets | length > 0' 2>/dev/null | grep -q true; then
+            echo "::error::Release $RELEASE_TAG already exists with assets. Rerunning this workflow would mutate published artifacts."
+            echo "::error::If you need to rebuild, delete the release and tag first, then re-run."
+            exit 1
+          fi
 
       - name: Create Release and Upload Assets
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
