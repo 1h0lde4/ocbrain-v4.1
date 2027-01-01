@@ -136,6 +136,26 @@ def test_chroma_embedding_loader_uses_hash_when_pin_is_missing(monkeypatch):
     assert calls == []
 
 
+def test_knowledge_hash_fallback_preserves_mpnet_dimensions(monkeypatch):
+    calls = []
+
+    class FakeEmbeddingFunction:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+
+    _install_fake_chromadb(monkeypatch, FakeEmbeddingFunction)
+    monkeypatch.setattr(
+        embedding_fn, "resolve_model_reference", lambda section, key: None
+    )
+    embedding_fn._cache.clear()
+
+    result = embedding_fn.get_embedding_function("knowledge")
+
+    assert isinstance(result, embedding_fn.HashEmbeddingFunction)
+    assert result.dimensions == 768
+    assert calls == []
+
+
 def test_similarity_loader_passes_the_manifest_revision(monkeypatch):
     calls = []
 
