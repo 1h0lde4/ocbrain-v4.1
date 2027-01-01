@@ -19,8 +19,8 @@ LOGGER = logging.getLogger(__name__)
 _cache: dict[str, object] = {}
 
 
-def _get_pinned_model_name(module_name: str) -> tuple[str, str] | None:
-    """Return the manifest-pinned repository and immutable commit for a module."""
+def _get_model_reference(module_name: str) -> tuple[str, tuple[str, str] | None]:
+    """Return the manifest key and its immutable repository/revision reference."""
     module_to_key = {
         "coding": "minilm_l6_v2",
         "web_search": "minilm_l6_v2",
@@ -36,7 +36,7 @@ def get_embedding_function(module_name: str):
     """Return a pinned SentenceTransformer or deterministic ChromaDB fallback."""
     from chromadb.utils import embedding_functions as ef
 
-    model_key, reference = _get_pinned_model_name(module_name)
+    model_key, reference = _get_model_reference(module_name)
     fallback_dimensions = 768 if model_key == "mpnet_base_v2" else 384
     if reference is None:
         LOGGER.warning(
