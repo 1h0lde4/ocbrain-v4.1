@@ -26,10 +26,6 @@ for path in /usr/local/bin/ocbrain /usr/local/bin/ocbrain-start /Library/LaunchA
     exit 1
   fi
 done
-mkdir -p "$state_root"
-if [[ -e "$marker" ]]; then echo "::error::Refusing to overwrite pre-existing user-state marker"; exit 1; fi
-printf "preserve this user state\n" > "$marker"
-
 verify_package_documents() {
   local inventory="$ROOT/dist/third-party-licenses-macos.json"
   test -s "$docs_root/LICENSE"
