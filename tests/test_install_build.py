@@ -405,6 +405,21 @@ def test_arch_recipe_fails_closed_when_a_required_source_is_missing(build_tree):
     assert not (dist / "PKGBUILD").exists()
 
 
+def test_generated_third_party_notice_preflight_rejects_missing_or_empty_file(build_tree):
+    _, dist = build_tree
+    notice = dist / "NOTICE.thirdparty"
+
+    assert BUILDER.require_generated_third_party_notice("test") == notice
+
+    notice.unlink()
+    with pytest.raises(FileNotFoundError, match="generated test third-party NOTICE"):
+        BUILDER.require_generated_third_party_notice("test")
+
+    notice.write_text("", encoding="utf-8")
+    with pytest.raises(FileNotFoundError, match="generated test third-party NOTICE"):
+        BUILDER.require_generated_third_party_notice("test")
+
+
 def test_copy_license_documents_prefers_the_current_platform_notice(build_tree, tmp_path):
     root, dist = build_tree
     (root / "NOTICE.thirdparty").write_text("stale source snapshot\n", encoding="utf-8")
