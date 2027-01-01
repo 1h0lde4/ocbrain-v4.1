@@ -13,12 +13,14 @@ cp "$DIST/ocbrain-start" "$ARCH_ROOT/sources/ocbrain-start-linux-amd64"
 cp "$ROOT/LICENSE" "$ARCH_ROOT/sources/LICENSE"
 cp "$ROOT/NOTICE" "$ARCH_ROOT/sources/NOTICE"
 cp "$DIST/third-party-licenses-linux.json" "$ARCH_ROOT/sources/third-party-licenses-linux.json"
+cp "$DIST/NOTICE.thirdparty" "$ARCH_ROOT/sources/NOTICE.thirdparty"
 for recipe in "$ARCH_ROOT/release/PKGBUILD" "$ARCH_ROOT/upgrade/PKGBUILD"; do
   sed -i "s|https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v${VERSION}/ocbrain-linux-amd64|file:///workspace/sources/ocbrain-linux-amd64|g" "$recipe"
   sed -i "s|https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v${VERSION}/ocbrain-start-linux-amd64|file:///workspace/sources/ocbrain-start-linux-amd64|g" "$recipe"
   sed -i "s|https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v${VERSION}/LICENSE|file:///workspace/sources/LICENSE|g" "$recipe"
   sed -i "s|https://raw.githubusercontent.com/1h0lde4/ocbrain-v4.1/v${VERSION}/NOTICE|file:///workspace/sources/NOTICE|g" "$recipe"
   sed -i "s|https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v${VERSION}/third-party-licenses-linux.json|file:///workspace/sources/third-party-licenses-linux.json|g" "$recipe"
+  sed -i "s|https://github.com/1h0lde4/ocbrain-v4.1/releases/download/v${VERSION}/NOTICE.thirdparty|file:///workspace/sources/NOTICE.thirdparty|g" "$recipe"
 done
 sed -i "s/^pkgrel=1$/pkgrel=2/" "$ARCH_ROOT/upgrade/PKGBUILD"
 if ! grep -q "file:///workspace/sources/ocbrain-linux-amd64" "$ARCH_ROOT/release/PKGBUILD"; then
@@ -56,7 +58,7 @@ grep -nE '^[[:space:]]*NoExtract[[:space:]]*=' /etc/pacman.conf /etc/pacman.conf
 pacman -U --noconfirm "$release_package"
 pacman -Qk ocbrain
 pacman -Ql ocbrain
-for path in /usr/bin/ocbrain /usr/bin/ocbrain-start /usr/share/licenses/ocbrain/LICENSE /usr/share/licenses/ocbrain/NOTICE /usr/share/licenses/ocbrain/third-party-licenses-linux.json; do
+for path in /usr/bin/ocbrain /usr/bin/ocbrain-start /usr/share/licenses/ocbrain/LICENSE /usr/share/licenses/ocbrain/NOTICE /usr/share/licenses/ocbrain/third-party-licenses-linux.json /usr/share/doc/ocbrain/NOTICE.thirdparty; do
   if [[ ! -f "$path" ]]; then
     echo "[package-lifecycle] expected regular file missing: $path"
     ls -lad "$path" || true
