@@ -31,14 +31,15 @@ verify_package_documents() {
   local inventory="$ROOT/dist/third-party-licenses-macos.json"
   test -s "$docs_root/LICENSE"
   test -s "$docs_root/NOTICE"
+  test -s "$docs_root/NOTICE.thirdparty"
   test -s "$docs_root/third-party-licenses-macos.json"
-  python3 - "$ROOT/LICENSE" "$docs_root/LICENSE" "$ROOT/NOTICE" "$docs_root/NOTICE" "$inventory" "$docs_root/third-party-licenses-macos.json" <<'PY'
+  python3 - "$ROOT/LICENSE" "$docs_root/LICENSE" "$ROOT/NOTICE" "$docs_root/NOTICE" "$ROOT/dist/NOTICE.thirdparty" "$docs_root/NOTICE.thirdparty" "$inventory" "$docs_root/third-party-licenses-macos.json" <<'PY'
 from pathlib import Path
 import hashlib
 import sys
 
 arguments = sys.argv[1:]
-if len(arguments) != 6 or len(arguments) % 2:
+if len(arguments) != 8 or len(arguments) % 2:
     raise SystemExit("expected three source/installed document pairs")
 
 for source_name, installed_name in zip(arguments[::2], arguments[1::2]):
