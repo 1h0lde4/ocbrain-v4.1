@@ -23,9 +23,15 @@ from core.model_manifest import resolve_model_reference
 
 logger = logging.getLogger("ocbrain.memory.backends.memory_vector")
 
-_DEFAULT_MODEL_ALIASES = {
-    "all-MiniLM-L6-v2",
-    "sentence-transformers/all-MiniLM-L6-v2",
+_MODEL_ALIASES = {
+    "minilm_l6_v2": {
+        "all-MiniLM-L6-v2",
+        "sentence-transformers/all-MiniLM-L6-v2",
+    },
+    "mpnet_base_v2": {
+        "all-mpnet-base-v2",
+        "sentence-transformers/all-mpnet-base-v2",
+    },
 }
 
 
@@ -124,16 +130,17 @@ class InMemoryVectorBackend(VectorBackend):
             return self._model is not None
         self._model_tried = True
 
-        reference = resolve_model_reference("embeddings", "minilm_l6_v2")
-        if reference is None:
-            logger.warning("VectorBackend: no immutable MiniLM reference is configured; BM25-only mode")
-            return False
-
-        model_name, revision = reference
-        if self._requested_model_name not in _DEFAULT_MODEL_ALIASES:
-            logger.warning("VectorBackend: custom model %r has no manifest pin; refusing unpinned load",
+        model_reference = None
+        for manifest_key, aliases in _MODEL_ALIASES.items():
+            if self._requested_model_name in aliases:
+                model_reference = resolve_model_reference("embeddings", manifest_key)
+                break
+        if model_reference is None:
+            logger.warning("VectorBackend: model %r has no immutable manifest pin; BM25-only mode",
                            self._requested_model_name)
             return False
+
+        model_name, revision = model_reference
 
         try:
             from sentence_transformers import SentenceTransformer
