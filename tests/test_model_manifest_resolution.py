@@ -269,3 +269,30 @@ def test_memory_vector_backend_refuses_unmanifested_custom_model(monkeypatch):
     backend = memory_vector.InMemoryVectorBackend("untracked/custom-model")
     assert backend._try_load_model() is False
     assert calls == []
+
+
+def test_memory_vector_backend_supports_the_pinned_mpnet_manifest_entry(monkeypatch):
+    calls = []
+
+    class FakeSentenceTransformer:
+        def __init__(self, model_name, **kwargs):
+            calls.append((model_name, kwargs))
+
+    fake_module = types.ModuleType("sentence_transformers")
+    fake_module.SentenceTransformer = FakeSentenceTransformer
+    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_module)
+
+    def resolve(section, key):
+        assert section == "embeddings"
+        if key == "mpnet_base_v2":
+            return "sentence-transformers/all-mpnet-base-v2", "f" * 40
+        return None
+
+    monkeypatch.setattr(memory_vector, "resolve_model_reference", resolve)
+    backend = memory_vector.InMemoryVectorBackend("all-mpnet-base-v2")
+
+    assert backend._try_load_model() is True
+    assert calls == [(
+        "sentence-transformers/all-mpnet-base-v2",
+        {"revision": "f" * 40},
+    )]
