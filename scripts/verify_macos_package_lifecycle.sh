@@ -40,7 +40,7 @@ import sys
 
 arguments = sys.argv[1:]
 if len(arguments) != 8 or len(arguments) % 2:
-    raise SystemExit("expected three source/installed document pairs")
+    raise SystemExit("expected four source/installed document pairs")
 
 for source_name, installed_name in zip(arguments[::2], arguments[1::2]):
     source = Path(source_name)
