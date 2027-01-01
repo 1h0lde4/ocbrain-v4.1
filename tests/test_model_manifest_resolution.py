@@ -10,6 +10,7 @@ import pytest
 from core import model_manifest
 from core.learning import similarity
 from core.memory.backends import memory_vector
+from interface import voice
 from modules import embedding_fn
 
 
@@ -296,3 +297,79 @@ def test_memory_vector_backend_supports_the_pinned_mpnet_manifest_entry(monkeypa
         "sentence-transformers/all-mpnet-base-v2",
         {"revision": "f" * 40},
     )]
+
+
+def test_whisper_asset_resolver_checks_package_url_and_sha256(tmp_path):
+    manifest = tmp_path / "models_manifest.toml"
+    digest = "1" * 64
+    url = f"https://example.invalid/models/{digest}/base.pt"
+    manifest.write_text(
+        '[whisper.base]\n'
+        'model_name = "base"\n'
+        f'asset_url = "{url}"\n'
+        f'sha256 = "{digest}"\n',
+        encoding="utf-8",
+    )
+
+    assert model_manifest.resolve_model_asset(
+        "whisper", "base", {"base": url}, manifest
+    ) == ("base", url, digest)
+    assert model_manifest.resolve_model_asset(
+        "whisper", "base", {"base": url + ".other"}, manifest
+    ) is None
+
+    bad_manifest = tmp_path / "bad_models_manifest.toml"
+    bad_manifest.write_text(
+        '[whisper.base]\n'
+        'model_name = "base"\n'
+        f'asset_url = "https://example.invalid/models/{"2" * 64}/base.pt"\n'
+        f'sha256 = "{digest}"\n',
+        encoding="utf-8",
+    )
+    assert model_manifest.resolve_model_asset(
+        "whisper", "base", {"base": url}, bad_manifest
+    ) is None
+
+
+def test_voice_loader_passes_only_manifest_verified_whisper_name(monkeypatch):
+    calls = []
+
+    class FakeWhisper:
+        _MODELS = {"base": "https://example.invalid/models/" + "3" * 64 + "/base.pt"}
+
+        @staticmethod
+        def load_model(name):
+            calls.append(name)
+            return object()
+
+    monkeypatch.setattr(
+        voice,
+        "resolve_model_asset",
+        lambda section, key, mapping: (
+            "base",
+            FakeWhisper._MODELS["base"],
+            "3" * 64,
+        ) if mapping == FakeWhisper._MODELS else None,
+    )
+
+    model = voice._load_pinned_whisper_base(FakeWhisper)
+    assert model is not None
+    assert calls == ["base"]
+
+
+def test_voice_loader_fails_closed_on_whisper_package_mapping_mismatch(monkeypatch):
+    calls = []
+
+    class FakeWhisper:
+        _MODELS = {"base": "https://example.invalid/models/" + "4" * 64 + "/base.pt"}
+
+        @staticmethod
+        def load_model(name):
+            calls.append(name)
+            return object()
+
+    monkeypatch.setattr(voice, "resolve_model_asset", lambda *args: None)
+
+    with pytest.raises(RuntimeError, match="manifest-pinned base checkpoint"):
+        voice._load_pinned_whisper_base(FakeWhisper)
+    assert calls == []
