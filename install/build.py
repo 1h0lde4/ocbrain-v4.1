@@ -44,10 +44,13 @@ def copy_license_documents(destination):
                 f"Required licensing document is missing: {source}"
             )
         shutil.copy2(source, destination / filename)
-    # Also copy generated third-party NOTICE if available
-    third_party_notice = ROOT / "NOTICE.thirdparty"
-    if third_party_notice.is_file():
-        shutil.copy2(third_party_notice, destination / "NOTICE.thirdparty")
+    # The release workflow generates this file from the current platform's
+    # resolved license inventory in dist/. Never overwrite that fresh report
+    # with the tracked root snapshot, which may describe another environment.
+    third_party_notice = DIST / "NOTICE.thirdparty"
+    target_notice = destination / "NOTICE.thirdparty"
+    if third_party_notice.is_file() and third_party_notice.resolve() != target_notice.resolve():
+        shutil.copy2(third_party_notice, target_notice)
 
 
 def _normalize_notice_texts(record, index):
@@ -668,6 +671,11 @@ def build_nsis():
         if not binary.is_file():
             raise FileNotFoundError(f"Required Windows binary is missing: {binary}")
     require_build_environment_license_report("windows")
+    third_party_notice = DIST / "NOTICE.thirdparty"
+    if not third_party_notice.is_file() or third_party_notice.stat().st_size == 0:
+        raise FileNotFoundError(
+            f"Required generated Windows third-party NOTICE is missing or empty: {third_party_notice}"
+        )
     copy_license_documents(DIST)
     nsi = DIST / "ocbrain_installer.nsi"
     nsi.write_text(f"""!define APP_NAME "OCBrain"
@@ -685,6 +693,7 @@ Section "Install"
   File "ocbrain-start.exe"
   File "LICENSE"
   File "NOTICE"
+  File "NOTICE.thirdparty"
   File "third-party-licenses-windows.json"
   CreateShortCut "$DESKTOP\\OCBrain.lnk" "$INSTDIR\\ocbrain-start.exe"
   WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "OCBrain" "$INSTDIR\\ocbrain-start.exe"
@@ -696,6 +705,7 @@ Section "Uninstall"
   Delete "$INSTDIR\\ocbrain-start.exe"
   Delete "$INSTDIR\\LICENSE"
   Delete "$INSTDIR\\NOTICE"
+  Delete "$INSTDIR\\NOTICE.thirdparty"
   Delete "$INSTDIR\\third-party-licenses-windows.json"
   Delete "$DESKTOP\\OCBrain.lnk"
   DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "OCBrain"
