@@ -525,3 +525,10 @@ A non-destructive archive boundary is now enforced:
 The tracked Chroma `knowledge.db` trees in `modules/mock`, `modules/empty_test`, and `modules/system_ctrl` are preserved as established test fixtures; historical project records document tests relying on those fixtures. The owner-supplied evidence ZIP under `docs/studies/evidence/` is also left unchanged pending any separate owner decision about its retention/redistribution. No database or evidence archive contents were opened or deleted here.
 
 This closes the source/distribution packaging path for the legacy context DB without making a destructive repository-history or user-state decision. The new Git-archive and sidecar checks still require current-head CI validation.
+
+
+### 15.18 Copyright-holder name spelling requires owner confirmation
+
+The current root `NOTICE` uses the copyright name `Mounsif`; `pyproject.toml` package author metadata, `CONTRIBUTING.md`, the IP/provenance policy, and its copyright attribution example use `Moncif` (with the same `N4Z / 1h0lde4` identifiers). The repository evidence is internally inconsistent on the spelling of the personal name.
+
+No file was silently normalized in this pass. The precise copyright-name spelling in the root notice requires confirmation by the rights-holder before the final legal attribution is frozen or a stable release is authorized. The GitHub account and email identifiers provide attribution context but do not independently establish the preferred legal spelling.
