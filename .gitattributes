@@ -1,2 +1,9 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Runtime user state: retain in repository history for legacy migration,
+# but never include the tracked database or its SQLite sidecars in source archives.
+data/context.sqlite export-ignore
+data/context.sqlite-wal export-ignore
+data/context.sqlite-shm export-ignore
+data/context.sqlite-journal export-ignore
