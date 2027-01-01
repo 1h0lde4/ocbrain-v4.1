@@ -435,3 +435,6 @@ The current branch now resolves `embeddings.minilm_l6_v2` through `core/model_ma
 Regression tests in `tests/test_model_manifest_resolution.py` cover the revision argument, BM25-only behavior without a pin, and refusal to load an unmanifested custom model. This extends the manifest enforcement to all three identified SentenceTransformer loading paths: Chroma module embeddings, semantic similarity/classifier V3, and UnifiedMemory's in-memory vector backend.
 
 The optional Whisper and spaCy model paths and mutable Ollama runtime tags remain separate provenance obligations; this change does not claim those artifacts are pinned or rights-cleared.
+
+
+The added model-manifest regression file contains 11 focused tests and passed 11/11 in an isolated local harness using test doubles for ChromaDB and SentenceTransformer. This verifies the fail-closed resolver and loader call contracts only; it is not the repository's full test suite and does not replace the pending GitHub Actions validation on the current branch head.
