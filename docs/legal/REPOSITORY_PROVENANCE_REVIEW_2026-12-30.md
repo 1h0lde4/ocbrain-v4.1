@@ -391,3 +391,22 @@ A follow-up package-content comparison found that the generated `NOTICE.thirdpar
 - The Linux artifact workflow uploads `NOTICE.thirdparty`; the protected publisher requires it during preflight and includes it as a release asset. Regression tests cover its required-asset handling and RPM/Arch recipe contents.
 
 The report still describes the resolved Python build environment; it is not a complete file-level native-component inventory or license-compatibility determination. These new source and test changes are not yet validated by the current-head CI or native package build. The previous successful platform checks predate these commits and do not verify this correction.
+
+
+### 15.4 Immutable embedding resolution across Chroma and semantic similarity paths
+
+The earlier model-provenance review recorded the Sentence Transformers model aliases and upstream repository revisions, but the runtime audit found that the implementation did not consistently enforce those pins:
+
+- `modules/embedding_fn.py` previously retried a failed revision-aware Chroma load without `revision=`, which could silently resolve the current mutable upstream default.
+- `core/learning/similarity.py` independently loaded `all-MiniLM-L6-v2` by short alias, without using the manifest revision. This helper is used by memory deduplication, the learning gate, and classifier V3; it is not a dead path.
+
+The current branch adds `core/model_manifest.py` as the shared manifest resolver. It accepts a model reference only when both `repo_id` and a full 40-character lowercase commit SHA are present. Both embedding paths now use the exact manifest revision:
+
+- Chroma's `SentenceTransformerEmbeddingFunction` receives `model_name` and `revision`; a load failure does not retry without the revision and instead selects the deterministic local hash-embedding fallback.
+- Semantic similarity uses `SentenceTransformer(repo_id, revision=...)`; missing/invalid pins or load failures make semantic similarity unavailable rather than selecting an unpinned model. Classifier V3 already has a legacy keyword-classifier fallback when its embedding model is unavailable; similarity callers return the established zero score when no model is loaded.
+
+The checked-in ChromaDB runtime pin is 0.5.3. Its `SentenceTransformerEmbeddingFunction` constructor accepts additional keyword arguments and forwards them to the underlying `SentenceTransformer`, so the revision argument is supported by the pinned Chroma implementation inspected for this change.
+
+New tests in `tests/test_model_manifest_resolution.py` cover valid immutable references, rejection of branch aliases, missing/malformed manifests, revision propagation in both loaders, and the rule that a failed pinned load is never retried unpinned.
+
+**Remaining boundary:** a repository commit pin identifies the upstream model repository snapshot; it is not a SHA-256 digest for each downloaded weight/config file. Actual deployed artifact hashes, provider resolution records, the exact Whisper/spaCy runtime artifacts, training-data provenance, and applicable dataset terms remain open. This implementation correction is source-level and regression-tested, but current-head CI and native-release verification remain pending.
