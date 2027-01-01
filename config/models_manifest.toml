@@ -59,10 +59,12 @@ note = "Llama 3 Community License applies; not Apache-2.0"
 # spaCy language model
 [spacy.en_core_web_sm]
 version = "3.7.1"
+wheel_url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl"
+sha256 = "86cc141f63942d4b2c5fcee06630fd6f904788d2f0ab005cce45aadb8fb73889"
 license = "MIT"
 license_url = "https://github.com/explosion/spacy-models/releases/tag/en_core_web_sm-3.7.1"
 description = "English small pipeline for spaCy"
-note = "Downloaded via spacy download or fallback wheel URL"
+note = "Installed from the versioned wheel with pip SHA-256 verification"
 
 # Whisper speech recognition
 [whisper.base]
