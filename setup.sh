@@ -523,8 +523,32 @@ step_project() {
 
 # ── spaCy model ───────────────────────────────────────────────────────────────
 step_spacy_model() {
-    if "$PYTHON" -c "import en_core_web_sm, sys; sys.exit(0 if en_core_web_sm.__version__ == '3.7.1' else 1)" &>/dev/null 2>&1; then
-        ok "spaCy model 3.7.1 already installed"
+    if "$PYTHON" - <<'PY' >/dev/null 2>&1
+import json
+import sys
+from importlib.metadata import PackageNotFoundError, distribution
+
+try:
+    package = distribution("en-core-web-sm")
+except PackageNotFoundError:
+    raise SystemExit(1)
+
+if package.version != "3.7.1":
+    raise SystemExit(1)
+
+direct_url_text = package.read_text("direct_url.json") or "{}"
+try:
+    direct_url = json.loads(direct_url_text)
+except (TypeError, ValueError):
+    raise SystemExit(1)
+
+archive_info = direct_url.get("archive_info", {})
+hashes = archive_info.get("hashes", {})
+if hashes.get("sha256") != "86cc141f63942d4b2c5fcee06630fd6f904788d2f0ab005cce45aadb8fb73889":
+    raise SystemExit(1)
+PY
+    then
+        ok "spaCy model 3.7.1 with verified wheel SHA-256 already installed"
         return 0
     fi
 
