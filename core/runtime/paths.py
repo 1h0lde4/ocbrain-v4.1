@@ -53,11 +53,18 @@ def _legacy_wheel_root() -> Optional[Path]:
         root = configured.resolve(strict=True)
     except OSError as exc:
         raise ValueError(f"OCBRAIN_LEGACY_ROOT does not exist: {configured}") from exc
-    marker = root / "core" / "runtime" / "paths.py"
-    if (root / "core").is_symlink() or (root / "core" / "runtime").is_symlink() or marker.is_symlink():
+    package_dirs = (root / "core", root / "core" / "runtime")
+    markers = (
+        root / "core" / "runtime" / "state.py",
+        root / "core" / "orchestrator.py",
+    )
+    if any(path.is_symlink() for path in (*package_dirs, *markers)):
         raise ValueError("OCBRAIN_LEGACY_ROOT contains symlinked package markers")
-    if not root.is_dir() or not marker.is_file():
-        raise ValueError("OCBRAIN_LEGACY_ROOT must point to an OCBrain wheel package root containing core/runtime/paths.py")
+    if not root.is_dir() or not all(path.is_file() for path in markers):
+        raise ValueError(
+            "OCBRAIN_LEGACY_ROOT must point to an OCBrain wheel package root "
+            "containing core/runtime/state.py and core/orchestrator.py"
+        )
     return root
 
 
