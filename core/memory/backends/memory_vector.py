@@ -19,8 +19,14 @@ from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.memory.backends.base import VectorBackend
+from core.model_manifest import resolve_model_reference
 
 logger = logging.getLogger("ocbrain.memory.backends.memory_vector")
+
+_DEFAULT_MODEL_ALIASES = {
+    "all-MiniLM-L6-v2",
+    "sentence-transformers/all-MiniLM-L6-v2",
+}
 
 
 class _BM25Index:
@@ -107,26 +113,39 @@ class InMemoryVectorBackend(VectorBackend):
         self._bm25       = _BM25Index()
         self._texts:      Dict[str, str]          = {}   # entry_id → text
         self._embeddings: Dict[str, List[float]]  = {}   # entry_id → embedding
+        self._requested_model_name = model_name
         self._model_name  = model_name
         self._model       = None       # lazy-loaded sentence transformer
         self._model_tried = False      # only attempt load once per session
 
     def _try_load_model(self) -> bool:
-        """Attempt to load sentence-transformers model. Returns True if available."""
+        """Load the manifest-pinned MiniLM model or stay BM25-only."""
         if self._model_tried:
             return self._model is not None
         self._model_tried = True
+
+        reference = resolve_model_reference("embeddings", "minilm_l6_v2")
+        if reference is None:
+            logger.warning("VectorBackend: no immutable MiniLM reference is configured; BM25-only mode")
+            return False
+
+        model_name, revision = reference
+        if self._requested_model_name not in _DEFAULT_MODEL_ALIASES:
+            logger.warning("VectorBackend: custom model %r has no manifest pin; refusing unpinned load",
+                           self._requested_model_name)
+            return False
+
         try:
             from sentence_transformers import SentenceTransformer
-            self._model = SentenceTransformer(self._model_name)
-            logger.info("VectorBackend: sentence-transformers loaded (%s)", self._model_name)
+            self._model = SentenceTransformer(model_name, revision=revision)
+            self._model_name = model_name
+            logger.info("VectorBackend: sentence-transformers loaded (%s@%s)", model_name, revision)
             return True
-        except ImportError:
-            logger.info("VectorBackend: sentence-transformers not available; BM25-only mode")
-            return False
-        except Exception as e:
-            logger.warning("VectorBackend: model load failed (%s); BM25-only mode: %s",
-                           self._model_name, e)
+        except Exception as exc:
+            # Never retry without the revision: that could silently resolve a
+            # mutable upstream branch and invalidate the model provenance pin.
+            logger.warning("VectorBackend: pinned model load failed (%s@%s); BM25-only mode: %s",
+                           model_name, revision, exc)
             return False
 
     def _embed_sync(self, text: str) -> Optional[List[float]]:
