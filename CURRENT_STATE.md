@@ -1,5 +1,7 @@
 # OCBrain Kernel v1.0 — Current State
 
+**Jan 2, 2027 update (PR #163; written on its branch, applies once merged):** the PR moves original project materials to Apache 2.0, resets the product version from 2.1.1 to 1.0.0 (`DEVELOPMENT_STAGE` Pre-Alpha), and reworks release packaging and per-user runtime state. Stable publication stays blocked: the stage is Pre-Alpha, and the publisher refuses a build whose commit differs from the existing `v1.0.0` tag. Open owner items are listed in `docs/legal/REPOSITORY_PROVENANCE_REVIEW_2026-12-30.md`. No Kernel milestone or debt status changes.
+
 **Dec 30, 2026 update (PR #165, takes precedence where it differs):** DEBT-010 and DEBT-012 are **CLOSED** on the owner's instruction, after checking #164. PR #165 closes the remaining gap (test runs wrote into `.data/`) and adds `.data/` to the CI mutation gate. Evidence and accepted limits are in `KNOWN_ISSUES.md`. No independent review.
 
 **Dec 30, 2026 update (PR #164, takes precedence where it differs):** #91 (DEBT-012) is rebuilt on current `main`: root-bound module loading, instance-scoped config paths, and a CI gate that fails if tests change `config/`, `modules/`, `data/` or `workspace/`. Behaviour change: a module whose folder contains a symlink no longer loads. DEBT-010 and DEBT-012 stay OPEN pending closure authorization.

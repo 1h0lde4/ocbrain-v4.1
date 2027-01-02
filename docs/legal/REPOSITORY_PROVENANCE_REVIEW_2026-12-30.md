@@ -204,7 +204,7 @@ The changes are source- and test-level evidence only. The official release workf
 
 At PR head `e2916a0706ee02d228601f30ed702c714c0af4dd`, the paginated GitHub pull-request commits endpoint returned 130 commit objects. GitHub reported `verification.verified=false` and `verification.reason=unsigned` for all 130. The API commit-author and committer login fields were `1h0lde4` for all 130 records, with Git author name `N4Z`. These are repository metadata observations; they do not independently prove human authorship, deny authorship, or establish that a commit is inauthentic. They establish only that these PR commits have no GitHub-verified commit signature.
 
-For comparison, the then-current base commit `82530971680b66d2d7387c264de2dae5c797d056` was reported by GitHub as a valid signed commit (`verified=true`, `reason=valid`). The historical lightweight tag `v1.0.0` points to commit `0efa222d8b2acffb7bdc80b261e7fbc602b926f8`, which GitHub also reports as a valid signed commit. The annotated tag object for `v4.2.0-k4.2-cognitive-frontend` (`2ae7f07aa286ae89428783a6b3ba254840efe44c`) is unsigned, and its target commit `242931c8f66daff248335a5916386766a7112709` is also reported unsigned. A signed commit and a signed annotated tag are distinct attestations.
+For comparison, the then-current base commit `82530971680b66d2d7387c264de2dae5c797d056` was reported by GitHub as a valid signed commit (`verified=true`, `reason=valid`). At the time of that query the lightweight tag `v1.0.0` pointed to commit `0efa222d8b2acffb7bdc80b261e7fbc602b926f8`, which GitHub also reports as a valid signed commit; the tag has since been retargeted (license history record, section 3.2). The annotated tag object for `v4.2.0-k4.2-cognitive-frontend` (`2ae7f07aa286ae89428783a6b3ba254840efe44c`) is unsigned, and its target commit `242931c8f66daff248335a5916386766a7112709` is also reported unsigned. A signed commit and a signed annotated tag are distinct attestations.
 
 At the time of this query, the Git refs endpoint returned only `v1.0.0` and `v4.2.0-k4.2-cognitive-frontend`; the Releases endpoint returned an empty list; and the repository Rulesets endpoint returned an empty list. The connected integration received HTTP 403 when querying `main` branch protection, so branch-protection configuration could not be verified. An empty Rulesets response does not prove that no other repository or organization control exists.
 
@@ -531,6 +531,8 @@ This closes the source/distribution packaging path for the legacy context DB wit
 
 The current root `NOTICE` uses the copyright name `Mounsif`; `pyproject.toml` package author metadata, `CONTRIBUTING.md`, the IP/provenance policy, and its copyright attribution example use `Moncif` (with the same `N4Z / 1h0lde4` identifiers). The repository evidence is internally inconsistent on the spelling of the personal name.
 
+Git history adds one piece of evidence: commit `12e20c2` (31 December 2026), authored by the repository owner's account, changed `NOTICE` from `Moncif` to `Mounsif` under the subject "Fix copyright name in NOTICE file". Whether the other copyright lines should follow is still to be confirmed.
+
 No file was silently normalized in this pass. The precise copyright-name spelling in the root notice requires confirmation by the rights-holder before the final legal attribution is frozen or a stable release is authorized. The GitHub account and email identifiers provide attribution context but do not independently establish the preferred legal spelling.
 
 
@@ -543,7 +545,11 @@ The new `tests/test_core_release_scope.py` makes that boundary executable: it sc
 
 ### 15.20 Hugging Face model-license references are revision-pinned
 
-The model manifest's four Hugging Face repository entries (MiniLM, MPNet, Unsloth Mistral 7B 4-bit, and Mistral 7B v0.1) already recorded immutable 40-character repository revisions, but their `license_url` fields pointed to each repository's mutable `main` branch. Those links now use the same exact commit SHA recorded in the corresponding `revision` field. A regression test asserts that each license URL is `https://huggingface.co/{repo_id}/blob/{revision}/LICENSE`.
+The model manifest's four Hugging Face repository entries (MiniLM, MPNet, Unsloth Mistral 7B 4-bit, and Mistral 7B v0.1) already recorded immutable 40-character repository revisions, but their `license_url` fields pointed to each repository's mutable `main` branch. Those links now use the same exact commit SHA recorded in the corresponding `revision` field. A regression test asserted that each license URL was `https://huggingface.co/{repo_id}/blob/{revision}/LICENSE`.
+
+**Correction, 2 January 2027.** Two defects in the paragraph above were found and fixed. None of the four repositories contains a `LICENSE` file, so all four links were broken; each repository declares Apache-2.0 in its model card, and the links now point to `README.md` at the recorded revision (the test asserts that form). The revision recorded for `mistralai/Mistral-7B-v0.1` (`26bca36bde8333b5d7f72e9ed20ffda6d063f3f4`) did not exist; it is replaced by `26bca36bde8333b5d7f72e9ed20ccda6a618af24`, whose `README.md` resolves on Hugging Face. No code loads that entry. The other three revisions resolve.
+
+Separately, wheel installations did not contain the manifest, so every pin failed to resolve there and semantic embeddings, voice loading and fine-tuning were unavailable. The wheel now ships an identical copy at `core/defaults/models_manifest.toml`, and the distribution verifier resolves the pins from the installed wheel.
 
 This improves the reproducibility of the declared license-source reference; it does not independently certify the licensor's authority, completeness of the license file, model training-data rights, or the file-level hashes of the downloaded weights. The Ollama runtime tags remain separately documented as mutable.
 

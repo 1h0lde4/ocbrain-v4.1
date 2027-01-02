@@ -73,18 +73,20 @@ GitHub's repository metadata reports AGPL-3.0 at this baseline, consistent with 
 
 The GitHub Releases API returned no release records during this retrieval. That result does not establish that no source or binary copies were distributed through other channels, mirrors, archives, or direct transfers.
 
-### 3.1 Existing public tags and their recorded license snapshots
+### 3.1 Public tags as retrieved before 1 January 2027, and their license snapshots
 
-The repository also exposes two public tag references. Both target commits are ancestors of the examined `main` baseline, so they are part of the repository's historical source line. They are source references, not GitHub Release records and not proof that binary assets were published.
+This subsection is the historical baseline. `v1.0.0` has since been retargeted; section 3.2 records its current target.
+
+At that retrieval the repository exposed two public tag references. Both target commits were ancestors of the examined `main` baseline, so they are part of the repository's historical source line. They are source references, not GitHub Release records and not proof that binary assets were published.
 
 | Tag | Git reference and target | Tag metadata |
 |---|---|---|
 | `v4.2.0-k4.2-cognitive-frontend` | Annotated tag object `2ae7f07aa286ae89428783a6b3ba254840efe44c` targeting commit `242931c8f66daff248335a5916386766a7112709` | Tagger recorded as `Claude (Packet 06 session) <claude@ocbrain.local>` at `2026-08-02T00:54:51Z`. GitHub reports `verified: false`, reason `unsigned`. |
-| `v1.0.0` | Lightweight tag directly referencing commit `0efa222d8b2acffb7bdc80b261e7fbc602b926f8` | Target commit timestamp `2026-08-13T23:48:03Z`. A lightweight tag has no annotated tag object or embedded tag signature. |
+| `v1.0.0` (former target) | Lightweight tag that then referenced commit `0efa222d8b2acffb7bdc80b261e7fbc602b926f8` | Target commit timestamp `2026-08-13T23:48:03Z`. A lightweight tag has no annotated tag object or embedded tag signature. |
 
-At both tagged trees, the license declarations were inconsistent in the same way:
+At both of those trees, the license declarations were inconsistent in the same way:
 
-| Path | Retrieved content at both tags |
+| Path | Retrieved content at both historical targets |
 |---|---|
 | Root `LICENSE` | AGPL-3.0 text; blob `0ad25db4bd1d86c452db3f9602ccdbe172438f52`. |
 | `README.md` | MIT badge and prose stating that OCBrain is licensed under MIT; blob `ba2ab79dd435811f06ec8cd8c6021a7a87b14f19`. |
@@ -105,7 +107,7 @@ The Git tag refs were retrieved on 1 January 2027. The repository exposed exactl
 | `v1.0.0` | Lightweight tag; commit `9cbf9986032fccb0a0255f07188fdddbced5ae4f` (1 January 2027). | The tagged root `LICENSE` is Apache-2.0 (blob `11069edd79019f7dafbe3138841cf289209270dd`); `pyproject.toml` declares Apache-2.0; `version.txt` is `1.0.0`; stage is Pre-Alpha. This is the owner-designated Apache product-version line. |
 | `v4.2.0-k4.2-cognitive-frontend` | Annotated tag object `2ae7f07aa286ae89428783a6b3ba254840efe44c`, targeting commit `242931c8f66daff248335a5916386766a7112709`. | Historical K4.2 architecture milestone, not the current product-semver tag. Its tagged root `LICENSE` remains AGPL-3.0. GitHub reports the annotated tag unsigned/unverified. Do not relabel or retarget this historical milestone as the Apache 1.0.0 product release. |
 
-**Important target boundary:** the active `v1.0.0` ref currently identifies commit `9cbf9986032fccb0a0255f07188fdddbced5ae4f`, not the later PR head `7e7ca6344f659ee6e0bc1e0315b79b24e1b48f90`. The later PR head includes additional work, including the local banner asset and README correction. Therefore, the current tag does identify an Apache-2.0 / 1.0.0 source snapshot, but it is not yet an exact pointer to the complete later PR-head tree. The final release/source tag should be verified against the final approved PR commit once that commit is fixed; do not silently claim the tag already includes subsequent changes.
+**Important target boundary:** the active `v1.0.0` ref currently identifies commit `9cbf9986032fccb0a0255f07188fdddbced5ae4f`, not any later PR commit. Later commits include additional work, including the local banner asset and README correction. Therefore, the current tag does identify an Apache-2.0 / 1.0.0 source snapshot, but it is not yet an exact pointer to the complete later PR-head tree. The final release/source tag should be verified against the final approved PR commit once that commit is fixed; do not silently claim the tag already includes subsequent changes.
 
 The former August 2026 `v1.0.0` target is commit `0efa222d8b2acffb7bdc80b261e7fbc602b926f8` (13 August 2026). That commit remains addressable in Git history and GitHub reports its commit signature as valid. Its tree had an AGPL-3.0 root `LICENSE` and MIT package metadata. It is no longer the active `v1.0.0` ref. The tag-name reassignment does not rewrite that commit, erase its historical license notices, or alter permissions that may have applied to copies previously received. Refer to that historical tree by its immutable commit SHA, not by the now-reassigned `v1.0.0` name.
 

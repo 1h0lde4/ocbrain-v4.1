@@ -341,6 +341,18 @@ python -m pip install -e ".[training]"
 python -m pip install -e ".[voice]"
 ```
 
+### Packaged installs: where modules live
+
+Wheel and frozen installs copy the shipped module source into a per-user data directory at startup
+(`%LOCALAPPDATA%\OCBrain` on Windows, `~/Library/Application Support/OCBrain` on macOS,
+`$XDG_DATA_HOME/ocbrain` or `~/.local/share/ocbrain` on Linux). Source checkouts are not affected.
+
+- If you edit a shipped module file there, the next start replaces it with the shipped version and keeps
+  your copy under `modules/.ocbrain-sync-conflicts/`.
+- A module removed from a newer release is moved to `modules/.ocbrain-quarantine/`, with its weights and
+  knowledge stores.
+- Modules you created yourself are left alone.
+
 The package exposes two entry points:
 
 - `ocbrain` — command-line interface.
