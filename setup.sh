@@ -349,7 +349,7 @@ step_core_b() {
 
     # 3. spacy — resolver now has numpy and typer already locked
     pip_install "spacy" \
-        "spacy>=3.7.2,<3.8.0" \
+        "spacy>=3.8.0,<3.9.0" \
         --quiet \
         && ok "spacy ✓" \
         || warn "spacy failed — classifier will use keyword-only mode"
@@ -533,7 +533,7 @@ try:
 except PackageNotFoundError:
     raise SystemExit(1)
 
-if package.version != "3.7.1":
+if package.version != "3.8.0":
     raise SystemExit(1)
 
 direct_url_text = package.read_text("direct_url.json") or "{}"
@@ -548,18 +548,18 @@ installed_sha256 = hashes.get("sha256")
 legacy_hash = archive_info.get("hash", "")
 if installed_sha256 is None and isinstance(legacy_hash, str) and legacy_hash.startswith("sha256="):
     installed_sha256 = legacy_hash.split("=", 1)[1]
-if installed_sha256 != "86cc141f63942d4b2c5fcee06630fd6f904788d2f0ab005cce45aadb8fb73889":
+if installed_sha256 != "1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85":
     raise SystemExit(1)
 PY
     then
-        ok "spaCy model 3.7.1 with verified wheel SHA-256 already installed"
+        ok "spaCy model 3.8.0 with verified wheel SHA-256 already installed"
         return 0
     fi
 
-    info "Installing the pinned spaCy model en_core_web_sm 3.7.1..."
-    SPACY_WHL="https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl#sha256=86cc141f63942d4b2c5fcee06630fd6f904788d2f0ab005cce45aadb8fb73889"
-    pip_install "en_core_web_sm 3.7.1 (SHA-256 pinned)" "$SPACY_WHL" --quiet \
-        && ok "spaCy model 3.7.1 ✓" \
+    info "Installing the pinned spaCy model en_core_web_sm 3.8.0..."
+    SPACY_WHL="https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl#sha256=1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85"
+    pip_install "en_core_web_sm 3.8.0 (SHA-256 pinned)" "$SPACY_WHL" --quiet \
+        && ok "spaCy model 3.8.0 ✓" \
         || {
             warn "Pinned spaCy model install failed — classifier will use keyword-only mode"
             warn "Review the wheel URL and SHA-256 in config/models_manifest.toml before retrying"

@@ -450,6 +450,8 @@ The optional spaCy model installer previously tried `python -m spacy download en
 
 The wheel URL and SHA-256 are recorded in `config/models_manifest.toml`. `setup.sh` no longer runs the mutable `spacy download` command; it installs the versioned wheel with the recorded hash and recognizes only the expected installed model version. `pyproject.toml`, `requirements.txt`, and the setup script's direct spaCy installation now consistently require `spacy>=3.7.2,<3.8.0`, matching the model package's declared compatibility range. `tests/test_spacy_model_pin.py` verifies the manifest URL/hash, setup command, and dependency declarations.
 
+**Superseded, 2 January 2027.** The pin is now `en_core_web_sm` 3.8.0 (wheel SHA-256 `1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85`, computed from the downloaded release asset; its metadata declares MIT and spaCy `>=3.8.0,<3.9.0`). spaCy 3.7 has no wheels for Python 3.13 or later and failed to build there.
+
 The SHA-256 is corroborated by the upstream model-release checksum listing and independent lock-file records; GitHub's release asset API did not return its own digest field during this review. The setup-time pip hash check is the enforcement point for the bytes actually downloaded. This source/test correction has not yet been confirmed by the current-head GitHub CI run; no claim is made that the model was successfully downloaded or installed in a real deployment during this review.
 
 
