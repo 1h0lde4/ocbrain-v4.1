@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import types
+from pathlib import Path
 
 import pytest
 
@@ -27,8 +28,15 @@ def test_huggingface_model_license_urls_are_pinned_to_the_model_revision():
         entry = manifest[section][key]
         revision = entry["revision"]
         repo_id = entry["repo_id"]
-        expected = f"https://huggingface.co/{repo_id}/blob/{revision}/LICENSE"
+        expected = f"https://huggingface.co/{repo_id}/blob/{revision}/README.md"
         assert entry["license_url"] == expected, f"{section}.{key}"
+
+
+def test_packaged_model_manifest_matches_the_source_manifest():
+    root = Path(__file__).resolve().parents[1]
+    source = root / "config" / "models_manifest.toml"
+    packaged = root / "core" / "defaults" / "models_manifest.toml"
+    assert packaged.read_text(encoding="utf-8") == source.read_text(encoding="utf-8")
 
 
 def test_model_reference_requires_a_full_immutable_commit(tmp_path):

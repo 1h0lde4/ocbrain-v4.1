@@ -7,10 +7,17 @@ import re
 import tomllib
 from pathlib import Path
 
-from core.runtime.paths import PROJECT_ROOT
+from core.runtime.paths import IS_FROZEN, IS_SOURCE_CHECKOUT, PROJECT_ROOT
 
 LOGGER = logging.getLogger(__name__)
-MODEL_MANIFEST_PATH = PROJECT_ROOT / "config" / "models_manifest.toml"
+# Wheels do not contain the top-level config/ directory, so they read the copy
+# shipped as package data. Source checkouts and frozen builds keep using config/.
+_PACKAGED_MANIFEST_PATH = Path(__file__).resolve().parent / "defaults" / "models_manifest.toml"
+MODEL_MANIFEST_PATH = (
+    PROJECT_ROOT / "config" / "models_manifest.toml"
+    if IS_SOURCE_CHECKOUT or IS_FROZEN
+    else _PACKAGED_MANIFEST_PATH
+)
 _COMMIT_REVISION = re.compile(r"^[0-9a-f]{40}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 

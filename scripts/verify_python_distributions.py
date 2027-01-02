@@ -78,6 +78,7 @@ def verify_wheel(path: Path) -> None:
                 "core/defaults/config/settings.yaml",
                 "core/defaults/config/sources.toml",
                 "core/defaults/config/user_prefs.yaml",
+                "core/defaults/models_manifest.toml",
                 "interface/web/index.html",
                 "interface/web/auth.js",
                 "interface/web/index.js",
@@ -193,6 +194,7 @@ from importlib.metadata import version
 from pathlib import Path
 from core.runtime.paths import CONFIG_DIR, DATA_DIR, MEMORY_DIR, MODULES_DIR, PROJECT_ROOT, RUNTIME_ROOT, STATE_DIR, IS_SOURCE_CHECKOUT
 from core.brain_version import BrainVersionManager
+from core.model_manifest import resolve_model_reference
 from interface.updater import current_version
 
 assert version("ocbrain") == {expected_version!r}
@@ -200,6 +202,12 @@ assert not IS_SOURCE_CHECKOUT
 assert RUNTIME_ROOT != PROJECT_ROOT
 assert BrainVersionManager().app_version == {expected_version!r}
 assert current_version() == {expected_version!r}
+for section, key in (
+    ("embeddings", "minilm_l6_v2"),
+    ("embeddings", "mpnet_base_v2"),
+    ("finetuning", "mistral_7b_bnb_4bit"),
+):
+    assert resolve_model_reference(section, key) is not None, (section, key)
 for name in ("models.toml", "settings.toml", "settings.yaml", "sources.toml", "user_prefs.yaml"):
     assert (CONFIG_DIR / name).is_file(), name
 assert (MODULES_DIR / "coding" / "module.py").is_file()

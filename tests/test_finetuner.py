@@ -127,15 +127,14 @@ def test_train_returns_without_importing_training_stack_when_disabled(monkeypatc
 
 
 def test_load_finetuning_model_requires_immutable_commit_revision(monkeypatch, tmp_path):
-    config_dir = tmp_path / "config"
-    config_dir.mkdir()
-    (config_dir / "models_manifest.toml").write_text(
+    manifest_path = tmp_path / "models_manifest.toml"
+    manifest_path.write_text(
         '[finetuning.mistral_7b_bnb_4bit]\n'
         'repo_id = "test/model"\n'
         'revision = "main"\n',
         encoding="utf-8",
     )
-    monkeypatch.setattr(finetuner, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(finetuner, "MODEL_MANIFEST_PATH", manifest_path)
 
     import pytest
 
@@ -144,15 +143,14 @@ def test_load_finetuning_model_requires_immutable_commit_revision(monkeypatch, t
 
 
 def test_load_finetuning_model_reads_repository_and_revision(monkeypatch, tmp_path):
-    config_dir = tmp_path / "config"
-    config_dir.mkdir()
+    manifest_path = tmp_path / "models_manifest.toml"
     revision = "0123456789abcdef0123456789abcdef01234567"
-    (config_dir / "models_manifest.toml").write_text(
+    manifest_path.write_text(
         '[finetuning.mistral_7b_bnb_4bit]\n'
         'repo_id = "test/model"\n'
         f'revision = "{revision}"\n',
         encoding="utf-8",
     )
-    monkeypatch.setattr(finetuner, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(finetuner, "MODEL_MANIFEST_PATH", manifest_path)
 
     assert finetuner._load_finetuning_model() == ("test/model", revision)

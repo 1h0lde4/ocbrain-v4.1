@@ -8,8 +8,9 @@ import re
 import tomllib
 
 from core.config import config
+from core.model_manifest import MODEL_MANIFEST_PATH
 from core.module_paths import module_child
-from core.runtime.paths import MODULES_DIR, PROJECT_ROOT
+from core.runtime.paths import MODULES_DIR
 
 
 _COMMIT_REVISION = re.compile(r"^[0-9a-f]{40}$")
@@ -21,7 +22,7 @@ def _load_finetuning_model() -> tuple[str, str]:
     Fine-tuning must not silently fall back to a mutable model tag or branch:
     the manifest is the source of truth for both the repository and revision.
     """
-    manifest_path = PROJECT_ROOT / "config" / "models_manifest.toml"
+    manifest_path = MODEL_MANIFEST_PATH
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Fine-tuning model manifest not found: {manifest_path}")
 
