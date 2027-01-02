@@ -18,6 +18,9 @@ This is a new 1.0.0 line, separate from the "[1.0.0] — initial release" entry 
   use mutable tags. If a pin cannot be loaded, the feature degrades or turns off instead of downloading an
   unpinned copy.
 - **Shipped modules are synchronised at startup** in packaged installs; see "Packaged installs" in `README.md`.
+- **spaCy moves to 3.8** with `en_core_web_sm` 3.8.0, because 3.7 cannot be installed on Python 3.13+.
+- **State is no longer relative to the launch directory.** A source checkout reads `.data` in the checkout. If you
+  used to start OCBrain from another directory, startup warns you; set `OCBRAIN_STATE_DIR` to that `.data`.
 
 ### Security: API token handling (DEBT-025). **Action may be required when you upgrade**
 

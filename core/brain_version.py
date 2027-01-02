@@ -7,6 +7,8 @@ brain_version  = state of trained weights + KB + context
 app_version    = code version (pyproject.toml / version.txt)
 """
 import json
+import os
+import tempfile
 import time
 from importlib.metadata import PackageNotFoundError, version as distribution_version
 from dataclasses import asdict, dataclass, field
@@ -95,9 +97,19 @@ class BrainVersionManager:
         self._state.last_updated = time.strftime(
             "%Y-%m-%dT%H:%M:%SZ", time.gmtime()
         )
-        BRAIN_STATE_PATH.write_text(
-            json.dumps(asdict(self._state), indent=2)
-        )
+        # Replace atomically: a partially written file stops the next startup.
+        payload = json.dumps(asdict(self._state), indent=2)
+        target = Path(os.path.realpath(BRAIN_STATE_PATH))
+        descriptor, temporary = tempfile.mkstemp(prefix=".brain_state-", dir=target.parent)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, target)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
 
     @property
     def brain_version(self) -> str:

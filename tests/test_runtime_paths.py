@@ -562,3 +562,40 @@ def test_prepare_runtime_layout_migrates_before_defaults_and_module_sync(tmp_pat
 
     assert events == ["legacy-import", "config", "modules"]
     assert data_dir.is_dir()
+
+
+@pytest.mark.parametrize("launched_from_checkout", [True, False])
+def test_state_left_in_the_launch_directory_is_reported(
+    tmp_path, monkeypatch, caplog, launched_from_checkout
+):
+    checkout = tmp_path / "checkout"
+    elsewhere = checkout if launched_from_checkout else tmp_path / "elsewhere"
+    (elsewhere / ".data").mkdir(parents=True)
+    (elsewhere / ".data" / "runtime_state.sqlite").write_bytes(b"state")
+    monkeypatch.delenv("OCBRAIN_STATE_DIR", raising=False)
+    monkeypatch.setattr(paths, "STATE_DIR", checkout / ".data")
+    monkeypatch.chdir(elsewhere)
+
+    paths._warn_about_state_left_in_launch_directory()
+
+    assert ("OCBRAIN_STATE_DIR=" in caplog.text) is not launched_from_checkout
+
+
+def test_brain_state_survives_an_interrupted_save(tmp_path, monkeypatch):
+    from core import brain_version
+
+    target = tmp_path / "brain_state.json"
+    monkeypatch.setattr(brain_version, "BRAIN_STATE_PATH", target)
+    manager = brain_version.BrainVersionManager()
+    manager._save()
+    original = target.read_bytes()
+
+    def interrupted(*_args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(brain_version.os, "replace", interrupted)
+    with pytest.raises(OSError, match="disk full"):
+        manager._save()
+
+    assert target.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [target]

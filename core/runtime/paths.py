@@ -416,6 +416,26 @@ def _sync_module_sources() -> None:
         _write_module_source_manifest(manifest_path, manifest)
 
 
+def _warn_about_state_left_in_launch_directory() -> None:
+    """Earlier releases kept .data under whichever directory OCBrain was started from."""
+    if os.environ.get("OCBRAIN_STATE_DIR") is not None:
+        return
+    try:
+        candidate = Path.cwd() / ".data"
+        if candidate.resolve() == STATE_DIR.resolve():
+            return
+        markers = ("runtime_state.sqlite", "memory/unified.db", "events/stream.db")
+        if not any((candidate / marker).is_file() for marker in markers):
+            return
+    except OSError:
+        return
+    log.warning(
+        "Found OCBrain state in %s, which is not read: state now lives in %s. "
+        "To keep using the older state, set OCBRAIN_STATE_DIR=%s",
+        candidate, STATE_DIR, candidate,
+    )
+
+
 def prepare_runtime_layout() -> None:
     """Import deprecated install-layout state, then seed packaged resources.
 
@@ -423,6 +443,7 @@ def prepare_runtime_layout() -> None:
     data-schema migrations executed by core.migrator during application startup.
     """
     if IS_SOURCE_CHECKOUT:
+        _warn_about_state_left_in_launch_directory()
         # A source checkout keeps its current config, modules, data and token
         # paths, but older checkouts stored the MemoryVault under data/memory.
         # Import only marker-bounded legacy state from the checkout root before
