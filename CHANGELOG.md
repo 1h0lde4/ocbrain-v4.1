@@ -14,8 +14,9 @@ This is a new 1.0.0 line, separate from the "[1.0.0] — initial release" entry 
 - **In-app updates work only in source checkouts.** Wheel users upgrade with pip; packaged installs reinstall.
 - **Packaged installs keep writable state in a per-user directory** and migrate older state on first start.
   `OCBRAIN_STATE_DIR` overrides the state location and must be an absolute path.
-- **Models are pinned to exact revisions.** If a pin cannot be loaded, OCBrain falls back to non-semantic
-  behaviour instead of downloading a mutable model.
+- **Hugging Face, spaCy and Whisper models are pinned** to exact revisions or checksums; Ollama models still
+  use mutable tags. If a pin cannot be loaded, the feature degrades or turns off instead of downloading an
+  unpinned copy.
 - **Shipped modules are synchronised at startup** in packaged installs; see "Packaged installs" in `README.md`.
 
 ### Security: API token handling (DEBT-025). **Action may be required when you upgrade**

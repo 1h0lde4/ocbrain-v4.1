@@ -32,9 +32,10 @@ permissions:
   contents: read
 
 # A new push to a pull request supersedes its earlier build, so cancel that one
-# instead of leaving its macOS jobs queued. Manual release builds never cancel.
+# instead of leaving its macOS jobs queued. Every other run gets its own group,
+# so manual release builds never cancel or wait on each other.
 concurrency:
-  group: release-build-${{ github.event_name }}-${{ github.ref }}
+  group: release-build-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
