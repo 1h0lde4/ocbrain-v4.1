@@ -422,7 +422,7 @@ licensed under the **Apache License, Version 2.0**. See [LICENSE](LICENSE) and
 [NOTICE](NOTICE).
 
 Copyright ownership in original materials remains with their respective rights-holders.
-The project copyright attribution identifies Moncif (N4Z / 1h0lde4) for original
+The project copyright attribution identifies Mounsif (N4Z / 1h0lde4) for original
 OCBrain materials to which he holds the relevant rights. Third-party components,
 dependencies, assets, models, datasets, and other separately licensed materials are
 not relicensed by this notice and remain subject to their applicable terms.

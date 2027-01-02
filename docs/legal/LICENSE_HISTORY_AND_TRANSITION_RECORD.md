@@ -119,7 +119,7 @@ This owner decision supersedes the earlier recommendation to restore the active 
 
 The declarant has stated that:
 
-- Moncif declares himself the sole owner and sole human contributor to OCBrain.
+- Mounsif declares himself the sole owner and sole human contributor to OCBrain.
 - OCBrain previously used the identity **OpenClaw Brain**. That identity reflected the original objective of creating a separately implemented local cognitive-brain service intended to integrate with the separate OpenClaw project through an API, reducing reliance on paid external AI providers. The project later outgrew that objective and adopted its current identity, **OCBrain (OverClocked Brain)**.
 - Existing implementations were studied for research and technical understanding. The declarant states that OCBrain was independently implemented from scratch and that no source code from the separate OpenClaw project was copied, incorporated, ported, or adapted.
 - The initial LICENSE line `Copyright (c) 2025 OpenClaw` was included by mistake and was not intended to attribute OCBrain authorship or ownership to the separate project.

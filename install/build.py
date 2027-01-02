@@ -452,7 +452,7 @@ def build_deb():
     (pkg_dir / "DEBIAN" / "control").write_text(f"""Package: ocbrain
 Version: {VERSION}
 Architecture: amd64
-Maintainer: Moncif <hello@ocbrain.io>
+Maintainer: Mounsif <hello@ocbrain.io>
 Description: OCBrain — local self-learning AI assistant
 """)
 
@@ -496,10 +496,10 @@ Categories=Utility;
         """OCBrain — Debian package copyright and license information
 
 Upstream source: https://github.com/1h0lde4/ocbrain-v4.1
-Upstream contact: Moncif <hello@ocbrain.io>
+Upstream contact: Mounsif <hello@ocbrain.io>
 
 Project copyright:
-Copyright 2026 Moncif (N4Z / 1h0lde4), for original project materials to which he holds the relevant rights.
+Copyright 2026 Mounsif (N4Z / 1h0lde4), for original project materials to which he holds the relevant rights.
 See /usr/share/doc/ocbrain/NOTICE for the full attribution scope and historical
 correction. The claim does not cover third-party materials.
 
@@ -581,7 +581,7 @@ install -D -m 644 %{{SOURCE5}} %{{buildroot}}/usr/share/doc/ocbrain/NOTICE.third
 /usr/share/doc/ocbrain/NOTICE.thirdparty
 
 %changelog
-* {changelog_date} Moncif <hello@ocbrain.io> - {VERSION}-1
+* {changelog_date} Mounsif <hello@ocbrain.io> - {VERSION}-1
 - Release {VERSION}
 """)
     print(f"[build] .spec written: {spec}")
@@ -656,7 +656,7 @@ def build_pkgbuild():
     license_report_sha256 = hashlib.sha256(license_report_path.read_bytes()).hexdigest()
     third_party_notice_sha256 = hashlib.sha256(third_party_notice_path.read_bytes()).hexdigest()
 
-    pb.write_text(f"""# Maintainer: Moncif <hello@ocbrain.io>
+    pb.write_text(f"""# Maintainer: Mounsif <hello@ocbrain.io>
 pkgname=ocbrain
 pkgver={VERSION}
 pkgrel=1

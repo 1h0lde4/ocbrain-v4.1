@@ -161,8 +161,8 @@ def test_debian_package_uses_usr_bin_and_usr_lib_for_managed_files(build_tree, m
     assert (docs / "NOTICE").read_bytes() == (root / "NOTICE").read_bytes()
     copyright_text = (docs / "copyright").read_text(encoding="utf-8")
     assert "Upstream source: https://github.com/1h0lde4/ocbrain-v4.1" in copyright_text
-    assert "Upstream contact: Moncif <hello@ocbrain.io>" in copyright_text
-    assert "Copyright 2026 Moncif (N4Z / 1h0lde4), for original project materials to which he holds the relevant rights." in copyright_text
+    assert "Upstream contact: Mounsif <hello@ocbrain.io>" in copyright_text
+    assert "Copyright 2026 Mounsif (N4Z / 1h0lde4), for original project materials to which he holds the relevant rights." in copyright_text
     assert "The claim does not cover third-party materials." in copyright_text
     assert "/usr/share/common-licenses/Apache-2.0" in copyright_text
     assert "Package: dependency-fixture" in copyright_text
@@ -629,7 +629,7 @@ def test_rpm_spec_declares_and_installs_its_binary_and_legal_sources(build_tree)
     assert parts[2] in {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
     assert parts[3].isdigit() and 1 <= int(parts[3]) <= 31
     assert parts[4].isdigit() and len(parts[4]) == 4
-    assert parts[5] == "Moncif"
+    assert parts[5] == "Mounsif"
     assert parts[6] == "<hello@ocbrain.io>"
     assert parts[7:] == ["-", "9.8.7-1"]
 

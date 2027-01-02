@@ -23,7 +23,7 @@ you confirm that:
   provenance and applicable terms to be reviewed.
 
 Contributors retain copyright in their own contributions. Submitting a
-contribution under Apache 2.0 does not assign that copyright to Moncif or
+contribution under Apache 2.0 does not assign that copyright to Mounsif or
 grant an exclusive right to relicense the contribution under proprietary terms.
 
 ## Contributions intended for separate commercial licensing

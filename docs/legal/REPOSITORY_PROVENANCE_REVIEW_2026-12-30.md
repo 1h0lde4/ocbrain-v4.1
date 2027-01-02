@@ -529,11 +529,7 @@ This closes the source/distribution packaging path for the legacy context DB wit
 
 ### 15.18 Copyright-holder name spelling requires owner confirmation
 
-The current root `NOTICE` uses the copyright name `Mounsif`; `pyproject.toml` package author metadata, `CONTRIBUTING.md`, the IP/provenance policy, and its copyright attribution example use `Moncif` (with the same `N4Z / 1h0lde4` identifiers). The repository evidence is internally inconsistent on the spelling of the personal name.
-
-Git history adds one piece of evidence: commit `12e20c2` (31 December 2026), authored by the repository owner's account, changed `NOTICE` from `Moncif` to `Mounsif` under the subject "Fix copyright name in NOTICE file". Whether the other copyright lines should follow is still to be confirmed.
-
-No file was silently normalized in this pass. The precise copyright-name spelling in the root notice requires confirmation by the rights-holder before the final legal attribution is frozen or a stable release is authorized. The GitHub account and email identifiers provide attribution context but do not independently establish the preferred legal spelling.
+**Resolved, 2 January 2027.** The repository owner confirmed that `Mounsif` is their name. `NOTICE` already used it, following commit `12e20c2` (31 December 2026, "Fix copyright name in NOTICE file"). The copyright attributions, package author and maintainer fields, and the owner declarations in the legal records, which had spelled it `Moncif`, now use the same spelling; the content of those declarations is unchanged. Earlier engineering records keep the spelling they were written with. The precise copyright-name spelling in the root notice requires confirmation by the rights-holder before the final legal attribution is frozen or a stable release is authorized. The GitHub account and email identifiers provide attribution context but do not independently establish the preferred legal spelling.
 
 
 ### 15.19 Android / Companion separation is guarded by a core-release regression test

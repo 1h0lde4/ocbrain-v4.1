@@ -12,7 +12,7 @@ license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 
 authors = [
-    { name = "Moncif (N4Z / 1h0lde4)", email = "hello@ocbrain.io" }
+    { name = "Mounsif (N4Z / 1h0lde4)", email = "hello@ocbrain.io" }
 ]
 
 keywords = [

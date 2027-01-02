@@ -1,7 +1,7 @@
 # OCBrain Intellectual Property and Provenance Policy
 
 **Status:** Draft policy proposed in PR #163; not a legal opinion, ownership instrument, contributor agreement, or governance act.  
-**Owner declaration:** Moncif (N4Z / 1h0lde4), dated 29 December 2026.  
+**Owner declaration:** Mounsif (N4Z / 1h0lde4), dated 29 December 2026.  
 **Intended effective point:** This public transition branch carries the proposed Apache 2.0 notice for the original materials described here; the default `main` branch changes only if and when the PR is merged. The draft PR status does not by itself suspend the license notice attached to a publicly accessible branch copy.
 
 ## 1. Purpose
@@ -14,7 +14,7 @@ It is a project publication and contribution policy. It does not independently e
 
 The declarant states that:
 
-- Moncif declares himself the sole owner and sole human contributor to OCBrain.
+- Mounsif declares himself the sole owner and sole human contributor to OCBrain.
 - OCBrain previously used the identity **OpenClaw Brain**. This reflected the original objective of developing a separately implemented local cognitive-brain service intended to integrate with the separate OpenClaw project through an API, reducing reliance on paid external AI providers. The project later outgrew that objective and adopted its current identity, **OCBrain (OverClocked Brain)**.
 - Existing implementations were studied for research and technical understanding. The declarant states that OCBrain was independently implemented from scratch and that no source code from the separate OpenClaw project was copied, incorporated, ported, or adapted into OCBrain.
 - The initial LICENSE line `Copyright (c) 2025 OpenClaw` was included by mistake and was not intended to attribute OCBrain authorship or ownership to the separate project.
@@ -58,7 +58,7 @@ The prospective Apache transition does not purport to revoke, amend, or retrospe
 
 The project-level attribution is:
 
-`Copyright 2026 Moncif (N4Z / 1h0lde4), for original project materials to which he holds the relevant rights.`
+`Copyright 2026 Mounsif (N4Z / 1h0lde4), for original project materials to which he holds the relevant rights.`
 
 The root `NOTICE` file is informational and must not be read as overriding file-specific copyright notices or third-party licenses.
 
@@ -111,7 +111,7 @@ Until a separate contribution procedure is adopted:
 - no contributor is deemed to assign copyright merely by opening an issue, discussing a proposal, reviewing code, or using GitHub;
 - do not promise proprietary relicensing of a third-party contribution unless an adequate separate written rights grant has been obtained before inclusion.
 
-If OCBrain later intends to offer dual licensing or proprietary relicensing of contributed material, a separate contributor agreement must be designed and reviewed before accepting the relevant contributions. Apache licensing alone does not give Moncif exclusive rights to relicense another contributor's work.
+If OCBrain later intends to offer dual licensing or proprietary relicensing of contributed material, a separate contributor agreement must be designed and reviewed before accepting the relevant contributions. Apache licensing alone does not give Mounsif exclusive rights to relicense another contributor's work.
 
 ## 9. Commercialization and brand
 
