@@ -276,3 +276,15 @@ Workers table). Moved out of the table below accordingly. `CoderWorker` and
 
 ---
 *This document distinguishes between debt (gaps), deferred items (intentional), and future work (not yet started). Update it as items are resolved or new issues are discovered.*
+
+
+## Addendum — Android / OCBrain Companion release boundary (1 January 2027)
+
+This addendum supersedes earlier statements in this register that treat an Android APK, Termux archive, python-for-android (p4a) build, or Android-specific dependency resolution as part of the OCBrain **core** release pipeline.
+
+- The current OCBrain core `Release Build` and `Protected Release Publisher` workflows contain no Android, Termux, APK, or p4a build, validation, artifact-download, required-asset, or publication steps.
+- Android-facing functionality is assigned to **OCBrain Companion**, a separate product/deliverable with its own implementation, target dependency graph, provenance review, validation, and release lifecycle.
+- The historical DEBT-034 missing-APK finding is superseded for the core release: absence of an Android APK or Termux archive is not a core-release failure.
+- The older DEBT-032 note about the Android p4a dependency list is a historical observation about a removed workflow path. It is not a current core-release dependency declaration or blocker. Any future Companion build must assess its own resolved Android dependency set and security/provenance controls.
+
+This scope correction does not claim that OCBrain Companion is implemented or released, and it does not dismiss or close any broader dependency-security alert whose applicability extends beyond the removed Android workflow.

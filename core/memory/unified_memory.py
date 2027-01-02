@@ -44,6 +44,8 @@ from core.memory.knowledge_event import (
     event_created, event_updated, event_promoted, event_deleted,
 )
 
+from core.runtime.paths import MEMORY_DIR
+
 logger = logging.getLogger("ocbrain.memory.unified")
 
 
@@ -282,7 +284,7 @@ class UnifiedMemory:
                  archive:  Optional[ArchiveBackend] = None,
                  l0_maxsize: int = 500,
                  archive_all: bool = False,
-                 db_prefix: str = ".data/memory",
+                 db_prefix: str = str(MEMORY_DIR),
                  governance: Optional["GovernanceKernel"] = None):
         self._l0      = _LRUWorkingMemory(maxsize=l0_maxsize)
         # D-9: this is the one place that creates and migrates the L1 schema (the main
@@ -1205,9 +1207,15 @@ class UnifiedMemory:
 _unified_memory: Optional[UnifiedMemory] = None
 
 
-def get_unified_memory(db_prefix: str = ".data/memory") -> UnifiedMemory:
-    """Return (or create) the shared UnifiedMemory singleton."""
+def get_unified_memory(db_prefix: Optional[str] = None) -> UnifiedMemory:
+    """Return (or create) the shared UnifiedMemory singleton.
+
+    By default the persistent backend prefix follows the installation-aware
+    MEMORY_DIR. Callers may still provide an explicit prefix for isolated stores.
+    """
     global _unified_memory
     if _unified_memory is None:
-        _unified_memory = UnifiedMemory(db_prefix=db_prefix)
+        _unified_memory = UnifiedMemory(
+            db_prefix=str(MEMORY_DIR) if db_prefix is None else db_prefix
+        )
     return _unified_memory

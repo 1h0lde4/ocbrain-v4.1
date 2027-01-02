@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+### 1.0.0 Pre-Alpha: Apache 2.0 licensing, version reset and packaging (PR #163)
+
+This is a new 1.0.0 line, separate from the "[1.0.0] — initial release" entry at the bottom of this file.
+
+- **License:** original project materials move from AGPL-3.0 to Apache 2.0. See `LICENSE`, `NOTICE` and
+  `docs/legal/`.
+- **The version number goes down, from 2.1.1 to 1.0.0.** The update check and package managers treat 1.0.0 as
+  older than 2.1.1, so they will not offer it. Reinstall explicitly.
+- **The `v1.0.0` Git tag was moved** to the Apache line; see the license history record, section 3.2.
+- **In-app updates work only in source checkouts.** Wheel users upgrade with pip; packaged installs reinstall.
+- **Packaged installs keep writable state in a per-user directory** and migrate older state on first start.
+  `OCBRAIN_STATE_DIR` overrides the state location and must be an absolute path.
+- **Hugging Face, spaCy and Whisper models are pinned** to exact revisions or checksums; Ollama models still
+  use mutable tags. If a pin cannot be loaded, the feature degrades or turns off instead of downloading an
+  unpinned copy.
+- **Shipped modules are synchronised at startup** in packaged installs; see "Packaged installs" in `README.md`.
+- **spaCy moves to 3.8** with `en_core_web_sm` 3.8.0, because 3.7 cannot be installed on Python 3.13+.
+- **State is no longer relative to the launch directory.** A source checkout reads `.data` in the checkout. If you
+  used to start OCBrain from another directory, startup warns you; set `OCBRAIN_STATE_DIR` to that `.data`.
+
 ### Security: API token handling (DEBT-025). **Action may be required when you upgrade**
 
 - **The token file must be private.** On Linux/macOS any group or other permission bit on the file refuses it; on

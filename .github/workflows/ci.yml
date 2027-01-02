@@ -60,6 +60,48 @@ jobs:
             python3 scripts/check_packet_ownership.py --packet "$PACKET"
           fi
 
+  python-distributions:
+    name: build and verify Python distributions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install pinned Python packaging tools
+        run: |
+          python -m pip install --disable-pip-version-check \
+            build==1.6.1 setuptools==84.2.1 wheel==0.45.1
+
+      - name: Build source distribution and wheel
+        run: python -m build --no-isolation --sdist --wheel --outdir dist
+
+      - name: Upload built Python archives for inspection
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-distribution-build-output
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: warn
+
+      - name: Verify PEP 639 license metadata and archive contents
+        run: python scripts/verify_python_distributions.py --dist-dir dist
+
+      - name: Upload inspected Python distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-distributions
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+
   tests_matrix:
     name: tests (${{ matrix.python-version }})
     runs-on: ubuntu-latest
@@ -88,6 +130,40 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+
+      - name: Smoke test the pinned pip-licenses release inventory command
+        if: matrix.python-version == '3.12'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv .audit-tools
+          .audit-tools/bin/python -m pip install --disable-pip-version-check "pip-licenses==6.0.2"
+          TARGET_PYTHON="$(python -c 'import sys; print(sys.executable)')"
+          .audit-tools/bin/pip-licenses --python "$TARGET_PYTHON" \
+            --from=mixed --format=json \
+            --with-license-files --with-notices --with-notice-files --with-urls --with-authors --without-paths \
+            --output-file /tmp/ocbrain-third-party-licenses.json
+          "$TARGET_PYTHON" - <<'PY'
+          import json
+          from pathlib import Path
+
+          records = json.loads(
+              Path("/tmp/ocbrain-third-party-licenses.json").read_text(encoding="utf-8")
+          )
+          if not isinstance(records, list) or not records:
+              raise SystemExit("pip-licenses returned an empty or invalid package inventory")
+          required = {"Name", "Version", "License", "LicenseTexts"}
+          for index, record in enumerate(records):
+              if not isinstance(record, dict):
+                  raise SystemExit(f"record {index} is not a JSON object")
+              missing = required - record.keys()
+              if missing:
+                  raise SystemExit(f"record {index} is missing fields: {sorted(missing)}")
+              leaked_paths = {"LicenseFiles", "NoticeFiles"} & record.keys()
+              if leaked_paths:
+                  raise SystemExit(f"unexpected filesystem path fields: {sorted(leaked_paths)}")
+          print(f"pip-licenses 6.0.2 inventory smoke test passed for {len(records)} distributions")
+          PY
 
       - name: Record the SQLite runtime this leg loads (print-only)
         # Evidence only; it never gates and never fails the job. The G4 migration's support floor
@@ -196,18 +272,21 @@ jobs:
 
   tests:
     # AGGREGATE: the single required check; the name `tests` is preserved on purpose (no
-    # branch-protection change). Green only if the matrix result AND both independent
-    # per-interpreter receipts are exactly `success`. It never relies on the matrix result alone.
+    # branch-protection change). Green only if the Python matrix, distribution verification,
+    # Windows token ACL, and Windows workflow-claim jobs all succeed.
     name: tests
-    needs: [tests_matrix]
+    needs: [tests_matrix, python-distributions, token-acl-windows, workflow-claim-windows]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Require the matrix result and both Python completion receipts to succeed
+      - name: Require the matrix, distribution, and Windows invariant jobs to succeed
         env:
           MATRIX_RESULT: ${{ needs.tests_matrix.result }}
           PYTHON_311_RESULT: ${{ needs.tests_matrix.outputs.python_311_result }}
           PYTHON_312_RESULT: ${{ needs.tests_matrix.outputs.python_312_result }}
+          PYTHON_DISTRIBUTIONS_RESULT: ${{ needs.python-distributions.result }}
+          TOKEN_ACL_WINDOWS_RESULT: ${{ needs.token-acl-windows.result }}
+          WORKFLOW_CLAIM_WINDOWS_RESULT: ${{ needs.workflow-claim-windows.result }}
         run: |
           fail=0
           check() {
@@ -219,6 +298,9 @@ jobs:
           check "tests_matrix result" "$MATRIX_RESULT"
           check "Python 3.11 completion receipt" "$PYTHON_311_RESULT"
           check "Python 3.12 completion receipt" "$PYTHON_312_RESULT"
+          check "Python distributions" "$PYTHON_DISTRIBUTIONS_RESULT"
+          check "Windows token ACL" "$TOKEN_ACL_WINDOWS_RESULT"
+          check "Windows workflow claim" "$WORKFLOW_CLAIM_WINDOWS_RESULT"
           exit "$fail"
 
   token-acl-windows:

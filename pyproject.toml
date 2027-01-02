@@ -1,17 +1,18 @@
 [build-system]
-requires      = ["setuptools>=68", "wheel"]
+requires      = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name        = "ocbrain"
-version     = "2.0.0"
+dynamic     = ["version"]
 description = "OCBrain — local self-learning AI with modular expert models"
 readme      = "README.md"
-license     = { text = "MIT" }
+license     = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 
 authors = [
-    { name = "OCBrain", email = "hello@ocbrain.io" }
+    { name = "Mounsif (N4Z / 1h0lde4)", email = "hello@ocbrain.io" }
 ]
 
 keywords = [
@@ -20,10 +21,10 @@ keywords = [
 ]
 
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 2 - Pre-Alpha",
     "Intended Audience :: End Users/Desktop",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
+
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
@@ -41,7 +42,7 @@ dependencies = [
     "tomli-w>=1.0.0",
     "PyYAML>=6.0.1",
     "watchdog>=4.0.1",
-    "spacy>=3.7.0,<4.0",
+    "spacy>=3.8.0,<3.9.0",
     "chromadb==0.5.3",
     "sentence-transformers>=3.0.0,<4.0",
     "scipy>=1.11.0",
@@ -66,6 +67,7 @@ training = [
     "datasets>=2.17.0",
     "peft>=0.10.0",
     "bitsandbytes>=0.41.0",
+    "unsloth>=2024.12",
 ]
 voice = [
     "openai-whisper>=20231117",
@@ -86,14 +88,18 @@ all = [
 
 [project.scripts]
 ocbrain       = "interface.cli:cli"
-ocbrain-start = "main:main"
+ocbrain-start = "main:cli_start"
 
 [project.urls]
-Homepage      = "https://github.com/1h0lde4/OCBrain"
-Repository    = "https://github.com/1h0lde4/OCBrain"
-Issues        = "https://github.com/1h0lde4/OCBrain/issues"
-Releases      = "https://github.com/1h0lde4/OCBrain/releases"
-Documentation = "https://github.com/1h0lde4/OCBrain#readme"
+Homepage      = "https://github.com/1h0lde4/ocbrain-v4.1"
+Repository    = "https://github.com/1h0lde4/ocbrain-v4.1"
+Issues        = "https://github.com/1h0lde4/ocbrain-v4.1/issues"
+Releases      = "https://github.com/1h0lde4/ocbrain-v4.1/releases"
+Documentation = "https://github.com/1h0lde4/ocbrain-v4.1#readme"
+
+[tool.setuptools]
+# main.py is the target of the ocbrain-start console entry point.
+py-modules = ["main"]
 
 [tool.setuptools.packages.find]
 where   = ["."]
@@ -101,6 +107,7 @@ include = ["core*", "modules*", "learning*", "interface*", "install*"]
 
 [tool.setuptools.package-data]
 "*" = ["*.toml", "*.html", "*.css", "*.js", "*.png", "*.ico", "*.json"]
+"core" = ["defaults/*.toml", "defaults/config/*.toml", "defaults/config/*.yaml"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

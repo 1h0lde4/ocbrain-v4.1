@@ -1,48 +1,95 @@
-import asyncio
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent))
+"""Thread-safety stress test for BaseModule's retrieval cache.
 
-from modules.base import BaseModule
-from modules.embedding_fn import HashEmbeddingFunction
+Use an in-memory collection so this cache test does not initialize ChromaDB's
+native HNSW backend or mutate tracked persistent-store fixtures.
+"""
+
+import asyncio
+import threading
+from typing import Any
+
+from modules.base import BaseModule, _CACHE_LOCK, _CACHE_MAX_SIZE, _RETRIEVE_CACHE
+
+
+class InMemoryCollection:
+    """Minimal thread-safe collection surface used by retrieve() and ingest()."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._documents: dict[str, tuple[str, dict[str, Any]]] = {}
+
+    def count(self) -> int:
+        with self._lock:
+            return len(self._documents)
+
+    def query(self, query_texts, n_results, include):
+        del query_texts, include
+        with self._lock:
+            values = list(self._documents.values())[:n_results]
+        return {
+            "documents": [[document for document, _ in values]],
+            "metadatas": [[metadata for _, metadata in values]],
+        }
+
+    def upsert(self, documents, metadatas, ids) -> None:
+        with self._lock:
+            for document, metadata, identifier in zip(documents, metadatas, ids):
+                self._documents[identifier] = (document, metadata)
+
 
 class MockModule(BaseModule):
-    name = "mock"
-    async def run(self, task, context): pass
-    async def run_own(self, task, context): pass
+    name = "mock_concurrency_fixture"
 
-async def test_cache_concurrency(tmp_path, monkeypatch):
-    monkeypatch.setattr("modules.embedding_fn.get_embedding_function", lambda name: HashEmbeddingFunction())
-    mod = MockModule(modules_dir=tmp_path / "modules")
-    
-    # Fill the cache near limit
-    for i in range(120):
-        mod.retrieve(f"query_{i}")
-        
-    async def hammering_retrieve():
-        for i in range(100):
-            # This triggers a read + potentially a write (which might trigger a delete of oldest)
-            mod.retrieve(f"stress_{i}")
-            await asyncio.sleep(0)
+    def __init__(self) -> None:
+        # Deliberately bypass BaseModule.__init__: it creates a real
+        # PersistentClient and imports the native HNSW backend.
+        self.db = InMemoryCollection()
+        self._cache_scope = f"test:{self.name}"
 
-    async def hammering_ingest():
-        for i in range(100):
-            # This triggers a delete of all keys for this module
-            mod.ingest([f"new_content_{i}"])
-            await asyncio.sleep(0)
+    async def run(self, task: str, context):
+        raise NotImplementedError("the cache fixture does not execute tasks")
 
-    print("Starting concurrency hammer...")
-    # Run multiple retrievers and ingesters in parallel
+    async def run_own(self, task: str, context):
+        raise NotImplementedError("the cache fixture does not execute tasks")
+
+
+async def test_cache_concurrency():
+    mod = MockModule()
+    with _CACHE_LOCK:
+        for key in [key for key in _RETRIEVE_CACHE if key[0] == mod.name]:
+            del _RETRIEVE_CACHE[key]
+
     try:
+        # Fill the cache near its configured limit using deterministic data.
+        mod.ingest([f"seed_content_{i}" for i in range(120)])
+        for i in range(120):
+            mod.retrieve(f"query_{i}")
+
+        async def hammering_retrieve():
+            for i in range(100):
+                await asyncio.to_thread(mod.retrieve, f"stress_{i}")
+
+        async def hammering_ingest():
+            for i in range(100):
+                await asyncio.to_thread(mod.ingest, [f"new_content_{i}"])
+
+        # These operations run on worker threads, exercising the real
+        # RLock-protected cache and a thread-safe fake collection concurrently.
         await asyncio.gather(
-            hammering_retrieve(), hammering_retrieve(),
-            hammering_ingest(), hammering_ingest()
+            hammering_retrieve(),
+            hammering_retrieve(),
+            hammering_ingest(),
+            hammering_ingest(),
         )
-        print("Test finished without RuntimeError (lucky or GIL held strong).")
-    except RuntimeError as e:
-        print(f"CONCURRENCY BUG CONFIRMED: {e}")
-    except Exception as e:
-        print(f"Test failed with unexpected error: {e}")
+
+        with _CACHE_LOCK:
+            module_keys = [key for key in _RETRIEVE_CACHE if key[0] == mod.name]
+            assert len(module_keys) <= _CACHE_MAX_SIZE
+    finally:
+        with _CACHE_LOCK:
+            for key in [key for key in _RETRIEVE_CACHE if key[0] == mod.name]:
+                del _RETRIEVE_CACHE[key]
+
 
 if __name__ == "__main__":
     asyncio.run(test_cache_concurrency())

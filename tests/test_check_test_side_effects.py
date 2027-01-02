@@ -20,6 +20,7 @@ def test_snapshot_covers_untracked_nested_files_and_empty_directories(tmp_path):
     assert state["modules/generated/knowledge.db/chroma.sqlite3"]["kind"] == "file"
     assert state["modules/empty-generated-dir"]["kind"] == "directory"
     assert state["data"]["kind"] == "missing"
+    assert state[".data"]["kind"] == "missing"
     assert state["workspace"]["kind"] == "missing"
 
 
@@ -121,4 +122,15 @@ def test_verify_detects_symlink_and_directory_changes(tmp_path):
         link.symlink_to(generated, target_is_directory=True)
     except (OSError, NotImplementedError) as exc:
         pytest.skip(f"symlink creation unavailable: {exc}")
+    assert main(["--verify", str(baseline), "--root", str(tmp_path)]) == 1
+
+
+def test_verify_detects_runtime_state_writes(tmp_path):
+    baseline = tmp_path / "baseline.json"
+    assert main(["--snapshot", str(baseline), "--root", str(tmp_path)]) == 0
+
+    runtime_state = tmp_path / ".data" / "memory"
+    runtime_state.mkdir(parents=True)
+    (runtime_state / "archive.db").write_bytes(b"generated runtime state")
+
     assert main(["--verify", str(baseline), "--root", str(tmp_path)]) == 1

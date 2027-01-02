@@ -128,7 +128,9 @@ async def test_d_legacy_orchestrator_save_failure_is_non_blocking_and_sanitized(
     router=MagicMock(); router.route=AsyncMock(return_value=RouteResult(answer=A,source="test"))
     orch=Orchestrator(modules={"knowledge":MagicMock()},context=ctx,router=router,
       memory=AsyncMock(),workflow_runtime=None,use_k42_frontend=False)
-    with patch("core.classifier_v3.classify",return_value=[{"module":"knowledge"}]), \
+    # Orchestrator imported classify at module load, so patch the binding
+    # actually used by its legacy path rather than the source module attribute.
+    with patch("core.orchestrator.classify",return_value=[{"module":"knowledge"}]), \
          patch("core.parser.parse",return_value=_parsed()), \
          patch("core.shadow.shadow_learner.shadow_learner.record_interaction"),caplog.at_level(logging.WARNING):
         answer=await orch.handle(Q,execution_id=S)

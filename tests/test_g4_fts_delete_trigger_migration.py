@@ -984,15 +984,17 @@ def test_composition_root_fails_closed_on_a_refused_state(tmp_path, state, versi
     at the composition root. A refused database must stop that import with the
     explicit error and leave the database exactly as it was -- nothing on the
     way catches it and carries on with a degraded memory."""
-    path = tmp_path / ".data" / "memory" / "unified.db"
+    state_dir = tmp_path / ".data"
+    path = state_dir / "memory" / "unified.db"
     if tamper:
         db = _tampered_db(path, tamper, version, journal_mode)
     else:
         db = make_legacy_db(path, user_version=version, journal_mode=journal_mode)
     before = snapshot(db)
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import core.memory.assembly")
+    env = {**os.environ, "OCBRAIN_STATE_DIR": str(state_dir)}
     proc = subprocess.run([sys.executable, "-I", "-c", code, str(REPO_ROOT)], cwd=str(tmp_path),
-                          capture_output=True, text=True, timeout=180)
+                          env=env, capture_output=True, text=True, timeout=180)
     assert proc.returncode != 0, "startup must not succeed on a refused database"
     assert "FtsSchemaRefusedError" in proc.stderr, proc.stderr[-800:]
     assert snapshot(db) == before
@@ -1271,13 +1273,15 @@ def test_floor_a_real_engine_below_the_floor_is_refused(tmp_path):
 def test_floor_composition_root_refuses_an_old_engine(tmp_path):
     if not _rank1_supported():
         pytest.skip("needs an engine at or above the floor to build the fixture")
-    path = tmp_path / ".data" / "memory" / "unified.db"
+    state_dir = tmp_path / ".data"
+    path = state_dir / "memory" / "unified.db"
     db = make_legacy_db(path)
     before = snapshot(db)
     code = ("import sqlite3, sys; sqlite3.sqlite_version_info = (3, 33, 0); "
             "sys.path.insert(0, sys.argv[1]); import core.memory.assembly")
+    env = {**os.environ, "OCBRAIN_STATE_DIR": str(state_dir)}
     proc = subprocess.run([sys.executable, "-I", "-c", code, str(REPO_ROOT)], cwd=str(tmp_path),
-                          capture_output=True, text=True, timeout=180)
+                          env=env, capture_output=True, text=True, timeout=180)
     assert proc.returncode != 0, "startup must not succeed on an unsupported engine"
     assert "UnsupportedSqliteVersionError" in proc.stderr, proc.stderr[-800:]
     assert snapshot(db) == before

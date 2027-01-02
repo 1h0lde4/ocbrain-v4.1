@@ -13,7 +13,10 @@ from typing import Optional
 
 log = logging.getLogger(__name__)
 
-DB_PATH = Path(__file__).parent.parent / "data" / "context.sqlite"
+
+from core.runtime.paths import DATA_DIR
+
+DB_PATH = DATA_DIR / "context.sqlite"
 
 
 class Turn:

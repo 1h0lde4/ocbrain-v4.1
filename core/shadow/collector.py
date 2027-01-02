@@ -1,6 +1,10 @@
 import json
 import os
 import logging
+from pathlib import Path
+from typing import Optional
+
+from core.runtime.paths import STATE_DIR
 
 logger = logging.getLogger("ocbrain.shadow.collector")
 
@@ -9,8 +13,8 @@ class ShadowCollector:
     Logs parallel executions of the system's internal reasoning against
     web-derived reasoning, building a dataset for future fine-tuning.
     """
-    def __init__(self, log_dir: str = ".data/shadow"):
-        self.log_dir = log_dir
+    def __init__(self, log_dir: Optional[str] = None):
+        self.log_dir = str(Path(log_dir) if log_dir is not None else STATE_DIR / "shadow")
         self._ensure_dir()
         self.log_file = os.path.join(self.log_dir, "shadow_log.jsonl")
 
@@ -36,7 +40,7 @@ class ShadowCollector:
         except Exception as e:
             logger.error(f"[ShadowCollector] Failed to write shadow log: {e}")
 
-    def export_training_dataset(self, output_path: str = ".data/shadow/training_dataset.jsonl", min_confidence: float = 0.8):
+    def export_training_dataset(self, output_path: Optional[str] = None, min_confidence: float = 0.8):
         """
         Generates a training-ready JSONL dataset from the shadow logs,
         filtering out low-confidence responses.
@@ -46,6 +50,9 @@ class ShadowCollector:
         if not os.path.exists(self.log_file):
             logger.warning("[ShadowCollector] No shadow logs available for export.")
             return
+
+        if output_path is None:
+            output_path = os.path.join(self.log_dir, "training_dataset.jsonl")
 
         exported_count = 0
         try:

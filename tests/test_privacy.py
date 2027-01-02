@@ -29,14 +29,14 @@ def test_can_crawl_enabled_module():
 # ---------------------------------------------------------------------------
 # wipe_module_data(): deletion containment (same class as CTX-EXPORT-001).
 #
-# wipe_module_data() does shutil.rmtree on ROOT/data/{raw,chunks}/<module_name>.
+# wipe_module_data() does shutil.rmtree on DATA_DIR/{raw,chunks}/<module_name>.
 # The test that used to be here replaced PrivacyGuard with a stub and then
 # called shutil.rmtree itself, so it exercised the standard library, not
 # OCBrain, and would have passed against ANY implementation -- including a
 # broken one. These tests run the real method.
 #
-# The method builds its paths from Path(__file__), so pointing
-# core.privacy.__file__ at a temp tree keeps every deletion inside tmp_path.
+# The method builds its paths from core.runtime.paths.DATA_DIR, so pointing
+# core.privacy.DATA_DIR at a temp tree keeps every deletion inside tmp_path.
 #
 # SAFETY: a red run of a deletion-exploit test *executes the exploit*. Every
 # payload below must therefore resolve inside tmp_path. In particular a bare
@@ -51,7 +51,7 @@ def fake_repo(tmp_path, monkeypatch):
     import core.privacy as pmod
     root = tmp_path / "fake_repo"
     (root / "core").mkdir(parents=True)
-    monkeypatch.setattr(pmod, "__file__", str(root / "core" / "privacy.py"))
+    monkeypatch.setattr(pmod, "DATA_DIR", root / "data")
     return root
 
 
@@ -135,3 +135,21 @@ def test_wipe_module_data_rejects_non_names_before_deleting_anything(fake_repo, 
         PrivacyGuard().wipe_module_data(bad)
 
     assert raw.exists() and chunks.exists()
+
+
+def test_wipe_all_removes_shared_data_root_only(fake_repo):
+    from core.privacy import PrivacyGuard
+    _seed(fake_repo, "raw", "coding")
+    _seed(fake_repo, "chunks", "coding")
+    (fake_repo / "data" / "context.sqlite").write_bytes(b"sqlite")
+    outside = fake_repo / "outside.sqlite"
+    outside.write_bytes(b"keep")
+
+    PrivacyGuard().wipe_all()
+
+    assert (fake_repo / "data" / "raw").is_dir()
+    assert list((fake_repo / "data" / "raw").iterdir()) == []
+    assert (fake_repo / "data" / "chunks").is_dir()
+    assert list((fake_repo / "data" / "chunks").iterdir()) == []
+    assert not (fake_repo / "data" / "context.sqlite").exists()
+    assert outside.is_file()

@@ -7,6 +7,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Dict, Any
 
+from core.runtime.paths import STATE_DIR
+
 logger = logging.getLogger("ocbrain.runtime.state")
 
 
@@ -43,7 +45,7 @@ class StateStore:
     Manages runtime state (maturity scores, training data) in SQLite.
     Implements an async write queue to batch I/O and prevent blocking.
     """
-    def __init__(self, db_path: str = ".data/runtime_state.sqlite"):
+    def __init__(self, db_path: str | Path = STATE_DIR / "runtime_state.sqlite"):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()

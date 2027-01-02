@@ -52,7 +52,6 @@ import signal
 from pathlib import Path
 
 import uvicorn
-from core.runtime.state import state_store
 
 ROOT = Path(__file__).parent
 if str(ROOT) not in sys.path:
@@ -63,6 +62,10 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
 log = logging.getLogger("ocbrain")
+
+# Imported only after persistent-data migrations succeed. Shutdown helpers and
+# cli_start() use this module-level reference after main() returns.
+state_store = None
 
 
 async def check_ollama() -> bool:
@@ -111,19 +114,25 @@ async def prewarm_models(modules: dict):
 
 
 async def main():
+    global state_store
     print("=" * 55)
     
-    # Step 0: State Store
-    await state_store.start()
-
-    # Step 1: Migrations
-    log.info("Running schema migrations...")
+    # Step 0: Persistent-data schema migrations.
+    # The legacy wheel-layout import, if applicable, already ran while runtime
+    # paths were prepared. Apply normal update migrations before any state DB
+    # object opens its destination and may create a new, empty database.
+    log.info("Running persistent-data schema migrations...")
     try:
         from core.migrator import run_migrations
         run_migrations()
     except Exception as e:
         log.error(f"Migration failed: {e}")
         sys.exit(1)
+
+    # Step 1: Start state services only after schema compatibility is established.
+    from core.runtime.state import state_store as _runtime_state_store
+    state_store = _runtime_state_store
+    await state_store.start()
 
     # Step 2: Config + version
     from core.config import config
@@ -538,6 +547,8 @@ async def _shutdown_abandoned_watchdogs(workflow_runtime, *, wait_s: float = ABA
     try:
         from core.config import config as _cfg
         _cfg.flush()
+        if state_store is None:
+            raise RuntimeError("StateStore was not initialized before shutdown")
         await asyncio.wait_for(state_store.stop(), timeout=wait_s)
     except Exception:
         log.exception("Flush before forced termination failed")
@@ -550,7 +561,8 @@ def _handle_sigterm(sig, frame):
     sys.exit(0)
 
 
-if __name__ == "__main__":
+def cli_start() -> None:
+    """Synchronous console-script entrypoint for the long-running service."""
     signal.signal(signal.SIGTERM, _handle_sigterm)
     try:
         asyncio.run(main())
@@ -558,6 +570,11 @@ if __name__ == "__main__":
         log.info("Stopped.")
     finally:
         from core.config import config as _cfg
-        _cfg.flush()          # persist any deferred model state
-        asyncio.run(state_store.stop())
+        _cfg.flush()
+        if state_store is not None:
+            asyncio.run(state_store.stop())
+
+
+if __name__ == "__main__":
+    cli_start()
 

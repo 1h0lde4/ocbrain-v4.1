@@ -7,12 +7,32 @@ brain_version  = state of trained weights + KB + context
 app_version    = code version (pyproject.toml / version.txt)
 """
 import json
+import os
+import tempfile
 import time
+from importlib.metadata import PackageNotFoundError, version as distribution_version
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-BRAIN_STATE_PATH = Path(__file__).parent.parent / "data" / "brain_state.json"
-APP_VERSION_PATH = Path(__file__).parent.parent / "version.txt"
+from core.runtime.paths import DATA_DIR, RESOURCE_ROOT
+
+CURRENT_SCHEMA_VERSION = 2
+BRAIN_STATE_PATH = DATA_DIR / "brain_state.json"
+APP_VERSION_PATH = RESOURCE_ROOT / "version.txt"
+
+def current_app_version() -> str:
+    """Resolve the app version from a source/frozen file or installed wheel metadata."""
+    try:
+        value = APP_VERSION_PATH.read_text(encoding="utf-8").strip()
+        if value:
+            return value
+    except OSError:
+        pass
+    try:
+        return distribution_version("ocbrain")
+    except PackageNotFoundError:
+        return "0.0.0"
+
 
 
 @dataclass
@@ -30,10 +50,10 @@ class ModuleBrainState:
 @dataclass
 class BrainState:
     brain_version: str = "2.0.0"
-    app_version: str = "2.0.0"
+    app_version: str = field(default_factory=current_app_version)
     created_at: str = ""
     last_updated: str = ""
-    schema_version: int = 2          # increments when migrations run
+    schema_version: int = CURRENT_SCHEMA_VERSION  # persisted-data schema; independent of app version
     modules: dict = field(default_factory=dict)
     total_queries_handled: int = 0
     distillation_runs: int = 0
@@ -50,26 +70,46 @@ class BrainVersionManager:
     def __init__(self):
         BRAIN_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
         self._state = self._load()
+        self._state.app_version = current_app_version()
 
     def _load(self) -> BrainState:
         if BRAIN_STATE_PATH.exists():
             try:
                 data = json.loads(BRAIN_STATE_PATH.read_text())
+                if not isinstance(data, dict):
+                    raise ValueError("brain-state document must be a JSON object")
+                # Files written before schema_version was introduced are treated
+                # as the oldest supported data format, so every required step
+                # runs rather than inheriting the newest dataclass default.
+                data.setdefault("schema_version", 1)
                 return BrainState(**{
                     k: v for k, v in data.items()
                     if k in BrainState.__dataclass_fields__
                 })
-            except Exception:
-                pass
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Cannot read persisted brain-state/schema marker at {BRAIN_STATE_PATH}; "
+                    "refusing to replace it with a fresh default state."
+                ) from exc
         return BrainState()
 
     def _save(self):
         self._state.last_updated = time.strftime(
             "%Y-%m-%dT%H:%M:%SZ", time.gmtime()
         )
-        BRAIN_STATE_PATH.write_text(
-            json.dumps(asdict(self._state), indent=2)
-        )
+        # Replace atomically: a partially written file stops the next startup.
+        payload = json.dumps(asdict(self._state), indent=2)
+        target = Path(os.path.realpath(BRAIN_STATE_PATH))
+        descriptor, temporary = tempfile.mkstemp(prefix=".brain_state-", dir=target.parent)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, target)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
 
     @property
     def brain_version(self) -> str:
@@ -77,10 +117,7 @@ class BrainVersionManager:
 
     @property
     def app_version(self) -> str:
-        try:
-            return APP_VERSION_PATH.read_text().strip()
-        except Exception:
-            return "2.0.0"
+        return current_app_version()
 
     @property
     def schema_version(self) -> int:
@@ -126,7 +163,7 @@ class BrainVersionManager:
 
     def needs_migration(self) -> bool:
         """True if brain schema is behind current app's expected schema."""
-        return self._state.schema_version < 2   # update as schema evolves
+        return self._state.schema_version < CURRENT_SCHEMA_VERSION
 
 
 brain_version_manager = BrainVersionManager()

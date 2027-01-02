@@ -110,6 +110,8 @@ def server(tmp_path):
     env[auth.ENV_TOKEN_FILE] = str(tmp_path / "api_token")
     env.pop(auth.ENV_MODE, None)   # default: authentication required
     app_dir = _copy_app(tmp_path / "app")
+    # Keep the child server state in its copied app, not the test process root.
+    env["OCBRAIN_STATE_DIR"] = str(app_dir / ".data")
     with open(log_file, "wb") as log:
         proc = subprocess.Popen(
             [sys.executable, str(app_dir / "main.py")], cwd=tmp_path, env=env, stdout=log, stderr=subprocess.STDOUT,
@@ -125,7 +127,7 @@ def server(tmp_path):
             if time.monotonic() > deadline:
                 pytest.fail(f"main.py did not answer within {STARTUP_TIMEOUT_S:.0f} s:\n{_log_tail(log_file)}")
             time.sleep(0.5)
-        yield proc, tmp_path, log_file
+        yield proc, app_dir, log_file
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -151,8 +153,8 @@ def _stop(proc, sig, bound_s: float) -> float:
 
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT], ids=["SIGTERM", "SIGINT"])
 def test_a_pending_denial_window_is_persisted_when_the_server_is_stopped(server, sig):
-    proc, cwd, log_file = server
-    db_file = cwd / ".data" / "events" / "stream.db"
+    proc, app_dir, log_file = server
+    db_file = app_dir / ".data" / "events" / "stream.db"
     _open_a_denial_window(3)
     assert _auth_rows(db_file) == [], "the window is still open: nothing may be persisted yet"
 
@@ -167,8 +169,8 @@ def test_a_pending_denial_window_is_persisted_when_the_server_is_stopped(server,
 
 
 def test_a_broken_store_does_not_stop_the_server_from_exiting_and_the_loss_is_reported(server):
-    proc, cwd, log_file = server
-    db_file = cwd / ".data" / "events" / "stream.db"
+    proc, app_dir, log_file = server
+    db_file = app_dir / ".data" / "events" / "stream.db"
     _open_a_denial_window(3)
     db_file.rename(db_file.with_name("stream.db.bak"))
     db_file.mkdir()                        # every sqlite3.connect() on this path now fails
@@ -197,8 +199,8 @@ def _lock_exclusively(db_file: Path) -> sqlite3.Connection:
 
 
 def test_a_locked_store_delays_the_exit_by_no_more_than_its_busy_timeout(server):
-    proc, cwd, log_file = server
-    db_file = cwd / ".data" / "events" / "stream.db"
+    proc, app_dir, log_file = server
+    db_file = app_dir / ".data" / "events" / "stream.db"
     _open_a_denial_window(3)
     lock = _lock_exclusively(db_file)
     try:

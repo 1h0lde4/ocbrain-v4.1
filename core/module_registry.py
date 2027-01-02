@@ -18,8 +18,7 @@ from typing import Optional
 
 from core.module_paths import InvalidModuleName, module_child
 from modules.base import BaseModule, module_storage_root
-
-MODULES_DIR = Path(__file__).parent.parent / "modules"
+from core.runtime.paths import MODULES_DIR
 _SKIP = {"__pycache__", "_template", "base"}
 _NAMESPACE_PREFIX = "_ocbrain_registry_"
 _REGISTRY_LOCK = threading.RLock()

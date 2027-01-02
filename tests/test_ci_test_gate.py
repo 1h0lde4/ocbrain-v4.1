@@ -388,13 +388,21 @@ def _recorder(tmp: Path, name: str, python: str, job_status: str, suite: str, ga
     return proc.returncode, lines
 
 
-def _aggregate_passes(tmp: Path, name: str, matrix: str, r311: str, r312: str) -> bool:
+def _aggregate_passes(
+    tmp: Path, name: str, matrix: str, r311: str, r312: str,
+    distributions: str = "success",
+    token_acl: str = "success",
+    workflow_claim: str = "success",
+) -> bool:
     steps = _workflow()["jobs"]["tests"]["steps"]
     assert len(steps) == 1
     ctx = {
         "needs.tests_matrix.result": matrix,
         "needs.tests_matrix.outputs.python_311_result": r311,
         "needs.tests_matrix.outputs.python_312_result": r312,
+        "needs.python-distributions.result": distributions,
+        "needs.token-acl-windows.result": token_acl,
+        "needs.workflow-claim-windows.result": workflow_claim,
     }
     env = {k: _expand(v, ctx) for k, v in steps[0]["env"].items()}
     return _bash(tmp, name, steps[0]["run"], env).returncode == 0
@@ -405,11 +413,11 @@ def _aggregate_passes(tmp: Path, name: str, matrix: str, r311: str, r312: str) -
 
 def test_ci_job_set_and_permissions_are_the_expected_ones() -> None:
     doc = _workflow()
-    # "workflow-claim-windows" (DEBT-028 / ADR-KERNEL-10, PROPOSED) is an INDEPENDENT job: it
-    # runs the instance-guard tests, including a real two-process kill test, on Windows. It is
-    # deliberately not a dependency of the "tests" receipt job and not a required check.
+    # The aggregate required check consumes the distribution build and both Windows invariants,
+    # in addition to the Python 3.11/3.12 matrix receipts.
     assert set(doc["jobs"]) == {
-        "drift-and-ownership", "tests_matrix", "tests", "token-acl-windows", "workflow-claim-windows",
+        "drift-and-ownership", "python-distributions", "tests_matrix", "tests",
+        "token-acl-windows", "workflow-claim-windows",
     }
     assert doc["permissions"] == {"contents": "read"}
 
@@ -476,16 +484,27 @@ def test_ci_nothing_tolerates_failure_or_can_skip_the_suite_gate_or_recorder() -
     assert all(not _tolerates_failure(st) for st in agg["steps"]) and all("if" not in st for st in agg["steps"])
 
 
+def test_ci_aggregate_rejects_each_distribution_or_windows_invariant_failure(tmp_path: Path) -> None:
+    assert not _aggregate_passes(tmp_path, "distribution-fails", "success", "success", "success", distributions="failure")
+    assert not _aggregate_passes(tmp_path, "token-acl-fails", "success", "success", "success", token_acl="failure")
+    assert not _aggregate_passes(tmp_path, "claim-fails", "success", "success", "success", workflow_claim="failure")
+
+
 def test_ci_aggregate_is_named_tests_and_consumes_the_matrix_result_and_both_receipts() -> None:
     agg = _workflow()["jobs"]["tests"]
     assert agg["name"] == "tests"
-    assert (agg["needs"] if isinstance(agg["needs"], list) else [agg["needs"]]) == ["tests_matrix"]
+    assert (agg["needs"] if isinstance(agg["needs"], list) else [agg["needs"]]) == [
+        "tests_matrix", "python-distributions", "token-acl-windows", "workflow-claim-windows"
+    ]
     assert _always(agg["if"])
     assert len(agg["steps"]) == 1
     assert agg["steps"][0]["env"] == {
         "MATRIX_RESULT": "${{ needs.tests_matrix.result }}",
         "PYTHON_311_RESULT": "${{ needs.tests_matrix.outputs.python_311_result }}",
         "PYTHON_312_RESULT": "${{ needs.tests_matrix.outputs.python_312_result }}",
+        "PYTHON_DISTRIBUTIONS_RESULT": "${{ needs.python-distributions.result }}",
+        "TOKEN_ACL_WINDOWS_RESULT": "${{ needs.token-acl-windows.result }}",
+        "WORKFLOW_CLAIM_WINDOWS_RESULT": "${{ needs.workflow-claim-windows.result }}",
     }
 
 

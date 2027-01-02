@@ -1,0 +1,68 @@
+OCBrain
+Copyright 2026 Mounsif (N4Z / 1h0lde4), for original project materials to which he holds the relevant rights.
+
+Historical project context and attribution correction
+The owner states that OCBrain previously used the identity "OpenClaw Brain".
+That name reflected the original objective of developing a separately
+implemented local cognitive-brain service intended to integrate with the
+separate OpenClaw project through an API, reducing reliance on paid external
+AI providers. The project later outgrew that initial objective and adopted
+its current identity, OCBrain (OverClocked Brain).
+
+The initial repository LICENSE mistakenly included the line
+"Copyright (c) 2025 OpenClaw". The owner confirms that this was an erroneous
+entry, not an intended attribution of OCBrain authorship or ownership to the
+separate project. The owner further declares that OCBrain was independently
+implemented from scratch after studying existing implementations, and that
+no source code from the separate OpenClaw project was copied, incorporated,
+ported, or adapted into OCBrain.
+
+These are owner/declarant statements, not independent forensic findings.
+The historical name, integration objective, research activity, and erroneous
+copyright entry do not establish source-code reuse, common ownership,
+affiliation, sponsorship, endorsement, or permission to use third-party
+materials.
+
+Third-party materials
+Third-party software, dependencies, fonts, images, icons, datasets, models,
+documentation, and other assets retain their own copyrights and applicable
+license terms. This NOTICE does not relicense those materials or imply that
+they are owned by the OCBrain project rights-holder. Consult the relevant
+upstream notices and license texts.
+
+AI-assisted development
+AI tools and providers were used as development assistance throughout this
+project. This includes but is not limited to: code generation, refactoring,
+documentation writing, test creation, architectural discussion, and debugging
+assistance via large language models (including but not limited to models
+from Anthropic, OpenAI, and others accessed via API or local inference).
+
+This disclosure does not assert that every AI-assisted or AI-generated portion
+is independently copyrightable or that provider/third-party rights are
+displaced. Applicable provider terms and the provenance of particular
+materials remain relevant. The project owner claims rights only in protectable original human-authored
+contributions and any protectable selection or arrangement of the compilation.
+This is not a claim of exclusive copyright in all AI-assisted or generated
+output.
+
+Source-code similarity and provenance
+No automated source-code similarity audit has been performed against public
+corpora to identify potential matches with existing open-source or proprietary
+codebases. The owner declares that OCBrain was independently implemented from
+scratch based on original architectural designs documented in the project's
+architecture/ and docs/ directories. The project's Git history (available at
+https://github.com/1h0lde4/ocbrain-v4.1) records all contributions.
+
+The project banner image (assets/ocbrain-banner.png) was generated using AI
+image-generation tools and is included as a project asset. This statement does
+not assert that the generated image is independently copyrightable or displace
+any applicable provider terms or third-party rights.
+
+Trademarks
+The names OCBrain and OverClocked Brain, project logos, and other brand
+identifiers are not licensed as trademarks by the Apache License, Version 2.0.
+No trademark permission is granted except as provided by applicable law and
+the limited permissions in Section 6 of that license.
+
+This NOTICE is informational. It does not modify the Apache License, Version 2.0,
+create an ownership instrument, or override notices attached to individual files.

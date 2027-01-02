@@ -36,6 +36,7 @@ data/api_token
 data/context.sqlite
 data/context.sqlite-shm
 data/context.sqlite-wal
+data/context.sqlite-journal
 data/brain_state.json
 
 # Per-module trained artifacts
@@ -96,6 +97,8 @@ ocbrain -v4-fixed/
 # .data/test_ordering.sqlite, .data/test_state.sqlite -- all genuinely
 # generated/mutated by every test run, none are curated fixtures.)
 .data/memory/*.db
+.data/.ocbrain-migrations/
+.data/legacy-migration-conflicts/
 .data/memory/cognitive/*.json
 .data/events/
 .data/learning/

@@ -349,7 +349,7 @@ step_core_b() {
 
     # 3. spacy — resolver now has numpy and typer already locked
     pip_install "spacy" \
-        "spacy>=3.7.0,<3.8" \
+        "spacy>=3.8.0,<3.9.0" \
         --quiet \
         && ok "spacy ✓" \
         || warn "spacy failed — classifier will use keyword-only mode"
@@ -507,7 +507,14 @@ step_sentence_transformers() {
 
 # ── Project editable install ──────────────────────────────────────────────────
 step_project() {
-    [[ -f version.txt ]] || echo "2.1.0" > version.txt
+    local project_version=""
+    if [[ -f version.txt ]]; then
+        project_version="$(<version.txt)"
+    fi
+    if [[ ! "$project_version" =~ [^[:space:]] ]]; then
+        die "version.txt is missing or empty; refusing to invent a project version"
+        return 1
+    fi
 
     pip_install "ocbrain (editable)" \
         -e . --quiet \
@@ -516,25 +523,47 @@ step_project() {
 
 # ── spaCy model ───────────────────────────────────────────────────────────────
 step_spacy_model() {
-    if "$PYTHON" -c "import en_core_web_sm" &>/dev/null 2>&1; then
-        ok "spaCy model already installed"
+    if "$PYTHON" - <<'PY' >/dev/null 2>&1
+import json
+import sys
+from importlib.metadata import PackageNotFoundError, distribution
+
+try:
+    package = distribution("en-core-web-sm")
+except PackageNotFoundError:
+    raise SystemExit(1)
+
+if package.version != "3.8.0":
+    raise SystemExit(1)
+
+direct_url_text = package.read_text("direct_url.json") or "{}"
+try:
+    direct_url = json.loads(direct_url_text)
+except (TypeError, ValueError):
+    raise SystemExit(1)
+
+archive_info = direct_url.get("archive_info", {})
+hashes = archive_info.get("hashes", {})
+installed_sha256 = hashes.get("sha256")
+legacy_hash = archive_info.get("hash", "")
+if installed_sha256 is None and isinstance(legacy_hash, str) and legacy_hash.startswith("sha256="):
+    installed_sha256 = legacy_hash.split("=", 1)[1]
+if installed_sha256 != "1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85":
+    raise SystemExit(1)
+PY
+    then
+        ok "spaCy model 3.8.0 with verified wheel SHA-256 already installed"
         return 0
     fi
 
-    info "Downloading spaCy model en_core_web_sm..."
-
-    if "$PYTHON" -m spacy download en_core_web_sm --quiet 2>/tmp/ocbrain_spacy.err; then
-        ok "spaCy model ✓"
-    else
-        warn "spacy download command failed — trying direct pip URL..."
-        SPACY_WHL="https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl"
-        pip_install "en_core_web_sm (direct)" "$SPACY_WHL" --quiet \
-            && ok "spaCy model ✓ (direct URL)" \
-            || {
-                warn "spaCy model install failed — classifier will use keyword-only mode"
-                warn "Fix manually: source .venv/bin/activate && python -m spacy download en_core_web_sm"
-            }
-    fi
+    info "Installing the pinned spaCy model en_core_web_sm 3.8.0..."
+    SPACY_WHL="https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl#sha256=1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85"
+    pip_install "en_core_web_sm 3.8.0 (SHA-256 pinned)" "$SPACY_WHL" --quiet \
+        && ok "spaCy model 3.8.0 ✓" \
+        || {
+            warn "Pinned spaCy model install failed — classifier will use keyword-only mode"
+            warn "Review the wheel URL and SHA-256 in config/models_manifest.toml before retrying"
+        }
 }
 
 # ── Optional: training deps ───────────────────────────────────────────────────
@@ -559,6 +588,7 @@ step_training() {
         "transformers>=4.56.2" \
         "peft>=0.11.1" \
         "datasets>=2.19.2" \
+        "unsloth>=2024.12" \
         --quiet \
         && ok "  training stack ✓" \
         || warn "  training stack failed — some training features will be limited"

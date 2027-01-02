@@ -1169,6 +1169,7 @@ class TestEventStreamStatsAndLifecycle:
     def test_default_store_is_a_sqlite_store_under_the_working_directory(
             self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(event_stream_module, "STATE_DIR", tmp_path / ".data")
 
         default = EventStream()
 

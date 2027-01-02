@@ -1,22 +1,51 @@
-name: Release
+name: Release Build
 
 on:
   workflow_dispatch:
-    inputs:
-      version:
-        description: 'The release version tag (e.g., v2.0.0)'
-        required: true
-        default: 'v1.0.0'
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/release.yml"
+      - ".github/workflows/release-publish.yml"
+      - "core/**"
+      - "interface/**"
+      - "install/**"
+      - "modules/**"
+      - "config/**"
+      - "main.py"
+      - "requirements.txt"
+      - "pyproject.toml"
+      - "version.txt"
+      - "scripts/complete_license_inventory.py"
+      - "scripts/verify_release_assets.py"
+      - "scripts/verify_cpu_release_build.py"
+      - "scripts/verify_linux_package_lifecycle.py"
+      - "scripts/build_and_verify_arch_package.sh"
+      - "scripts/verify_windows_installer_lifecycle.ps1"
+      - "scripts/verify_macos_package_lifecycle.sh"
+      - "scripts/verify_legacy_wheel_migration.py"
+      - "tests/test_install_build.py"
+      - "tests/test_scripts.py"
+      - "README.md"
 
 permissions:
-  contents: write
+  contents: read
+
+# A new push to a pull request supersedes its earlier build, so cancel that one
+# instead of leaving its macOS jobs queued. Every other run gets its own group,
+# so manual release builds never cancel or wait on each other.
+concurrency:
+  group: release-build-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-linux:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
+      - name: Checkout exact event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -24,32 +53,88 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
 
-      - name: Write version file
-        run: |
-          echo "${{ github.event.inputs.version }}" | sed 's/^v//' > version.txt
+      - name: Verify Linux build architecture
         shell: bash
+        run: |
+          arch="$(uname -m)"
+          if [[ "$arch" != "x86_64" ]]; then
+            echo "::error::Linux release artifacts are named amd64 but this runner reports $arch"
+            exit 1
+          fi
+      - name: Install RPM build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install chromadb==0.5.3 numpy==1.26.4 scipy==1.13.1
-          pip install -r requirements.txt
-          pip install pyinstaller
+          python -m pip install --upgrade "pip==26.3.1"
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install chromadb==0.5.3 numpy==1.26.4 scipy==1.13.1
+          python -m pip install -r requirements.txt
+          python -m pip install "pyinstaller==6.22.3"
+          python scripts/verify_cpu_release_build.py
+
+      - name: Generate linux build-environment SBOM and license report
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          python -m venv .audit-tools
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            AUDIT_PY=".audit-tools/Scripts/python.exe"
+            AUDIT_LICENSES=".audit-tools/Scripts/pip-licenses.exe"
+          else
+            AUDIT_PY=".audit-tools/bin/python"
+            AUDIT_LICENSES=".audit-tools/bin/pip-licenses"
+          fi
+
+          # Audit tools stay isolated from the application/build environment.
+          "$AUDIT_PY" -m pip install --disable-pip-version-check \
+            "cyclonedx-bom==9.0.2" "pip-licenses==6.0.2"
+
+          TARGET_PYTHON="$(python -c 'import sys; print(sys.executable)')"
+          "$AUDIT_PY" -m cyclonedx_py environment "$TARGET_PYTHON" \
+            --spec-version 1.6 \
+            --output-format JSON \
+            --output-file "dist/build-environment-linux.sbom.cdx.json" \
+            --gather-license-texts \
+            --pyproject pyproject.toml
+
+          "$AUDIT_LICENSES" --python "$TARGET_PYTHON" \
+            --from=mixed --format=json \
+            --with-license-files --with-notices --with-notice-files --with-urls --with-authors --without-paths \
+            --output-file "dist/third-party-licenses-linux.json"
+
+          python scripts/complete_license_inventory.py \
+            --report "dist/third-party-licenses-linux.json"
+
+          python scripts/generate_third_party_notice.py \
+            --report "dist/third-party-licenses-linux.json" \
+            --output "dist/NOTICE.thirdparty"
+
+          python -m pip freeze --all > "dist/build-environment-linux.freeze.txt"
 
       - name: Build Binary
         run: python install/build.py binary
-
-      - name: Build Debian Package
-        run: python install/build.py deb
 
       - name: Build RPM Spec & PKGBUILD
         run: |
           python install/build.py rpm
           python install/build.py arch
 
+      - name: Build Debian Package
+        run: python install/build.py deb
+      - name: Verify Debian and RPM install, upgrade, and removal
+        run: python scripts/verify_linux_package_lifecycle.py --dist dist --repo-root .
+
+      - name: Build and verify Arch package install, upgrade, and removal
+        run: bash scripts/build_and_verify_arch_package.sh
+
       - name: Rename binary for release
         run: |
           mv dist/ocbrain dist/ocbrain-linux-amd64
+          mv dist/ocbrain-start dist/ocbrain-start-linux-amd64
 
       - name: Upload Linux Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -57,15 +142,35 @@ jobs:
           name: linux-artifacts
           path: |
             dist/ocbrain-linux-amd64
+            dist/ocbrain-start-linux-amd64
+            dist/LICENSE
+            dist/NOTICE
+            dist/NOTICE.thirdparty
             dist/*.deb
+            dist/*.rpm
             dist/*.spec
+            dist/*.pkg.tar.zst
             dist/PKGBUILD
+            dist/build-environment-linux.sbom.cdx.json
+            dist/build-environment-linux.freeze.txt
+            dist/third-party-licenses-linux.json
+          if-no-files-found: error
 
   build-windows:
     runs-on: windows-latest
     steps:
-      - name: Checkout code
+      - name: Checkout exact event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Checkout exact PR base for the legacy wheel fixture
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: legacy-source
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -73,37 +178,91 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
 
-      - name: Write version file
-        run: |
-          echo "${{ github.event.inputs.version }}" | sed 's/^v//' > version.txt
+      - name: Verify Windows build architecture
         shell: bash
+        run: |
+          arch="$(uname -m)"
+          processor="${PROCESSOR_ARCHITECTURE:-}"
+          if [[ "$arch" != "x86_64" ]] || [[ -n "$processor" && "$processor" != "AMD64" ]]; then
+            echo "::error::Windows release artifacts are named amd64 but this runner reports $arch/$processor"
+            exit 1
+          fi
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install chromadb==0.5.3 numpy==1.26.4 scipy==1.13.1
-          pip install -r requirements.txt
-          pip install pyinstaller
+          python -m pip install --upgrade "pip==26.3.1"
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install chromadb==0.5.3 numpy==1.26.4 scipy==1.13.1
+          python -m pip install -r requirements.txt
+          python -m pip install "pyinstaller==6.22.3" "build==1.6.1" "setuptools==84.2.1" "wheel==0.45.1"
+          python scripts/verify_cpu_release_build.py
 
       - name: Install NSIS
         run: |
-          choco install nsis -y
+          choco install nsis --version=3.13.0 --no-progress -y
           if not exist "C:\Program Files (x86)\NSIS\makensis.exe" exit /b 1
           "C:\Program Files (x86)\NSIS\makensis.exe" /VERSION
         shell: cmd
+
+      - name: Generate windows build-environment SBOM and license report
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          python -m venv .audit-tools
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            AUDIT_PY=".audit-tools/Scripts/python.exe"
+            AUDIT_LICENSES=".audit-tools/Scripts/pip-licenses.exe"
+          else
+            AUDIT_PY=".audit-tools/bin/python"
+            AUDIT_LICENSES=".audit-tools/bin/pip-licenses"
+          fi
+
+          # Audit tools stay isolated from the application/build environment.
+          "$AUDIT_PY" -m pip install --disable-pip-version-check \
+            "cyclonedx-bom==9.0.2" "pip-licenses==6.0.2"
+
+          TARGET_PYTHON="$(python -c 'import sys; print(sys.executable)')"
+          "$AUDIT_PY" -m cyclonedx_py environment "$TARGET_PYTHON" \
+            --spec-version 1.6 \
+            --output-format JSON \
+            --output-file "dist/build-environment-windows.sbom.cdx.json" \
+            --gather-license-texts \
+            --pyproject pyproject.toml
+
+          "$AUDIT_LICENSES" --python "$TARGET_PYTHON" \
+            --from=mixed --format=json \
+            --with-license-files --with-notices --with-notice-files --with-urls --with-authors --without-paths \
+            --output-file "dist/third-party-licenses-windows.json"
+
+          python scripts/complete_license_inventory.py \
+            --report "dist/third-party-licenses-windows.json"
+
+          python scripts/generate_third_party_notice.py \
+            --report "dist/third-party-licenses-windows.json" \
+            --output "dist/NOTICE.thirdparty"
+
+          python -m pip freeze --all > "dist/build-environment-windows.freeze.txt"
 
       - name: Build Binary
         run: python install/build.py binary
 
       - name: Build Windows Installer
         run: |
-          python install/build.py windows
-          "C:\Program Files (x86)\NSIS\makensis.exe" dist\ocbrain_installer.nsi
+          python install/build.py windows || exit /b 1
+          cd dist || exit /b 1
+          "C:\Program Files (x86)\NSIS\makensis.exe" ocbrain_installer.nsi
         shell: cmd
+      - name: Verify Windows installer install, in-place update, and uninstall
+        shell: pwsh
+        env:
+          OCBRAIN_LEGACY_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: ./scripts/verify_windows_installer_lifecycle.ps1
 
       - name: Rename binary for release
         run: |
           mv dist/ocbrain.exe dist/ocbrain-windows-amd64.exe
+          mv dist/ocbrain-start.exe dist/ocbrain-start-windows-amd64.exe
         shell: bash
 
       - name: Upload Windows Artifacts
@@ -112,13 +271,42 @@ jobs:
           name: windows-artifacts
           path: |
             dist/ocbrain-windows-amd64.exe
-            dist/*.exe
+            dist/ocbrain-start-windows-amd64.exe
+            dist/LICENSE
+            dist/NOTICE
+            dist/ocbrain-*-setup.exe
+            dist/build-environment-windows.sbom.cdx.json
+            dist/build-environment-windows.freeze.txt
+            dist/third-party-licenses-windows.json
+          if-no-files-found: error
 
   build-macos:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            asset_suffix: amd64
+            runner: macos-15-intel
+          - architecture: arm64
+            asset_suffix: arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    env:
+      OCBRAIN_MACOS_ARCH: ${{ matrix.architecture }}
     steps:
-      - name: Checkout code
+      - name: Checkout exact event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Checkout exact PR base for the legacy wheel fixture
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: legacy-source
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -126,139 +314,161 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
 
-      - name: Write version file
-        run: |
-          echo "${{ github.event.inputs.version }}" | sed 's/^v//' > version.txt
+      - name: Verify native macOS build architecture
         shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(uname -m)"
+          python_actual="$(python -c 'import platform; print(platform.machine())')"
+          if [[ "$OCBRAIN_MACOS_ARCH" == "x86_64" ]]; then
+            expected="x86_64"
+          elif [[ "$OCBRAIN_MACOS_ARCH" == "arm64" ]]; then
+            expected="arm64"
+          else
+            echo "::error::Unknown requested macOS architecture: $OCBRAIN_MACOS_ARCH"
+            exit 1
+          fi
+          if [[ "$actual" != "$expected" || "$python_actual" != "$expected" ]]; then
+            echo "::error::Expected native $expected runner/interpreter, got $actual/$python_actual"
+            exit 1
+          fi
 
       - name: Install dependencies
+        env:
+          HNSWLIB_NO_NATIVE: ${{ matrix.architecture == 'x86_64' && '1' || '' }}
         run: |
-          python -m pip install --upgrade pip
-          pip install chromadb==0.5.3 numpy==1.26.4 scipy==1.13.1
-          pip install -r requirements.txt
-          pip install pyinstaller
+          python -m pip install --upgrade "pip==26.3.1"
+          python -m pip install torch
+          python -m pip install chromadb==0.5.3 numpy==1.26.4 scipy==1.13.1
+          python -m pip install -r requirements.txt
+          python -m pip install "pyinstaller==6.22.3" "build==1.6.1" "setuptools==84.2.1" "wheel==0.45.1"
+          python scripts/verify_cpu_release_build.py
 
-      - name: Build Binary
+      - name: Generate macOS build-environment SBOM and license report
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          python -m venv .audit-tools
+          AUDIT_PY=".audit-tools/bin/python"
+          AUDIT_LICENSES=".audit-tools/bin/pip-licenses"
+
+          "$AUDIT_PY" -m pip install --disable-pip-version-check \
+            "cyclonedx-bom==9.0.2" "pip-licenses==6.0.2"
+
+          TARGET_PYTHON="$(python -c 'import sys; print(sys.executable)')"
+          "$AUDIT_PY" -m cyclonedx_py environment "$TARGET_PYTHON" \
+            --spec-version 1.6 \
+            --output-format JSON \
+            --output-file "dist/build-environment-macos.sbom.cdx.json" \
+            --gather-license-texts \
+            --pyproject pyproject.toml
+
+          "$AUDIT_LICENSES" --python "$TARGET_PYTHON" \
+            --from=mixed --format=json \
+            --with-license-files --with-notices --with-notice-files --with-urls --with-authors --without-paths \
+            --output-file "dist/third-party-licenses-macos.json"
+
+          python scripts/complete_license_inventory.py \
+            --report "dist/third-party-licenses-macos.json"
+
+          python scripts/generate_third_party_notice.py \
+            --report "dist/third-party-licenses-macos.json" \
+            --output "dist/NOTICE.thirdparty"
+
+          python -m pip freeze --all > "dist/build-environment-macos.freeze.txt"
+
+      - name: Build native binaries
         run: python install/build.py binary
 
-      - name: Build macOS PKG
+      - name: Verify executable Mach-O architecture
+        shell: bash
         run: |
-          python install/build.py macos
+          set -euo pipefail
+          for binary in dist/ocbrain dist/ocbrain-start; do
+            actual="$(lipo -archs "$binary")"
+            if [[ "$actual" != "$OCBRAIN_MACOS_ARCH" ]]; then
+              echo "::error::$binary contains '$actual', expected only '$OCBRAIN_MACOS_ARCH'"
+              exit 1
+            fi
+          done
+
+      - name: Build native macOS package
+        run: python install/build.py macos
+      - name: Verify native macOS package install, upgrade, and removal
+        env:
+          OCBRAIN_LEGACY_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash scripts/verify_macos_package_lifecycle.sh
+
+      - name: Name architecture-specific release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv dist/ocbrain "dist/ocbrain-macos-${{ matrix.asset_suffix }}"
+          mv dist/ocbrain-start "dist/ocbrain-start-macos-${{ matrix.asset_suffix }}"
+          mv dist/build-environment-macos.sbom.cdx.json \
+            "dist/build-environment-macos-${{ matrix.asset_suffix }}.sbom.cdx.json"
+          mv dist/build-environment-macos.freeze.txt \
+            "dist/build-environment-macos-${{ matrix.asset_suffix }}.freeze.txt"
+          mv dist/third-party-licenses-macos.json \
+            "dist/third-party-licenses-macos-${{ matrix.asset_suffix }}.json"
+
+      - name: Upload native macOS architecture artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-${{ matrix.asset_suffix }}-artifacts
+          path: |
+            dist/ocbrain-macos-${{ matrix.asset_suffix }}
+            dist/ocbrain-start-macos-${{ matrix.asset_suffix }}
+            dist/ocbrain-macos-${{ matrix.asset_suffix }}.pkg
+            dist/build-environment-macos-${{ matrix.asset_suffix }}.sbom.cdx.json
+            dist/build-environment-macos-${{ matrix.asset_suffix }}.freeze.txt
+            dist/third-party-licenses-macos-${{ matrix.asset_suffix }}.json
+          if-no-files-found: error
+
+  build-macos-cask:
+    needs: [build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact event commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Download both native macOS builds
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: macos-*-artifacts
+          merge-multiple: true
+          path: dist
+
+      - name: Add project legal documents and generate dual-architecture Cask
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s dist/ocbrain-macos-amd64.pkg
+          test -s dist/ocbrain-macos-arm64.pkg
+          cp LICENSE NOTICE dist/
           python install/build.py homebrew
 
-      - name: Rename binary for release
-        run: |
-          mv dist/ocbrain dist/ocbrain-macos-amd64
-
-      - name: Upload macOS Artifacts
+      - name: Upload combined macOS release artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-artifacts
           path: |
             dist/ocbrain-macos-amd64
-            dist/*.pkg
-            dist/*.rb
-
-  build-android:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.11'
-
-      - name: Write version file
-        run: |
-          echo "${{ github.event.inputs.version }}" | sed 's/^v//' > version.txt
-        shell: bash
-
-      - name: Install System Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y openjdk-17-jdk build-essential libffi-dev libssl-dev zip unzip
-
-      - name: Install python-for-android
-        run: |
-          pip install --upgrade pip
-          pip install python-for-android virtualenv
-
-      - name: Build Android package
-        run: |
-          # Package the repository as an Android-installable Termux bundle
-          mkdir -p dist/android
-          tar -czf dist/android/ocbrain-android-termux.tar.gz main.py core modules config requirements.txt version.txt pyproject.toml setup.sh install.sh
-          
-          # We also construct a basic python-for-android configuration and attempt APK build.
-          # Building full APK with heavy native modules like sentence-transformers, scipy, and chromadb on mobile NDK requires extremely complex cross-compilation.
-          # The Termux bundle is the most standard way to run the daemon CLI directly on Android.
-          # However, we attempt a p4a run as well and ignore failures to ensure CI continuity.
-          p4a apk --private . \
-            --package=io.ocbrain \
-            --name="OCBrain" \
-            --version=$(cat version.txt) \
-            --bootstrap=sdl2 \
-            --requirements=python3,fastapi,uvicorn,httpx,aiohttp,aiofiles,pydantic,tomli,tomli-w,PyYAML,watchdog,spacy,chromadb,sentence-transformers,scipy,beautifulsoup4,trafilatura,feedparser,datasketch,pystray,Pillow,sqlalchemy,click,rich,requests,python-dotenv \
-            --arch=arm64-v8a \
-            --release || true
-
-      - name: Upload Android Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: android-artifacts
-          path: |
-            dist/android/ocbrain-android-termux.tar.gz
-            *.apk
-
-  release:
-    needs: [build-linux, build-windows, build-macos, build-android]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download Linux Artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: linux-artifacts
-          path: release-dist
-
-      - name: Download Windows Artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: windows-artifacts
-          path: release-dist
-
-      - name: Download macOS Artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: macos-artifacts
-          path: release-dist
-
-      - name: Download Android Artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: android-artifacts
-          path: release-dist
-
-      - name: Create Release and Upload Assets
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
-        with:
-          tag_name: ${{ github.event.inputs.version }}
-          name: Release ${{ github.event.inputs.version }}
-          files: |
-            release-dist/ocbrain-linux-amd64
-            release-dist/*.deb
-            release-dist/*.spec
-            release-dist/PKGBUILD
-            release-dist/ocbrain-windows-amd64.exe
-            release-dist/*.exe
-            release-dist/ocbrain-macos-amd64
-            release-dist/*.pkg
-            release-dist/*.rb
-            release-dist/ocbrain-android-termux.tar.gz
-            release-dist/*.apk
-          draft: false
-          prerelease: false
-          fail_on_unmatched_files: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            dist/ocbrain-start-macos-amd64
+            dist/ocbrain-macos-arm64
+            dist/ocbrain-start-macos-arm64
+            dist/ocbrain-macos-amd64.pkg
+            dist/ocbrain-macos-arm64.pkg
+            dist/ocbrain.rb
+            dist/LICENSE
+            dist/NOTICE
+            dist/build-environment-macos-amd64.sbom.cdx.json
+            dist/build-environment-macos-amd64.freeze.txt
+            dist/third-party-licenses-macos-amd64.json
+            dist/build-environment-macos-arm64.sbom.cdx.json
+            dist/build-environment-macos-arm64.freeze.txt
+            dist/third-party-licenses-macos-arm64.json
+          if-no-files-found: error

@@ -24,9 +24,11 @@ from typing import Any, Dict, List, Optional
 from core.memory.backends.base import StorageBackend
 from core.memory.knowledge_entry import KnowledgeEntry
 
+from core.runtime.paths import MEMORY_DIR
+
 logger = logging.getLogger("ocbrain.memory.backends.sqlite_storage")
 
-DEFAULT_DB_PATH = ".data/memory/unified.db"
+DEFAULT_DB_PATH = str(MEMORY_DIR / "unified.db" )
 
 # Characters removed from user query text before it is turned into an FTS5 MATCH
 # expression (DEBT-042).  NUL ends the expression early inside SQLite's FTS5 parser

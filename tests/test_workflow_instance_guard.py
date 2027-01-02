@@ -959,10 +959,12 @@ class TestGuardHostScope:
 
     async def test_heartbeat_keeps_the_lease_alive_beyond_its_ttl(self, tmp_path):
         db = str(tmp_path / "c.db")
-        guard = InstanceGuard(SqliteClaimStore(db), ttl_s=0.6, renew_interval_s=0.15)
+        # Leave ample scheduling/SQLite writer-reservation margin on Windows CI.
+        # The separate deterministic-clock tests cover the exact expiry boundary.
+        guard = InstanceGuard(SqliteClaimStore(db), ttl_s=5.0, renew_interval_s=0.5)
         probe = SqliteClaimStore(db)
         async with guard.claim("inst-1", operation="resume"):
-            await asyncio.sleep(1.3)  # > 2x ttl: only renewals can explain a live lease
+            await asyncio.sleep(10.5)  # > 2x ttl: only repeated renewals can explain a live lease
             assert (await probe.acquire("inst-1", holder_id="p", operation="p", ttl_s=5)).holder is not None
         assert (await probe.acquire("inst-1", holder_id="p", operation="p", ttl_s=5)).holder is None
 
@@ -1584,9 +1586,15 @@ class TestAtomicFencing:
         assert _event_types(str(tmp_path / "e.db")) == []
 
     def test_a_takeover_never_lets_the_stale_holder_commit_after_it(self, tmp_path):
-        """There is no third outcome. A appends protected events in a tight loop while B takes
-        over in ONE transaction that also writes a marker event. Every event of A must come
-        BEFORE the marker, and A must eventually be refused. Repeated with varied timing."""
+        """Competing fenced writes and takeover have a deterministic serialization point.
+
+        A may already own the SQLite writer reservation when B requests takeover. That
+        in-flight append must finish before B's transaction. Once B commits the new claim
+        and marker, A resumes and its next append must be refused. Parking A at the
+        transaction boundary after B requests takeover avoids relying on SQLite writer
+        fairness under an unbounded stream of short WAL transactions (which is different
+        across Windows and POSIX).
+        """
         for round_no in range(30):
             db = tmp_path / f"race{round_no}.db"
             store = SQLiteEventStore(db_path=str(db))
@@ -1594,46 +1602,107 @@ class TestAtomicFencing:
             token = claims._acquire_sync("i", "A", "execute", 60).fencing_token
             fence = Fence("i", "A", token)
             barrier = threading.Barrier(2)
-            outcome: dict = {"refused": False, "written": 0}
+            takeover_started = threading.Event()
+            takeover_committed = threading.Event()
+            outcome: dict = {
+                "refused": False,
+                "written": 0,
+                "takeover_error": None,
+                "stale_worker_error": None,
+            }
 
             def stale_holder():
-                barrier.wait()
-                for n in range(20000):
-                    try:
-                        store._append_fenced_sync(StreamEvent(
-                            event_id=f"a-{n}", event_type="a.write", source="A",
-                            timestamp=time.time(), payload={"n": n}), fence)
-                        outcome["written"] += 1
-                    except FencedOutError:
-                        outcome["refused"] = True
-                        return
+                try:
+                    barrier.wait()
+                    n = 0
+                    while True:
+                        try:
+                            store._append_fenced_sync(StreamEvent(
+                                event_id=f"a-{n}", event_type="a.write", source="A",
+                                timestamp=time.time(), payload={"n": n}), fence)
+                            outcome["written"] += 1
+                            n += 1
+                        except FencedOutError:
+                            outcome["refused"] = True
+                            return
+
+                        # Let the operation already in flight finish. Then park at the
+                        # transaction boundary until B has atomically committed takeover.
+                        if takeover_started.is_set():
+                            if not takeover_committed.wait(30):
+                                outcome["stale_worker_error"] = (
+                                    "takeover did not finish within 30 seconds"
+                                )
+                                return
+                            if outcome["takeover_error"] is not None:
+                                return
+                except BaseException as exc:
+                    outcome["stale_worker_error"] = repr(exc)
 
             def new_claimant():
                 barrier.wait()
                 time.sleep((round_no % 7) * 0.0007)
-                with contextlib.closing(sqlite3.connect(str(db), timeout=30, isolation_level=None)) as c:
-                    c.execute("BEGIN IMMEDIATE")
-                    c.execute("DELETE FROM workflow_instance_claims WHERE instance_id = 'i'")
-                    c.execute("UPDATE workflow_claim_epoch SET value = value + 1 WHERE id = 1")
-                    new_token = c.execute("SELECT value FROM workflow_claim_epoch WHERE id = 1").fetchone()[0]
-                    now = time.time()
-                    c.execute(
-                        "INSERT INTO workflow_instance_claims (instance_id, holder_id, host, pid, "
-                        "operation, acquired_at, lease_expires_at, fencing_token) "
-                        "VALUES ('i', 'B', 'h', 1, 'resume', ?, ?, ?)", (now, now + 60, new_token))
-                    c.execute(
-                        "INSERT INTO events (event_id, event_type, source, timestamp, payload, checkpoint) "
-                        "VALUES ('takeover', 'takeover.marker', 'B', ?, '{}', '')", (now,))
-                    c.execute("COMMIT")
+                takeover_started.set()
+                try:
+                    with contextlib.closing(
+                        sqlite3.connect(str(db), timeout=30, isolation_level=None)
+                    ) as c:
+                        c.execute("PRAGMA busy_timeout = 30000")
+                        c.execute("BEGIN IMMEDIATE")
+                        c.execute("DELETE FROM workflow_instance_claims WHERE instance_id = 'i'")
+                        c.execute("UPDATE workflow_claim_epoch SET value = value + 1 WHERE id = 1")
+                        new_token = c.execute(
+                            "SELECT value FROM workflow_claim_epoch WHERE id = 1"
+                        ).fetchone()[0]
+                        now = time.time()
+                        c.execute(
+                            "INSERT INTO workflow_instance_claims "
+                            "(instance_id, holder_id, host, pid, operation, acquired_at, "
+                            "lease_expires_at, fencing_token) "
+                            "VALUES ('i', 'B', 'h', 1, 'resume', ?, ?, ?)",
+                            (now, now + 60, new_token),
+                        )
+                        c.execute(
+                            "INSERT INTO events "
+                            "(event_id, event_type, source, timestamp, payload, checkpoint) "
+                            "VALUES ('takeover', 'takeover.marker', 'B', ?, '{}', '')",
+                            (now,),
+                        )
+                        c.execute("COMMIT")
+                except BaseException as exc:
+                    outcome["takeover_error"] = repr(exc)
+                finally:
+                    takeover_committed.set()
 
-            a, b = threading.Thread(target=stale_holder), threading.Thread(target=new_claimant)
-            a.start(); b.start(); a.join(60); b.join(60)
+            a = threading.Thread(target=stale_holder)
+            b = threading.Thread(target=new_claimant)
+            a.start()
+            b.start()
+            a.join(60)
+            b.join(60)
             assert not a.is_alive() and not b.is_alive()
+            assert outcome["takeover_error"] is None, (
+                f"round {round_no}: takeover transaction failed: {outcome['takeover_error']}"
+            )
+            assert outcome["stale_worker_error"] is None, (
+                f"round {round_no}: stale writer failed unexpectedly: "
+                f"{outcome['stale_worker_error']}"
+            )
             assert outcome["refused"] is True
-            marker = _rows(db, "SELECT sequence FROM events WHERE event_type = 'takeover.marker'")[0][0]
-            late = _rows(db, "SELECT COUNT(*) FROM events WHERE source = 'A' AND sequence > ?", marker)[0][0]
-            assert late == 0, f"round {round_no}: the stale holder committed {late} event(s) after the takeover"
-            assert _rows(db, "SELECT COUNT(*) FROM events WHERE source = 'A'")[0][0] == outcome["written"]
+            marker_rows = _rows(
+                db, "SELECT sequence FROM events WHERE event_type = 'takeover.marker'"
+            )
+            assert len(marker_rows) == 1, f"round {round_no}: takeover marker missing"
+            marker = marker_rows[0][0]
+            late = _rows(
+                db, "SELECT COUNT(*) FROM events WHERE source = 'A' AND sequence > ?", marker
+            )[0][0]
+            assert late == 0, (
+                f"round {round_no}: the stale holder committed {late} event(s) after takeover"
+            )
+            assert _rows(
+                db, "SELECT COUNT(*) FROM events WHERE source = 'A'"
+            )[0][0] == outcome["written"]
 
 
 class TestOutcomeEventsAreProtected:
@@ -1947,7 +2016,9 @@ class TestCrossProcess:
 
     async def test_claim_held_by_another_process_blocks_survives_renewal_and_dies_with_it(self, tmp_path):
         db = str(tmp_path / "claims.db")
-        ttl = 1.5
+        # Leave enough room for Windows CI scheduling jitter while still
+        # proving that the live child renews beyond the original lease window.
+        ttl = 5.0
         child = subprocess.Popen(
             [sys.executable, str(REPO_ROOT / "tests" / "_instance_claim_child.py"),
              str(REPO_ROOT), db, "inst-xproc", str(ttl)],

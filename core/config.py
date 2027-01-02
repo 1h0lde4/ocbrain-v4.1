@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from core.runtime.paths import CONFIG_DIR
+
 if sys.version_info >= (3, 11):
     import tomllib
 else:
@@ -18,7 +20,7 @@ else:
 import tomli_w
 import yaml   # FIX BUG 5+6: load YAML config files
 
-CONFIG_DIR = Path(__file__).parent.parent / "config"
+
 
 # A6 audit fix: per-module state keys that are rare, identity/lifecycle-defining
 # writes (module stage transitions, which model backs a module) and must hit disk
@@ -40,6 +42,7 @@ class Config:
     def __init__(self, config_dir: Path | str | None = None, start_watcher: bool = True):
         self._lock = threading.RLock()
         self.config_dir = Path(config_dir) if config_dir is not None else CONFIG_DIR
+        self.config_dir.mkdir(parents=True, exist_ok=True)
         self._start_watcher_flag = start_watcher
         self._settings: dict = {}
         self._sources: dict  = {}

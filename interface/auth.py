@@ -59,6 +59,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Iterable, Mapping, MutableMapping, Optional
 
+from core.runtime.paths import IS_SOURCE_CHECKOUT
 from interface import auth_audit
 from interface.headers import SECURITY_HEADERS
 
@@ -73,8 +74,8 @@ ENV_TOKEN_FILE = "OCBRAIN_API_TOKEN_FILE"
 ENV_ALLOWED_HOSTS = "OCBRAIN_API_ALLOWED_HOSTS"
 
 MIN_TOKEN_LENGTH = 32
-# Token location for a source checkout.  Frozen (PyInstaller) builds use a per-user
-# directory instead: see default_token_path().
+# Token location for a source checkout.  Frozen (PyInstaller) and wheel installs use
+# a persistent per-user directory instead: see default_token_path().
 DEFAULT_TOKEN_PATH = Path(__file__).resolve().parent.parent / "data" / "api_token"
 
 _IS_WINDOWS = os.name == "nt"  # a module constant so tests can exercise both branches
@@ -162,11 +163,13 @@ def default_token_path(frozen: Optional[bool] = None, platform: Optional[str] = 
 
     A source checkout keeps it in ``data/``.  A frozen ``--onefile`` build must not:
     there ``__file__`` sits in a per-run temporary directory, so the token would
-    change on every start and a separate CLI process could never find it.  Frozen
-    builds use a persistent per-user directory instead.
+    change on every start and a separate CLI process could never find it.  A wheel
+    install must not either: there ``__file__`` resolves inside site-packages, which
+    may be read-only and is replaced on upgrade.  Both use a persistent per-user
+    directory instead.
     """
     frozen = bool(getattr(sys, "frozen", False)) if frozen is None else frozen
-    if not frozen:
+    if not frozen and IS_SOURCE_CHECKOUT:
         return DEFAULT_TOKEN_PATH
     platform = platform or sys.platform
     env = os.environ if env is None else env

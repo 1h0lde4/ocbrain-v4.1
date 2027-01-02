@@ -2,7 +2,10 @@ import json
 import os
 import logging
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
+
+from core.runtime.paths import STATE_DIR
 
 logger = logging.getLogger("ocbrain.shadow")
 
@@ -10,8 +13,11 @@ class ShadowLearner:
     """
     Shadow Learning System: Records interactions to build high-quality datasets.
     """
-    def __init__(self, storage_path: str = ".data/learning/shadow_dataset.jsonl"):
-        self.storage_path = storage_path
+    def __init__(self, storage_path: Optional[str] = None):
+        self.storage_path = str(
+            Path(storage_path) if storage_path is not None
+            else STATE_DIR / "learning" / "shadow_dataset.jsonl"
+        )
         os.makedirs(os.path.dirname(self.storage_path), exist_ok=True)
 
     def record_interaction(self, query: str, answer: str, module_name: str, confidence: float, meta: Optional[dict] = None):

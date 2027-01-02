@@ -655,22 +655,27 @@ async def set_config(updates: dict):
 
 @app.get("/updates")
 async def check_updates():
-    from interface.updater import check
+    from interface.updater import FROZEN_UPDATE_MESSAGE, NON_GIT_UPDATE_MESSAGE, check, self_update_supported, IS_FROZEN
     result = check()
+    supported = self_update_supported()
     return {
-        "available":    result.available,
-        "version":      result.version,
-        "current":      result.current,
-        "changelog":    result.changelog,
-        "download_url": result.download_url,
-        "check_failed": result.check_failed,
-        "check_error":  result.check_error,
+        "available":             result.available,
+        "version":               result.version,
+        "current":               result.current,
+        "changelog":             result.changelog,
+        "download_url":          result.download_url,
+        "check_failed":          result.check_failed,
+        "check_error":           result.check_error,
+        "self_update_supported": supported,
+        "self_update_message":   "" if supported else (FROZEN_UPDATE_MESSAGE if IS_FROZEN else NON_GIT_UPDATE_MESSAGE),
     }
 
 
 @app.post("/update/install")
 async def install_update():
-    from interface.updater import check
+    from interface.updater import FROZEN_UPDATE_MESSAGE, NON_GIT_UPDATE_MESSAGE, check, self_update_supported, IS_FROZEN
+    if not self_update_supported():
+        return {"status": "unsupported", "message": FROZEN_UPDATE_MESSAGE if IS_FROZEN else NON_GIT_UPDATE_MESSAGE}
     info = check()
     if info.check_failed:
         return {"status": "check_failed", "error": info.check_error}

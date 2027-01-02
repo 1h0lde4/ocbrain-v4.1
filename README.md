@@ -1,4 +1,4 @@
-<img width="1536" height="1024" alt="OCBrain" src="https://github.com/user-attachments/assets/2830440e-a250-45ee-95f6-095530b7ddd1" />
+<img width="1536" height="1024" alt="OCBrain" src="assets/ocbrain-banner.png" />
 
 # OCBrain
 
@@ -28,6 +28,8 @@ The kernel should own stable abstractions and policy boundaries. Adapters should
 OCBrain is an active engineering project. The cognitive front-end and substantial runtime foundations exist, but the current kernel has unresolved freeze-blocking work. **Do not interpret this README, a green CI check, or an open implementation PR as evidence that the system is production-ready or that Kernel v1.0 has been formally frozen.**
 
 ## Current development status
+
+**Current maturity: Pre-Alpha 1.0.0.** The version number is a development baseline, not a stability or production-readiness claim. Alpha begins when C-MoE is implemented; Beta begins when all subsystems are integrated and known bugs are fixed and verified. See [Development Lifecycle and Version Policy](docs/DEVELOPMENT_LIFECYCLE.md).
 
 | Area | Current position on the November 2 baseline |
 |---|---|
@@ -339,12 +341,46 @@ python -m pip install -e ".[training]"
 python -m pip install -e ".[voice]"
 ```
 
+### Packaged installs: where modules live
+
+Wheel and frozen installs copy the shipped module source into a per-user data directory at startup
+(`%LOCALAPPDATA%\OCBrain` on Windows, `~/Library/Application Support/OCBrain` on macOS,
+`$XDG_DATA_HOME/ocbrain` or `~/.local/share/ocbrain` on Linux). Source checkouts are not affected.
+
+- If you edit a shipped module file there, the next start replaces it with the shipped version and keeps
+  your copy under `modules/.ocbrain-sync-conflicts/`.
+- A module removed from a newer release is moved to `modules/.ocbrain-quarantine/`, with its weights and
+  knowledge stores.
+- Modules you created yourself are left alone.
+
 The package exposes two entry points:
 
 - `ocbrain` — command-line interface.
-- `ocbrain-start` — main service entry point.
+- `ocbrain-start` — long-running API, scheduler, and runtime service.
 
-Review `config/settings.toml` and the selected model/provider configuration before starting the service. OCBrain does not bundle a model server; local inference must be supplied by a configured local provider.
+The native installers ship both executables. Start the service with `ocbrain-start`; use `ocbrain "your question"` to send a query to the running local API.
+
+OCBrain publishes separate native macOS packages for Intel (`x86_64`) and Apple Silicon (`arm64`). The Homebrew Cask selects the package matching the host architecture. These are separate thin binaries and packages; OCBrain does not claim to provide a Universal 2 binary.
+
+Mutable state is installation-aware. Source checkouts keep their existing repository-local layout. Wheel and frozen installations keep configuration, databases, module knowledge, and generated exports outside the installation directory:
+- Windows: `%LOCALAPPDATA%\\OCBrain`
+- macOS: `~/Library/Application Support/OCBrain`
+- Linux: `$XDG_DATA_HOME/ocbrain`, or `~/.local/share/ocbrain` when unset.
+
+Packaged default configuration is copied on first run without overwriting existing user configuration. Module Python sources are synchronized into the persistent module directory while module knowledge and weights remain there across application upgrades.
+
+Source checkouts also perform a marker-bounded first-start import. In particular, a legacy `data/memory/vault.json` is copied into the current `.data/memory` location before `MemoryVault` initializes; recognized legacy `.data` stores are imported only when their OCBrain state markers are present. Source-checkout configuration, module, data and API-token paths otherwise remain in the checkout. Original files are retained. The source-checkout migration receipt is stored under the selected state root at `.ocbrain-migrations/legacy-wheel-state-v1.json` (by default, `.data/.ocbrain-migrations/...`).
+
+On the first upgrade from an older **wheel installation**, OCBrain performs a non-destructive, one-time import before initializing the new per-user runtime paths. It copies legacy configuration, custom module data and weights, training data, brain state, memory stores, the old API token and its exposure/revocation ledger, and recognized `.data` stores. SQLite databases are copied using SQLite's backup API so committed WAL data is included. Original files are retained; they are not deleted.
+
+For a **native/frozen installer replacing an old wheel installed in a Python virtual environment**, set `OCBRAIN_LEGACY_ROOT` to the absolute path of that exact old package directory (the `site-packages` directory containing both `core/runtime/state.py` and `core/orchestrator.py`) before the first OCBrain launch. Native packages do not search arbitrary Python installations or virtual environments because there may be several and their ownership is ambiguous. If `OCBRAIN_LEGACY_ROOT` is not set, the frozen application can still import recognized state from the current working directory when known OCBrain state markers are present; it will not guess the old virtual-environment location. If a first launch imported only working-directory state, a later explicit `OCBRAIN_LEGACY_ROOT` can add the old wheel data without overwriting the earlier result.
+
+When a destination file already exists with different content, OCBrain does not overwrite it. The older copy is preserved under `<user-data-root>/.data/legacy-migration-conflicts/`, and the migration receipt is written to `<user-data-root>/.ocbrain-migrations/legacy-wheel-state-v1.json`. Review that receipt and recovery directory when a migration reports conflicts. To avoid concurrent writes during a package upgrade, stop older OCBrain processes first. Working-directory-relative legacy state is discoverable only from the working directory used during upgrade and only when known OCBrain state markers are present; data in a different former working directory is not guessed or searched for.
+
+Routine application updates use a separate **versioned data-schema migration** path. `core.migrator.run_migrations()` runs after the one-time legacy-layout importer and before `StateStore` opens persistent databases. It compares the persisted `schema_version` with `CURRENT_SCHEMA_VERSION`, applies each missing numbered schema migration in order, and records each successful step. The application version and persisted-data schema version are independent: ordinary application updates do not re-import legacy files, and schema migrations run only when the data format actually needs to change. A migration failure stops startup; a schema marker newer than the running build is rejected rather than downgraded.
+For deployments and test environments that need to isolate runtime databases and event state from the rest of the installation, set `OCBRAIN_STATE_DIR` to an **absolute path** before starting OCBrain. When unset, source checkouts store this state under the repository's `.data` directory and wheel/frozen installations store it under `<user-data-root>/.data`.
+
+Review `<user-data-root>/config/settings.toml` and the selected model/provider configuration before starting the service. OCBrain does not bundle a model server; local inference must be supplied by a configured local provider.
 
 Run the test suite with:
 
@@ -381,4 +417,23 @@ A PR is a proposal until merged. A green CI run is evidence for the checks it ac
 
 ## License
 
-OCBrain is distributed under the MIT license. See [LICENSE](LICENSE).
+Original OCBrain project materials identified by the project copyright notice are
+licensed under the **Apache License, Version 2.0**. See [LICENSE](LICENSE) and
+[NOTICE](NOTICE).
+
+Copyright ownership in original materials remains with their respective rights-holders.
+The project copyright attribution identifies Mounsif (N4Z / 1h0lde4) for original
+OCBrain materials to which he holds the relevant rights. Third-party components,
+dependencies, assets, models, datasets, and other separately licensed materials are
+not relicensed by this notice and remain subject to their applicable terms.
+
+The names **OCBrain**, **OverClocked Brain**, and associated logos/brand identifiers
+are not granted as trademarks by the Apache license. See [NOTICE](NOTICE).
+
+**Historical licensing:** Earlier repository snapshots contain MIT and AGPL-3.0
+notices. This licensing transition is prospective. It does not revoke or modify
+permissions validly granted to recipients of earlier versions. For an earlier copy,
+consult the license notice supplied with that copy and the terms applicable to its
+distribution. See
+[the license history and transition record](docs/legal/LICENSE_HISTORY_AND_TRANSITION_RECORD.md),
+and [the intellectual-property and provenance policy](docs/legal/OCBRAIN_INTELLECTUAL_PROPERTY_AND_PROVENANCE_POLICY.md).
