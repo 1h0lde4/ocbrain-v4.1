@@ -267,9 +267,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          if gh release view "$RELEASE_TAG" --json assets --jq '.assets | length > 0' 2>/dev/null | grep -q true; then
-            echo "::error::Release $RELEASE_TAG already exists with assets. Rerunning this workflow would mutate published artifacts."
-            echo "::error::If you need to rebuild, delete the release and tag first, then re-run."
+          # Fail closed: only an explicit "release not found" allows publication.
+          if output="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets | length' 2>&1)"; then
+            if [[ "$output" != "0" ]]; then
+              echo "::error::Release $RELEASE_TAG already exists with assets. Rerunning this workflow would mutate published artifacts."
+              echo "::error::If you need to rebuild, delete the release and tag first, then re-run."
+              exit 1
+            fi
+          elif [[ "$output" != *"release not found"* ]]; then
+            echo "::error::Could not check whether release $RELEASE_TAG exists: $output"
             exit 1
           fi
 

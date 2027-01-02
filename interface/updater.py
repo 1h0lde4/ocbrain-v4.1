@@ -23,15 +23,18 @@ GITHUB_REPO   = "1h0lde4/ocbrain-v4.1"
 VERSION_FILE  = RESOURCE_ROOT / "version.txt"
 ROLLBACK_FILE = PROJECT_ROOT / ".rollback_commit"
 FROZEN_UPDATE_MESSAGE = (
-    "In-app updates are not available for wheel or frozen OCBrain installations. "
+    "In-app updates are not available for packaged OCBrain installations. "
     f"Download the latest release from https://github.com/{GITHUB_REPO}/releases "
     "and reinstall using your platform package manager or installer."
 )
 
+# No wheel is attached to GitHub releases, so pip installs upgrade from git.
+# `pip install --upgrade` alone keeps the old code when the version is unchanged.
 NON_GIT_UPDATE_MESSAGE = (
-    "In-app updates are not available for wheel installations. "
-    f"Download the latest release from https://github.com/{GITHUB_REPO}/releases "
-    "and reinstall using your platform package manager or installer."
+    "In-app updates are not available for wheel installations, and GitHub releases "
+    "do not include a wheel. Upgrade with pip: "
+    f"pip install --force-reinstall --no-deps git+https://github.com/{GITHUB_REPO}.git "
+    f"then: pip install git+https://github.com/{GITHUB_REPO}.git (adds any new dependencies)."
 )
 
 

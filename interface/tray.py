@@ -66,12 +66,15 @@ def _toggle_learning(icon, item):
 
 
 def _check_updates(icon, item):
-    from interface.updater import FROZEN_UPDATE_MESSAGE, check, self_update_supported
+    from interface.updater import (
+        FROZEN_UPDATE_MESSAGE, IS_FROZEN, NON_GIT_UPDATE_MESSAGE,
+        check, self_update_supported,
+    )
     result = check()
     if result.available:
         print(f"[tray] Update available: v{result.version}")
         if not self_update_supported():
-            print(f"[tray] {FROZEN_UPDATE_MESSAGE}")
+            print(f"[tray] {FROZEN_UPDATE_MESSAGE if IS_FROZEN else NON_GIT_UPDATE_MESSAGE}")
     else:
         print("[tray] OCBrain is up to date.")
 

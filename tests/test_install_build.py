@@ -1589,3 +1589,40 @@ def test_release_tag_is_bound_to_the_exact_main_build_commit():
     assert 'target_commitish: ${{ github.event.workflow_run.head_sha }}' in release_action
     assert 'tag_name: ${{ needs.validate-source.outputs.release_tag }}' in release_action
 
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs the publisher's bash step")
+@pytest.mark.parametrize(
+    ("gh_script", "allowed"),
+    [
+        ('echo "release not found" >&2; exit 1', True),
+        ('echo 0', True),
+        ('echo 12', False),
+        ('echo "HTTP 503: Service Unavailable" >&2; exit 1', False),
+    ],
+    ids=["absent", "exists-without-assets", "exists-with-assets", "lookup-failed"],
+)
+def test_release_publisher_rerun_guard_fails_closed(tmp_path, gh_script, allowed):
+    yaml = pytest.importorskip("yaml")
+    root = Path(__file__).resolve().parents[1]
+    workflow = yaml.safe_load(
+        (root / ".github" / "workflows" / "release-publish.yml").read_text(encoding="utf-8")
+    )
+    scripts = [
+        step["run"]
+        for job in workflow["jobs"].values()
+        for step in job["steps"]
+        if "gh release view" in step.get("run", "")
+    ]
+    assert len(scripts) == 1
+
+    fake_gh = tmp_path / "gh"
+    fake_gh.write_text(f"#!/bin/sh\n{gh_script}\n", encoding="utf-8")
+    fake_gh.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "RELEASE_TAG": "v1.0.0"}
+
+    result = subprocess.run(
+        ["bash", "-c", scripts[0]], env=env, capture_output=True, text=True, check=False
+    )
+
+    assert (result.returncode == 0) is allowed, result.stdout + result.stderr

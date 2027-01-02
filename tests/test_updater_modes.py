@@ -188,7 +188,9 @@ async def test_wheel_api_offers_external_upgrade_instead_of_self_install(monkeyp
     updates = await api_module.check_updates()
     assert updates["available"] is True
     assert updates["self_update_supported"] is False
-    assert "releases" in updates["self_update_message"]
+    # Releases carry no wheel, so the instruction must be a pip command that
+    # really replaces the code even when the version number has not changed.
+    assert "pip install --force-reinstall --no-deps git+" in updates["self_update_message"]
 
     install = await api_module.install_update()
     assert install == {"status": "unsupported", "message": updater.NON_GIT_UPDATE_MESSAGE}
